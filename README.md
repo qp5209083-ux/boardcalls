@@ -95,3 +95,5 @@ GoDaddy DNS references: [A records](https://www.godaddy.com/en-uk/help/add-or-ed
 ## Current product limitations
 
 This is still a high-fidelity prototype. Authentication, durable game storage, internet-scale matchmaking, anti-cheat, and real WebRTC signaling are not yet implemented as production backend services. Same-device friend-game updates currently use `BroadcastChannel`, so deploying the app does not by itself create cross-device multiplayer.
+
+GitHub connection test for BoardCall.
