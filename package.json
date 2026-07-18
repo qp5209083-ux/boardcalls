@@ -1,0 +1,15 @@
+{
+  "name": "boardcall",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "node --check server.mjs && node --check app.js && node --check chess-engine.js && node --check analysis-worker.js",
+    "test": "node tests/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

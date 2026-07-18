@@ -1,0 +1,1310 @@
+import {
+  allLegalMoves,
+  capturedPieces,
+  cloneBoard,
+  createGame,
+  files,
+  fromAlgebraic,
+  isInCheck,
+  legalMovesFor,
+  pieceSymbols,
+  playCoordinateMove,
+  playMove,
+  resignGame,
+  timeoutGame,
+  toAlgebraic
+} from "./chess-engine.js";
+
+const app = document.querySelector("#app");
+const toastRegion = document.querySelector("#toast-region");
+
+const state = {
+  view: "welcome",
+  user: { username: "rookie_mia", email: "mia@boardcall.app", rating: 1268, wins: 48, losses: 31 },
+  setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
+  game: null,
+  playerColor: "w",
+  boardOrientation: "w",
+  selected: null,
+  legal: [],
+  promotion: null,
+  moveSubmitting: false,
+  gameId: null,
+  gamePanel: "moves",
+  messages: [
+    { mine: false, text: "Good luck — have fun!", time: "Now" }
+  ],
+  call: { mic: true, camera: false },
+  reviewIndex: 0,
+  reviewTrial: null,
+  reviewAnalysis: null,
+  reviewProgress: 0,
+  reviewStatus: "idle",
+  reviewWorker: null,
+  reviewMode: "played",
+  modal: null,
+  resultVisible: false,
+  matchmaking: false,
+  matchmakingStep: 0,
+  thinking: false,
+  lessonLevel: "All lessons",
+  settingsTab: "Account",
+  favorites: new Set([2]),
+  completed: new Set([1, 4]),
+  usernameDraft: "",
+  authEmail: ""
+};
+
+const gameSync = "BroadcastChannel" in globalThis ? new BroadcastChannel("boardcall-live-games") : null;
+
+function publishMove(record) {
+  if (!record || !state.gameId) return;
+  gameSync?.postMessage({
+    type: "move",
+    gameId: state.gameId,
+    color: record.color,
+    from: record.from,
+    to: record.to,
+    promotion: record.promotion || null
+  });
+}
+
+gameSync?.addEventListener("message", event => {
+  const payload = event.data;
+  if (payload?.type !== "move" || payload.gameId !== state.gameId || !state.game || state.game.status !== "active") return;
+  if (payload.color !== state.game.turn || payload.color === state.playerColor) return;
+  const record = playMove(state.game, payload);
+  if (!record) return;
+  state.promotion = null;
+  state.selected = null;
+  state.legal = [];
+  render();
+  checkGameComplete();
+});
+
+const iconPaths = {
+  home: '<path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/>',
+  play: '<path d="m8 5 11 7-11 7z"/>',
+  swords: '<path d="m14.5 17.5-12-12V2h3.5l12 12"/><path d="m13 19 6-6"/><path d="m17 21 4-4"/><path d="m14 5 3-3h4v4l-3 3"/><path d="m5 14-3 3 4 4 3-3"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.08A1.7 1.7 0 0 0 8.94 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1H3v-4h.08A1.7 1.7 0 0 0 4.6 8.94a1.7 1.7 0 0 0-.34-1.88L4.2 7l2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6V3h4v.08A1.7 1.7 0 0 0 15.06 4.6a1.7 1.7 0 0 0 1.88-.34L17 4.2 19.83 7l-.06.06A1.7 1.7 0 0 0 19.4 9c.14.61.68 1 1.6 1h.08v4H21a1.7 1.7 0 0 0-1.6 1z"/>',
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  lock: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
+  arrow: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  message: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.13 1 .37 1.96.7 2.88a2 2 0 0 1-.45 2.1L8.1 9.9a16 16 0 0 0 6 6l1.22-1.22a2 2 0 0 1 2.1-.45c.92.33 1.88.57 2.88.7A2 2 0 0 1 22 16.9z"/>',
+  video: '<path d="m16 13 5 3V8l-5 3z"/><rect x="3" y="6" width="13" height="12" rx="2"/>',
+  videoOff: '<path d="m2 2 20 20"/><path d="M10.7 6H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h11V11.3"/><path d="m16 13 5 3V8l-3.2 1.9"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>',
+  micOff: '<path d="m2 2 20 20M9 9v2a3 3 0 0 0 5.1 2.1M15 9V5a3 3 0 0 0-5.6-1.5M5 10a7 7 0 0 0 11.7 5.2M19 10c0 1-.2 2-.6 2.8M12 19v3M8 22h8"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  flag: '<path d="M5 22V4M5 4h12l-2 4 2 4H5"/>',
+  rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
+  barChart: '<path d="M3 3v18h18"/><path d="M7 16v-5M12 16V7M17 16v-8"/>',
+  sparkles: '<path d="m12 3-1.2 3.8L7 8l3.8 1.2L12 13l1.2-3.8L17 8l-3.8-1.2z"/><path d="m19 15-.7 2.3L16 18l2.3.7L19 21l.7-2.3L22 18l-2.3-.7zM5 2l.5 1.5L7 4l-1.5.5L5 6l-.5-1.5L3 4l1.5-.5z"/>',
+  trophy: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H3v2a4 4 0 0 0 4 4M17 6h4v2a4 4 0 0 1-4 4"/>',
+  heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8z"/>',
+  star: '<path d="m12 2 3 6 7 .9-5 4.9 1.3 7-6.3-3.3-6.3 3.3 1.3-7-5-4.9L9 8z"/>',
+  volume: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  logOut: '<path d="M10 17l5-5-5-5M15 12H3"/><path d="M15 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-5"/>',
+  edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  skipBack: '<path d="M19 20 9 12l10-8v16zM5 19V5"/>',
+  skipForward: '<path d="m5 4 10 8-10 8zM19 5v14"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>'
+};
+
+function icon(name, size = 20) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.star}</svg>`;
+}
+
+function brandMark() {
+  return `<img class="brand-mark" src="/assets/boardcall-app-icon.png" alt="" aria-hidden="true">`;
+}
+
+function brandLogo(light = false, large = false) {
+  return `<span class="brand ${large ? "large" : ""}">${brandMark(light)}<span class="brand-name">Board<i>Call</i></span></span>`;
+}
+
+function miniBoard(className = "mini-board") {
+  return `<div class="${className}" aria-hidden="true">${Array.from({ length: 64 }, (_, i) => `<span class="${(Math.floor(i / 8) + i) % 2 ? "dark" : ""}"></span>`).join("")}</div>`;
+}
+
+function initials(name = state.user.username) {
+  return name.split(/[_\s-]/).map(part => part[0]).join("").slice(0, 2).toUpperCase();
+}
+
+function escapeHTML(value = "") {
+  return String(value).replace(/[&<>'"]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#039;", '"': "&quot;" }[char]));
+}
+
+function avatar(name, extra = "") { return `<span class="avatar ${extra}">${initials(name)}</span>`; }
+
+function toast(message) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `${icon("check", 17)}<span>${escapeHTML(message)}</span>`;
+  toastRegion.appendChild(el);
+  setTimeout(() => el.remove(), 2800);
+}
+
+function setView(view) {
+  state.view = view;
+  state.modal = null;
+  state.resultVisible = false;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  render();
+}
+
+function authVisual() {
+  return `<section class="auth-visual">
+    ${brandLogo(true, true)}
+    <div class="hero-copy">
+      <div class="eyebrow" style="color:#6be5b6">Chess, in good company</div>
+      <h1>Play sharp.<br><span>Stay connected.</span></h1>
+      <p>Competitive chess meets the way you like to communicate—chat quietly, talk it out, or turn on the camera.</p>
+      <div class="hero-pills"><span class="hero-pill">${icon("shield",15)} Fair play</span><span class="hero-pill">${icon("phone",15)} Call mode</span><span class="hero-pill">${icon("barChart",15)} Smart review</span></div>
+    </div>
+    ${miniBoard("hero-board")}
+    <div class="auth-proof"><div class="proof-avatars"><span class="proof-avatar">M</span><span class="proof-avatar">R</span><span class="proof-avatar">J</span></div><span>Join 12,000+ players improving together</span></div>
+  </section>`;
+}
+
+function welcomeView() {
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <div class="auth-card">
+      <div class="eyebrow">Welcome to BoardCall</div>
+      <h2>Your move. Your way to connect.</h2>
+      <p class="lead">Find a worthy opponent, choose how you want to communicate, and make every move count.</p>
+      <div class="auth-actions">
+        <button class="btn btn-primary wide" data-view="signup">Create free account ${icon("arrow",18)}</button>
+        <button class="btn btn-light wide" data-view="login">I already have an account</button>
+      </div>
+      <div class="auth-separator">Why players choose us</div>
+      <div class="stats-row">
+        <div class="stat"><small>Games today</small><strong>8.4k</strong></div>
+        <div class="stat"><small>Active players</small><strong>2.1k</strong></div>
+        <div class="stat"><small>Avg. rating</small><strong>1,284</strong></div>
+      </div>
+      <p class="terms">By continuing, you agree to BoardCall's Terms and Privacy Policy.</p>
+    </div>
+  </section></main>`;
+}
+
+function signupView() {
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} Back</button>
+    <form class="auth-card stack" id="signup-form">
+      <div><div class="eyebrow">Start playing</div><h2>Create your account</h2><p class="lead">Just your email—no social login, no distractions.</p></div>
+      <div class="field"><label for="signup-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
+      <div class="field"><label for="signup-password">Create password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="signup-password" name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" minlength="8" required></div><span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
+      <label class="check-row"><input name="terms" type="checkbox" required> I agree to the Terms of Play and Privacy Policy</label>
+      <button class="btn btn-primary wide" type="submit">Continue ${icon("arrow",18)}</button>
+      <p class="auth-foot">Already a member? <button class="link-button" type="button" data-view="login">Log in</button></p>
+    </form>
+  </section></main>`;
+}
+
+function loginView() {
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} Back</button>
+    <form class="auth-card stack" id="login-form">
+      <div><div class="eyebrow">Welcome back</div><h2>Ready for your next game?</h2><p class="lead">Log in with the email you used to create your account.</p></div>
+      <div class="field"><label for="login-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
+      <div class="field"><div class="row between"><label for="login-password">Password</label><button class="link-button" type="button" data-action="forgot">Forgot password?</button></div><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" required></div></div>
+      <button class="btn btn-primary wide" type="submit">Log in ${icon("arrow",18)}</button>
+      <p class="auth-foot">New to BoardCall? <button class="link-button" type="button" data-view="signup">Create an account</button></p>
+    </form>
+  </section></main>`;
+}
+
+const blockedNames = ["admin", "moderator", "idiot", "nazi", "racist", "fuck", "shit"];
+
+function validateUsername(value) {
+  const name = value.trim();
+  const letters = (name.match(/[a-z]/gi) || []).length;
+  const adjacency = /\._|_\./.test(name);
+  const allowed = /^[a-zA-Z0-9_\.]*$/.test(name);
+  const offensive = blockedNames.some(word => name.toLowerCase().includes(word));
+  return {
+    letters: letters >= 3,
+    notNumbers: !/^\d+$/.test(name) && name.length > 0,
+    adjacency: !adjacency,
+    allowed,
+    length: name.length >= 3 && name.length <= 20,
+    respectful: !offensive,
+    valid: letters >= 3 && !/^\d+$/.test(name) && !adjacency && allowed && name.length >= 3 && name.length <= 20 && !offensive
+  };
+}
+
+function usernameView() {
+  const value = state.usernameDraft;
+  const rules = validateUsername(value);
+  const rule = (ok, label) => `<span class="rule ${value ? (ok ? "ok" : "bad") : ""}">${icon(ok && value ? "check" : "more", 12)} ${label}</span>`;
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <form class="auth-card" id="username-form">
+      <div class="eyebrow">One last thing</div><h2>Choose your player name</h2><p class="lead">This is how opponents and friends will find you. You can change it later.</p>
+      <div class="username-preview">${avatar(value || "New player")}<div><strong>${escapeHTML(value || "Your username")}</strong><div class="muted" style="font-size:11px">Starting rating · 1200</div></div></div>
+      <div class="field"><label for="username">Username</label><div class="input-wrap"><span class="field-icon">${icon("at",18)}</span><input id="username" class="${value && !rules.valid ? "input-error" : ""}" name="username" value="${escapeHTML(value)}" maxlength="20" autocomplete="username" placeholder="e.g. mok_a" required></div>${value && !rules.valid ? '<span class="field-error">That username doesn\'t meet the requirements below.</span>' : '<span class="field-hint">Usernames are unique and checked for respectful play.</span>'}</div>
+      <div class="rule-list">${rule(rules.letters,"At least 3 letters")}${rule(rules.notNumbers,"Not only numbers")}${rule(rules.adjacency,"No ._ or _.")}${rule(rules.allowed,"Letters, numbers, _ or .")}${rule(rules.length,"3–20 characters")}${rule(rules.respectful,"Respectful language")}</div>
+      <button class="btn btn-primary wide" style="margin-top:22px" type="submit" ${rules.valid ? "" : "disabled"}>Enter BoardCall ${icon("arrow",18)}</button>
+      <p class="terms">Choose thoughtfully. Your username is always subject to community guidelines.</p>
+    </form>
+  </section></main>`;
+}
+
+const navItems = [
+  ["home", "home", "Home"], ["gameSetup", "play", "Play"], ["friends", "users", "Friends"],
+  ["classes", "book", "Classes"], ["profile", "user", "Profile"], ["settings", "settings", "Settings"]
+];
+
+function pageMeta() {
+  const data = {
+    home: [`Good afternoon, ${state.user.username}`, "Ready to make your next move?"], gameSetup: ["Find a game", "Choose your pace and how you connect"],
+    game: ["Live match", "Ranked rapid · Fair-play monitored"], review: ["Game review", "Replay the game and learn from every move"],
+    friends: ["Friends", "Find players and start a private game"], classes: ["Chess classes", "Build your skills one clear lesson at a time"],
+    profile: [state.user.username, "Your rating, results, and progress"], settings: ["Settings", "Manage your BoardCall experience"]
+  };
+  return data[state.view] || ["BoardCall", "Play. Talk. Improve."];
+}
+
+function activeNav(view) {
+  if (["game", "review"].includes(state.view)) return view === "gameSetup";
+  return state.view === view;
+}
+
+function shell(content) {
+  const [title, subtitle] = pageMeta();
+  return `<div class="app-shell">
+    <aside class="sidebar">
+      <button class="brand" data-view="home" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></button>
+      <nav class="nav-list" aria-label="Main navigation">${navItems.map(([view, ico, label]) => `<button class="nav-item ${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,19)}<span>${label}</span></button>`).join("")}</nav>
+      <div class="nav-spacer"></div>
+      <div class="sidebar-rating"><small>Rapid rating</small><strong>${state.user.rating.toLocaleString()}</strong><div class="rating-progress"><span></span></div><small>32 pts to Silver II</small></div>
+    </aside>
+    <header class="app-topbar"><div class="page-title"><h1>${escapeHTML(title)}</h1><p>${escapeHTML(subtitle)}</p></div><div class="top-actions"><span class="online-dot" title="Online"></span><button class="btn btn-light btn-icon" data-action="notifications" aria-label="Notifications">${icon("bell",18)}</button><button class="btn btn-light btn-sm desktop-only" data-view="profile">${avatar(state.user.username)} <span>${escapeHTML(state.user.username)}</span></button></div></header>
+    <main class="content ${state.view === "game" ? "game-content" : ""}">${content}</main>
+    <nav class="mobile-nav" aria-label="Mobile navigation">${navItems.slice(0,5).map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span></button>`).join("")}</nav>
+  </div>${state.modal ? modalView() : ""}${state.resultVisible ? resultOverlay() : ""}`;
+}
+
+const friends = [
+  { name: "Mateo_K", rating: 1312, online: true, note: "In lobby" },
+  { name: "NoraKnight", rating: 1244, online: true, note: "Playing blitz" },
+  { name: "sam_rooks", rating: 1189, online: false, note: "2h ago" }
+];
+
+function homeView() {
+  return shell(`<section class="home-hero">
+    <div class="home-hero-copy"><div class="eyebrow" style="color:#5ee2af">Your board is ready</div><h2>Every great game starts with a call.</h2><p>Match with a player near your rating, choose chat or call mode, and make the first move.</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} Play online</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} Play with a friend</button></div></div>${miniBoard()}
+  </section>
+  <div class="home-grid">
+    <div class="stack">
+      <section class="card card-pad"><div class="section-head"><div><h2>Choose your game</h2><p class="muted">Competitive or casual—you set the tone.</p></div></div><div class="play-modes">
+        <button class="play-mode" data-action="quick-match"><span class="play-mode-icon">${icon("globe",22)}</span><h3>Play online</h3><p>Ranked matchmaking near your level</p></button>
+        <button class="play-mode" data-action="friend-setup"><span class="play-mode-icon">${icon("users",22)}</span><h3>Play with a friend</h3><p>Send an invite or private link</p></button>
+      </div></section>
+      <section class="card card-pad"><div class="section-head"><div><h3>Recent games</h3><p class="muted">Your latest rated matches</p></div><button class="link-button" data-view="profile">See all</button></div>
+        ${[
+          ["TheoB", "Won", "+11", "24 moves · 8m ago"], ["endgame_em", "Lost", "−8", "41 moves · Yesterday"], ["AvaCastle", "Won", "+9", "32 moves · 2d ago"]
+        ].map(([name,result,change,note]) => `<div class="match-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:11px">${note}</div></div><span class="badge ${result === "Lost" ? "red" : ""}">${result}</span><strong class="${result === "Lost" ? "negative" : "positive"}" style="font-size:12px">${change}</strong><button class="btn btn-ghost btn-icon" data-action="demo-review" aria-label="Review game">${icon("barChart",17)}</button></div>`).join("")}
+      </section>
+    </div>
+    <aside class="stack">
+      <section class="card card-pad"><div class="section-head"><div><h3>Your week</h3><p class="muted">Up 46 rating points</p></div><span class="badge">On form</span></div><div class="stats-row"><div class="stat"><small>Rating</small><strong>${state.user.rating}</strong></div><div class="stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="stat"><small>Win rate</small><strong>61%</strong></div></div></section>
+      <section class="card daily-lesson"><div class="lesson-art">${icon("play",32)}</div><div class="card-pad"><span class="badge orange">6 min lesson</span><h3 style="margin:12px 0 5px">Spot the fork</h3><p class="muted" style="font-size:12px">Learn how knights create two threats at once.</p><button class="btn btn-dark wide btn-sm" data-view="classes">Start lesson</button></div></section>
+      <section class="card card-pad"><div class="section-head"><div><h3>Friends online</h3><p class="muted">2 ready to play</p></div><button class="link-button" data-view="friends">View all</button></div>${friends.slice(0,2).map(friend => `<div class="friend-row">${avatar(friend.name)}<span class="status online"></span><div class="grow"><strong>${friend.name}</strong><div class="muted" style="font-size:10px">${friend.rating} · ${friend.note}</div></div><button class="btn btn-light btn-sm" data-action="invite" data-name="${friend.name}">Invite</button></div>`).join("")}</section>
+    </aside>
+  </div>`);
+}
+
+function setupView() {
+  const modeDescriptions = {
+    chat: ["Chat only", "Keep it focused with friendly text chat. No microphone or camera."],
+    call: ["Call mode", "Talk by voice and turn video on or off whenever you choose."]
+  };
+  return shell(`<div class="setup-layout">
+    <section class="card setup-card stack" style="gap:30px">
+      <div><div class="eyebrow">1 · Game</div><div class="section-head"><div><h2>Who are you playing?</h2><p class="muted">Rated matchmaking or a relaxed private game.</p></div></div><div class="choice-grid">
+        <button class="choice-card ${state.setup.type === "online" ? "selected" : ""}" data-setup-type="online"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("globe",23)}</span><h3>Competitive online</h3><p>Match with a similarly rated player. Rating changes apply.</p></button>
+        <button class="choice-card ${state.setup.type === "friend" ? "selected" : ""}" data-setup-type="friend"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("users",23)}</span><h3>Play with a friend</h3><p>Invite a friend or share a private game link.</p></button>
+      </div></div>
+      <div><div class="eyebrow">2 · Communication</div><div class="section-head"><div><h2>How do you want to connect?</h2><p class="muted">Choose before the match. Call settings stay in your control.</p></div></div><div class="choice-grid">
+        <button class="choice-card ${state.setup.mode === "chat" ? "selected" : ""}" data-setup-mode="chat"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("message",23)}</span><h3>Chat only</h3><p>Play with text chat. No audio and no video.</p></button>
+        <button class="choice-card ${state.setup.mode === "call" ? "selected" : ""}" data-setup-mode="call"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("phone",23)}</span><h3>Call mode</h3><p>Voice is included. Camera and mic can be toggled anytime.</p></button>
+      </div></div>
+      <div><div class="eyebrow">3 · Time control</div><div class="section-head"><div><h2>Choose your pace</h2><p class="muted">Each player gets the selected amount of time.</p></div></div><div class="time-grid">
+        ${[[1,"Bullet"],[3,"Blitz"],[5,"Blitz"],[10,"Rapid"],["custom","Custom"]].map(([value,label]) => `<button class="time-choice ${state.setup.minutes === value ? "selected" : ""}" data-time="${value}">${value === "custom" ? icon("settings",18) : `${value} min`}<small>${label}</small></button>`).join("")}
+      </div>${state.setup.minutes === "custom" ? `<div class="field" style="margin-top:12px"><label for="custom-time">Minutes per player</label><input id="custom-time" type="number" min="1" max="60" value="${state.setup.custom}"></div>` : ""}</div>
+    </section>
+    <aside class="card setup-summary"><div class="section-head"><div><div class="eyebrow">Match summary</div><h3>Ready when you are</h3></div></div>
+      <div class="summary-line"><span>Game type</span><strong>${state.setup.type === "online" ? "Rated online" : "Private friend game"}</strong></div>
+      <div class="summary-line"><span>Communication</span><strong>${modeDescriptions[state.setup.mode][0]}</strong></div>
+      <div class="summary-line"><span>Time</span><strong>${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes} minutes</strong></div>
+      <div class="summary-line"><span>Color</span><strong>Assigned randomly</strong></div>
+      <div class="privacy-note">${icon("shield",17)}<span>${state.setup.mode === "call" ? "Your camera starts off. You choose when to turn it on." : "Chat is moderated to keep games respectful."}</span></div>
+      <button class="btn btn-primary wide" data-action="start-match">${state.setup.type === "online" ? `${icon("search",18)} Find my opponent` : `${icon("link",18)} Create private game`}</button>
+      <button class="btn btn-ghost wide btn-sm" data-view="home">Cancel</button>
+    </aside>
+  </div>${state.matchmaking ? matchmakingOverlay() : ""}`);
+}
+
+function matchmakingOverlay() {
+  const friend = state.setup.type === "friend";
+  return `<div class="matchmaking"><div class="matchmaking-card">
+    <div class="radar">${icon(friend ? "link" : "search",34)}</div>
+    <h2>${friend ? "Private game created" : state.matchmakingStep ? "Opponent found!" : "Finding your match…"}</h2>
+    <p class="muted">${friend ? "Your invite is ready. For this prototype, we'll connect a demo opponent." : state.matchmakingStep ? "AlexRook · 1,274 · Great connection" : `Searching for a ${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes}-minute player near your rating.`}</p>
+    ${state.matchmakingStep ? `<div class="badge" style="margin:5px auto 15px">${icon("shield",13)} Fair-play verified</div>` : `<div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">Usually under 10 seconds</small></div>`}
+    <button class="btn btn-ghost btn-sm" data-action="cancel-match">Cancel</button>
+  </div></div>`;
+}
+
+function formatClock(total) {
+  const safe = Math.max(0, Math.ceil(total));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function opponent() { return { username: "AlexRook", rating: 1274 }; }
+
+function playerRow(color, isOpponent = false) {
+  const data = isOpponent ? opponent() : state.user;
+  const game = state.game;
+  const active = game?.turn === color && game.status === "active";
+  const caps = capturedPieces(game.history)[color];
+  return `<div class="card player-card">
+    ${avatar(data.username, isOpponent ? "dark" : "")}
+    <div class="player-meta"><strong>${escapeHTML(data.username)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${formatClock(game.clocks[color])}</time>
+  </div>`;
+}
+
+function boardHTML(board, {
+  interactive = true,
+  orientation = state.boardOrientation,
+  review = false,
+  interactionAttr = "data-square",
+  selection = state.selected,
+  legalMoves = state.legal,
+  gameContext = state.game,
+  highlightMove = null
+} = {}) {
+  const rowOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
+  const colOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
+  const currentCheck = !review && gameContext && isInCheck(board, gameContext.turn) ? gameContext.turn : null;
+  const markedMove = highlightMove || (!review ? gameContext?.lastMove : null);
+  let html = "";
+  rowOrder.forEach((row, displayRow) => colOrder.forEach((col, displayCol) => {
+    const piece = board[row][col];
+    const isDark = (row + col) % 2 === 1;
+    const selected = !review && selection?.row === row && selection?.col === col;
+    const legal = !review && legalMoves.find(move => move.to.row === row && move.to.col === col);
+    const last = markedMove && ((markedMove.from.row === row && markedMove.from.col === col) || (markedMove.to.row === row && markedMove.to.col === col));
+    const inCheck = currentCheck && piece?.type === "k" && piece.color === currentCheck;
+    const rankCoord = displayCol === 0 ? `<span class="coord rank">${8 - row}</span>` : "";
+    const fileCoord = displayRow === 7 ? `<span class="coord file">${files[col]}</span>` : "";
+    html += `<button class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""}" ${interactive ? `${interactionAttr}="${row},${col}"` : "disabled"} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
+      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}
+    </button>`;
+  }));
+  return `<div class="chess-board">${html}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
+}
+
+function promotionSelectorHTML() {
+  if (!state.promotion) return "";
+  const color = state.promotion.color;
+  const choices = [["q","Queen"],["r","Rook"],["b","Bishop"],["n","Knight"]];
+  return `<div class="promotion-backdrop" role="dialog" aria-modal="true" aria-labelledby="promotion-title"><section class="promotion-menu"><div><span class="eyebrow">Pawn promotion</span><h3 id="promotion-title">${state.moveSubmitting ? "Confirming promotion…" : "Choose your new piece"}</h3><p>The move is paused until a valid choice is confirmed.</p></div><div class="promotion-choices">${choices.map(([piece,label]) => `<button data-promotion-piece="${piece}" aria-label="Promote to ${label}" ${state.moveSubmitting ? "disabled" : ""}><span class="piece ${color === "w" ? "white" : "black"}">${pieceSymbols[`${color}${piece}`]}</span><small>${label}</small></button>`).join("")}</div></section></div>`;
+}
+
+function moveHistoryHTML() {
+  if (!state.game.history.length) return `<div class="empty-state">${icon("clock",30)}<p style="margin:10px 0 0">Your moves will appear here.</p></div>`;
+  let rows = "";
+  for (let i = 0; i < state.game.history.length; i += 2) {
+    rows += `<div class="move-no">${i / 2 + 1}.</div><div class="move-cell">${state.game.history[i]?.notation || ""}</div><div class="move-cell">${state.game.history[i + 1]?.notation || ""}</div>`;
+  }
+  return `<div class="move-table">${rows}</div>`;
+}
+
+function chatHTML() {
+  return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div>`).join("")}</div>
+  <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder="Write a respectful message…" aria-label="Chat message"><button class="btn btn-primary" aria-label="Send">${icon("send",16)}</button></form>`;
+}
+
+function callHTML() {
+  return `<div class="panel-body"><div class="call-view">
+    <div class="video-tile">${avatar(opponent().username,"dark")}<span class="video-label">${opponent().username} · camera off</span></div>
+    <div class="video-tile you">${state.call.camera ? `<div style="font-size:11px;text-align:center">${icon("video",28)}<br>Your video preview</div>` : avatar(state.user.username)}<span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
+    <div class="call-controls"><button class="btn btn-icon ${state.call.mic ? "btn-dark" : "off"}" data-action="toggle-mic" aria-label="Toggle microphone">${icon(state.call.mic ? "mic" : "micOff",18)}</button><button class="btn btn-icon ${state.call.camera ? "btn-dark" : "off"}" data-action="toggle-camera" aria-label="Toggle camera">${icon(state.call.camera ? "video" : "videoOff",18)}</button><button class="btn btn-icon btn-light" data-action="report" aria-label="Safety options">${icon("shield",18)}</button></div>
+    <div class="privacy-note">${icon("shield",16)} <span>Audio and video controls remain private to you. Safety tools are always available.</span></div>
+  </div></div>`;
+}
+
+function gamePanelHTML() {
+  const commLabel = state.setup.mode === "call" ? "Call" : "Chat";
+  return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab ${state.gamePanel === "moves" ? "active" : ""}" data-game-panel="moves">${icon("clock",14)} Moves</button><button class="panel-tab ${state.gamePanel === "comm" ? "active" : ""}" data-game-panel="comm">${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${commLabel}</button></div>
+    ${state.gamePanel === "moves" ? `<div class="panel-body">${moveHistoryHTML()}</div>` : (state.setup.mode === "call" ? callHTML() : chatHTML())}
+  </section>`;
+}
+
+function gameStatusText() {
+  if (!state.game) return "";
+  if (state.game.status !== "active") return "Game complete";
+  const check = isInCheck(state.game.board, state.game.turn);
+  if (check) return `${state.game.turn === state.playerColor ? "Your king" : "Opponent's king"} is in check`;
+  return state.game.turn === state.playerColor ? "Your turn — take your time" : `${opponent().username} is thinking…`;
+}
+
+function gameView() {
+  if (!state.game) return setupView();
+  const otherColor = state.playerColor === "w" ? "b" : "w";
+  return shell(`<div class="game-layout">
+    <aside class="game-info">
+      ${playerRow(otherColor, true)}
+      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">Match</strong><span class="badge">${state.setup.type === "online" ? "Rated" : "Private"}</span></div><div class="summary-line"><span>Mode</span><strong>${state.setup.mode === "call" ? "Voice + optional video" : "Text chat"}</strong></div><div class="summary-line"><span>Color</span><strong>You play ${state.playerColor === "w" ? "White" : "Black"}</strong></div><button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} Safety tools</button></div>
+      <div class="game-status">${gameStatusText()}</div>
+      ${playerRow(state.playerColor, false)}
+    </aside>
+    <section class="board-wrap"><div class="turn-banner"><span><strong>${gameStatusText()}</strong></span><span>${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${state.setup.mode === "call" ? "Call connected" : "Chat only"}</span></div>${boardHTML(state.game.board)}<div class="board-actions"><button class="btn btn-light btn-sm" data-action="offer-draw">½ Offer draw</button><button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} Resign</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
+    ${gamePanelHTML()}
+  </div>`);
+}
+
+function ensureDemoGame() {
+  if (state.game?.history.length) return;
+  state.game = createGame(10);
+  const sequence = [
+    ["e2","e4"],["d7","d6"],["g1","f3"],["d6","d5"],["f3","g5"],["d5","e4"],
+    ["d1","h5"],["d8","d2"],["c1","d2"],["c8","g4"],["h5","f7"],["e8","d8"],
+    ["f1","b5"],["e7","e5"],["f7","e8"]
+  ];
+  sequence.forEach(([from,to]) => playCoordinateMove(state.game, from, to));
+  const queenGrab = state.game.history[7];
+  if (queenGrab) Object.assign(queenGrab, {
+    classification: "Blunder",
+    reviewNote: "This queen capture wins a pawn, but the queen is immediately lost to Bxd2.",
+    bestAlternative: "Nf6",
+    suggestion: { from: "g8", to: "f6" }
+  });
+  const pawnPush = state.game.history[13];
+  if (pawnPush) Object.assign(pawnPush, {
+    classification: "Mistake",
+    reviewNote: "This opens the e-file and allows checkmate on e8 on the very next move.",
+    bestAlternative: "c6",
+    suggestion: { from: "c7", to: "c6" }
+  });
+  if (state.game.status === "active") {
+    state.game.status = "resigned";
+    state.game.winner = "w";
+  }
+  state.playerColor = "w";
+  state.boardOrientation = "w";
+  state.reviewIndex = state.game.history.length;
+  state.reviewTrial = null;
+}
+
+function classificationMeta(label) {
+  const map = {
+    "Great Move": ["!", "#12a88b"], "Brilliant": ["!!", "#9561d1"],
+    "Excellent": ["★", "#18a9a0"], "Good": ["✓", "#74a34b"], "Book": ["B", "#6b7fba"],
+    "Best Move": ["✓", "#0aa36c"], "Excellent Move": ["★", "#18a9a0"], "Good Move": ["✓", "#74a34b"],
+    "Inaccuracy": ["?!", "#e1ad31"], "Mistake": ["?", "#e9873b"], "Blunder": ["??", "#df504c"],
+    "Missed Win": ["!", "#d69037"], "Brilliant Move": ["!!", "#9561d1"]
+  };
+  return map[label] || ["✓", "#74a34b"];
+}
+
+function reviewExplanation(record, index) {
+  if (!record) return ["Game start", "Both sides begin from an equal position. Develop pieces and control the center."];
+  const label = record.classification;
+  if (label === "Blunder") return ["A costly blunder", "This move leaves a piece undefended and gives the opponent a strong tactical chance."];
+  if (label === "Mistake") return ["This loses momentum", "A quieter developing move would keep the position balanced and your king safer."];
+  if (label === "Brilliant Move") return ["Brilliant idea!", "This move offers material to unlock a much stronger attack. Great tactical awareness."];
+  if (record.capture) return [`${label}: ${record.notation}`, "You improved the material balance while keeping your position coordinated."];
+  if (index === 8) return ["King safety secured", "Castling brings your rook into the game and moves the king away from the center."];
+  return [`${label}: ${record.notation}`, "A sensible move that supports your position. Look for forcing checks and captures next."];
+}
+
+function reviewMoveList() {
+  return state.game.history.map((record, index) => {
+    const [symbol,color] = classificationMeta(record.classification);
+    return `<button class="review-move ${state.reviewIndex === index + 1 ? "active" : ""}" data-review-index="${index + 1}" style="width:100%;border:0;background:${state.reviewIndex === index + 1 ? "" : "transparent"};text-align:left"><span>${Math.floor(index / 2) + 1}${record.color === "w" ? "." : "..."}</span><strong>${record.notation}</strong><span class="row"><span class="classification" style="background:${color};width:20px;height:20px;font-size:9px">${symbol}</span>${record.classification}</span></button>`;
+  }).join("");
+}
+
+function legacyReviewView() {
+  ensureDemoGame();
+  const index = Math.min(state.reviewIndex, state.game.snapshots.length - 1);
+  const board = state.game.snapshots[index];
+  const record = index ? state.game.history[index - 1] : null;
+  const evaluation = state.game.evaluations[index] || 0;
+  const whiteShare = Math.max(8, Math.min(92, 50 + evaluation * 6));
+  const [title, explanation] = reviewExplanation(record, index - 1);
+  const [symbol, color] = classificationMeta(record?.classification || "Best Move");
+  return shell(`<div class="review-layout">
+    <section class="review-board"><div class="eval-wrap"><div class="eval-bar"><span class="eval-score top">${evaluation < 0 ? Math.abs(evaluation).toFixed(1) : ""}</span><div class="eval-white" style="height:${whiteShare}%"></div><span class="eval-score bottom">${evaluation >= 0 ? `+${evaluation.toFixed(1)}` : ""}</span></div>${boardHTML(board,{ interactive:false, review:true })}</div>
+      <div class="review-controls"><button class="btn btn-light" data-action="review-start" aria-label="First move">${icon("skipBack",16)}</button><button class="btn btn-light" data-action="review-prev" aria-label="Previous move">${icon("chevronLeft",18)}</button><input class="move-slider" aria-label="Move in game" type="range" min="0" max="${state.game.history.length}" value="${index}" id="review-slider"><button class="btn btn-light" data-action="review-next" aria-label="Next move">${icon("chevronRight",18)}</button><button class="btn btn-light" data-action="review-end" aria-label="Last move">${icon("skipForward",16)}</button></div>
+    </section>
+    <aside class="stack">
+      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">1–0</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>You · White</small><strong>89.4%</strong><div class="accuracy-bar"><span style="width:89.4%"></span></div></div><div class="accuracy-card"><small>AlexRook · Black</small><strong>81.7%</strong><div class="accuracy-bar"><span style="width:81.7%"></span></div></div></div><div class="stats-row" style="margin-top:12px"><div class="stat"><small>Blunders</small><strong>1</strong></div><div class="stat"><small>Mistakes</small><strong>2</strong></div><div class="stat"><small>Best move</small><strong style="font-size:16px">Re1</strong></div></div></section>
+      <section class="review-callout ${record?.classification === "Brilliant Move" ? "brilliant" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy"].includes(record?.classification) ? '<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move</button>' : ""}</section>
+      <section class="card card-pad"><div class="section-head"><div><h3>Move by move</h3><p class="muted">Select any move to inspect it</p></div></div><div class="review-list">${reviewMoveList()}</div></section>
+      <div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-light grow" data-view="home">Back home</button></div>
+    </aside>
+  </div>`);
+}
+
+function effectiveReviewClassification(record) {
+  if (!record) return "Best Move";
+  return record.analysis?.classification || (record.notation?.endsWith("#") ? "Best Move" : record.classification);
+}
+
+function reviewGameSignature() {
+  return JSON.stringify(state.game.history.map(move => [move.from.row, move.from.col, move.to.row, move.to.col, move.promotion || ""]));
+}
+
+function analysisCacheKey(signature) {
+  let hash = 2166136261;
+  for (let index = 0; index < signature.length; index++) hash = Math.imul(hash ^ signature.charCodeAt(index), 16777619);
+  return `boardcall-review-v1-${(hash >>> 0).toString(16)}`;
+}
+
+function startReviewAnalysis(force = false) {
+  if (!state.game?.history.length || state.reviewStatus === "analyzing") return;
+  const signature = reviewGameSignature();
+  const cacheKey = analysisCacheKey(signature);
+  if (!force) {
+    try {
+      const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+      if (cached?.signature === signature && cached.analysis?.version === 1) {
+        state.reviewAnalysis = cached.analysis;
+        state.reviewProgress = 100;
+        state.reviewStatus = "complete";
+        render();
+        return;
+      }
+    } catch {}
+  }
+  state.reviewWorker?.terminate();
+  state.reviewAnalysis = { records: [], summary: null, engine: "BoardCall Search 1.0" };
+  state.reviewProgress = 0;
+  state.reviewStatus = "analyzing";
+  const worker = new Worker(new URL("./analysis-worker.js", import.meta.url), { type: "module" });
+  state.reviewWorker = worker;
+  worker.addEventListener("message", event => {
+    const message = event.data;
+    if (message.type === "progress") {
+      state.reviewProgress = message.progress;
+      state.reviewAnalysis.records[message.partial.index] = message.partial;
+      if (state.view === "review") render();
+      return;
+    }
+    if (message.type === "complete") {
+      state.reviewAnalysis = message.analysis;
+      state.reviewProgress = 100;
+      state.reviewStatus = "complete";
+      state.reviewWorker = null;
+      worker.terminate();
+      try { localStorage.setItem(cacheKey, JSON.stringify({ signature, analysis: message.analysis })); } catch {}
+      if (state.view === "review") render();
+      return;
+    }
+    if (message.type === "error") {
+      state.reviewStatus = "error";
+      state.reviewWorker = null;
+      worker.terminate();
+      if (state.view === "review") render();
+    }
+  });
+  worker.postMessage({ type: "analyze", signature, minutes: 10, moves: state.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null, color: move.color })) });
+  render();
+}
+
+function engineSuggestion(move) {
+  if (!move || move.length < 4) return null;
+  return { from: move.slice(0,2), to: move.slice(2,4), promotion: move[4] || null };
+}
+
+function reviewAnalytics() {
+  const engineRecords = state.reviewAnalysis?.records || [];
+  if (state.reviewStatus === "complete" && state.reviewAnalysis?.summary) {
+    const records = state.game.history.map((move, index) => {
+      const analysis = engineRecords[index];
+      return {
+        ...move,
+        classification: analysis?.classification || "Good",
+        analysis,
+        bestAlternative: analysis?.bestNotation || null,
+        suggestion: engineSuggestion(analysis?.bestMove)
+      };
+    });
+    const playerMoves = records.filter(move => move.color === state.playerColor);
+    const summary = state.reviewAnalysis.summary;
+    return {
+      records,
+      accuracy: summary.accuracy,
+      counts: summary.counts,
+      result: state.game.winner === "w" ? "1–0" : state.game.winner === "b" ? "0–1" : "½–½",
+      blunders: summary.counts[state.playerColor].Blunder,
+      mistakes: summary.counts[state.playerColor].Mistake,
+      bestMove: playerMoves.find(move => move.analysis?.index === summary.bestMoveIndex)?.notation || playerMoves.find(move => ["Brilliant", "Great Move", "Best Move"].includes(move.classification))?.notation || "—",
+      turningPoint: records[summary.turningPointIndex] || null,
+      biggestMiss: records[summary.missedOpportunityIndex] || records.filter(move => ["Blunder", "Mistake"].includes(move.classification)).sort((a,b) => (b.analysis?.winProbabilityLoss || 0) - (a.analysis?.winProbabilityLoss || 0))[0] || null
+    };
+  }
+  const weights = { "Brilliant Move": 100, "Best Move": 100, "Excellent Move": 96, "Good Move": 88, Inaccuracy: 67, Mistake: 42, Blunder: 12, "Missed Win": 30 };
+  const records = state.game.history.map(record => ({ ...record, classification: effectiveReviewClassification(record) }));
+  const accuracy = color => {
+    const moves = records.filter(move => move.color === color);
+    if (!moves.length) return 100;
+    return Math.round((moves.reduce((sum, move) => sum + (weights[move.classification] ?? 82), 0) / moves.length) * 10) / 10;
+  };
+  const playerMoves = records.filter(move => move.color === state.playerColor);
+  const biggestMiss = records.find(move => ["Blunder", "Mistake", "Missed Win"].includes(move.classification));
+  let turningPoint = null;
+  let largestSwing = 0;
+  records.forEach((move, index) => {
+    const before = state.game.evaluations[index] || 0;
+    const after = state.game.evaluations[index + 1] || 0;
+    if (Math.abs(after - before) > largestSwing) {
+      largestSwing = Math.abs(after - before);
+      turningPoint = move;
+    }
+  });
+  return {
+    records,
+    accuracy: { w: accuracy("w"), b: accuracy("b") },
+    result: state.game.winner === "w" ? "1–0" : state.game.winner === "b" ? "0–1" : "½–½",
+    blunders: playerMoves.filter(move => move.classification === "Blunder").length,
+    mistakes: playerMoves.filter(move => move.classification === "Mistake").length,
+    bestMove: playerMoves.find(move => ["Brilliant Move", "Best Move"].includes(move.classification))?.notation || "—",
+    turningPoint,
+    biggestMiss
+  };
+}
+
+function effectiveReviewExplanation(record) {
+  if (!record) return ["Game start", "Both sides begin level. Develop pieces, control the center, and prepare your king for safety."];
+  const label = effectiveReviewClassification(record);
+  if (record.notation?.endsWith("#")) return ["Checkmate", `${record.notation} ends the game. The checked king has no legal escape, block, or capture.`];
+  if (record.analysis?.explanation) return [`${label}: ${record.notation}`, record.analysis.explanation];
+  if (record.reviewNote) return [`${label}: ${record.notation}`, record.reviewNote];
+  if (label === "Blunder") return ["A costly blunder", "This move causes a major material or positional loss. Use Try Again to find a safer continuation."];
+  if (label === "Mistake") return ["A better move was available", "This move gives away part of the advantage. Check forcing moves and threats before committing."];
+  if (label === "Inaccuracy") return ["Slightly imprecise", "The position remains playable, but a more active move would keep greater pressure."];
+  if (record.castle) return ["King safety secured", "Castling protects the king and connects the rooks."];
+  if (record.capture) return [`${label}: ${record.notation}`, "This capture changes the material balance. Check the opponent's recaptures before moving on."];
+  return [`${label}: ${record.notation}`, "A sound move that supports the position. Continue checking for forcing moves: checks, captures, and threats."];
+}
+
+function effectiveReviewMoveList(analysis) {
+  return analysis.records.map((record, index) => {
+    const [symbol,color] = classificationMeta(record.classification);
+    const active = !state.reviewTrial && state.reviewIndex === index + 1;
+    return `<button class="review-move ${active ? "active" : ""}" data-review-index="${index + 1}" style="width:100%;border:0;background:${active ? "" : "transparent"};text-align:left"><span>${Math.floor(index / 2) + 1}${record.color === "w" ? "." : "..."}</span><strong>${record.notation}</strong><span class="row"><span class="classification" style="background:${color};width:20px;height:20px;font-size:9px">${symbol}</span>${record.classification}</span></button>`;
+  }).join("");
+}
+
+function createReviewTrial(targetIndex) {
+  const targetRecord = reviewAnalytics().records[targetIndex];
+  if (!targetRecord) return;
+  const trialGame = createGame(10);
+  state.game.history.slice(0, targetIndex).forEach(move => playMove(trialGame, { from: move.from, to: move.to, promotion: move.promotion }));
+  state.reviewTrial = { targetIndex, targetRecord, game: trialGame, selected: null, legal: [], complete: false, feedback: "" };
+}
+
+function handleReviewTrialSquare(row, col) {
+  const trial = state.reviewTrial;
+  if (!trial || trial.complete) return;
+  const chosen = trial.legal.find(move => move.to.row === row && move.to.col === col);
+  if (trial.selected && chosen) {
+    const played = playMove(trial.game, chosen);
+    const repeated = chosen.from.row === trial.targetRecord.from.row && chosen.from.col === trial.targetRecord.from.col && chosen.to.row === trial.targetRecord.to.row && chosen.to.col === trial.targetRecord.to.col;
+    const suggestion = trial.targetRecord.suggestion;
+    const foundSuggestion = suggestion && toAlgebraic(chosen.from.row, chosen.from.col) === suggestion.from && toAlgebraic(chosen.to.row, chosen.to.col) === suggestion.to && (chosen.promotion || null) === (suggestion.promotion || null);
+    const attemptKey = `${toAlgebraic(chosen.from.row, chosen.from.col)}${toAlgebraic(chosen.to.row, chosen.to.col)}${chosen.promotion || ""}`;
+    const alternative = trial.targetRecord.analysis?.alternatives?.find(candidate => candidate.move === attemptKey);
+    const bestAlternative = trial.targetRecord.analysis?.alternatives?.[0];
+    const strongAlternative = alternative && bestAlternative && alternative.evaluation.type === "cp" && bestAlternative.evaluation.type === "cp" && Math.abs(alternative.evaluation.pawns - bestAlternative.evaluation.pawns) <= .35;
+    trial.complete = true;
+    trial.selected = null;
+    trial.legal = [];
+    trial.feedback = repeated
+      ? `${played.notation} repeats the game move. Reset the position and look for a safer option.`
+      : foundSuggestion
+        ? `Great find — ${played.notation} avoids the problem and matches the suggested move.`
+        : strongAlternative
+          ? `Strong alternative — ${played.notation} is close to the engine's best move.`
+          : `${played.notation} is legal, but the engine still prefers ${trial.targetRecord.bestAlternative || "another continuation"}.`;
+    render();
+    return;
+  }
+  const piece = trial.game.board[row][col];
+  if (piece?.color === trial.game.turn) {
+    trial.selected = { row, col };
+    trial.legal = legalMovesFor(trial.game, row, col);
+  } else {
+    trial.selected = null;
+    trial.legal = [];
+  }
+  render();
+}
+
+function playReviewSuggestion() {
+  const targetIndex = state.reviewTrial?.targetIndex ?? state.reviewIndex - 1;
+  const targetRecord = reviewAnalytics().records[targetIndex];
+  if (!targetRecord?.suggestion) return;
+  createReviewTrial(targetIndex);
+  const played = playCoordinateMove(state.reviewTrial.game, targetRecord.suggestion.from, targetRecord.suggestion.to, targetRecord.suggestion.promotion);
+  if (!played) return;
+  state.reviewTrial.complete = true;
+  state.reviewTrial.feedback = `${played.notation} is the suggested move because it avoids the tactical problem.`;
+  render();
+}
+
+function evaluationDisplay(payload) {
+  if (!payload) return { score: 0, text: "0.0" };
+  if (payload.type === "mate") return { score: payload.mate > 0 ? 12 : -12, text: `M${Math.abs(payload.mate)}` };
+  return { score: payload.pawns || 0, text: `${payload.pawns > 0 ? "+" : ""}${(payload.pawns || 0).toFixed(1)}` };
+}
+
+function bestMovePosition(index, record) {
+  if (!record?.suggestion || index <= 0) return null;
+  const game = createGame(10);
+  state.game.history.slice(0, index - 1).forEach(move => playMove(game, { from: move.from, to: move.to, promotion: move.promotion }));
+  const played = playCoordinateMove(game, record.suggestion.from, record.suggestion.to, record.suggestion.promotion);
+  return played ? { board: game.board, lastMove: game.lastMove, game } : null;
+}
+
+function reviewTimeline(records) {
+  const important = new Set(["Brilliant", "Great Move", "Inaccuracy", "Mistake", "Blunder", "Missed Win"]);
+  return `<div class="review-timeline" aria-label="Important move timeline">${records.map((move,index) => important.has(move.classification) ? `<button data-review-index="${index + 1}" class="timeline-marker marker-${move.classification.toLowerCase().replace(/\s+/g,"-")}" style="left:${((index + 1) / records.length) * 100}%" aria-label="Move ${index + 1}: ${move.classification}" title="${move.notation} · ${move.classification}"></button>` : "").join("")}</div>`;
+}
+
+function analysisProgressView(board, index) {
+  const failed = state.reviewStatus === "error";
+  return shell(`<div class="review-layout"><section class="review-board"><div class="review-position-head"><div><span class="eyebrow">Position</span><strong>Move ${index} of ${state.game.history.length}</strong></div></div><div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><div class="eval-white" style="height:50%"></div></div><span>White</span></div>${boardHTML(board,{ interactive:false, review:true, orientation:state.boardOrientation })}</div></section><aside class="stack"><section class="card analysis-progress-card"><div class="analysis-orb">${failed ? icon("x",24) : icon("sparkles",24)}</div><div><div class="eyebrow">BoardCall engine</div><h2>${failed ? "Analysis interrupted" : `Analyzing game… ${state.reviewProgress}%`}</h2><p>${failed ? "The saved game is intact. You can safely start the analysis again." : "Evaluating every position, best move, tactical consequence, and continuation in a background worker."}</p></div><div class="analysis-progress"><span style="width:${state.reviewProgress}%"></span></div>${failed ? '<button class="btn btn-primary wide" data-action="retry-analysis">Retry analysis</button>' : '<small>You can leave this screen; completed analysis is cached on this device.</small>'}</section></aside></div>`);
+}
+
+function reviewSummaryTable(analysis) {
+  const categories = ["Brilliant", "Great Move", "Best Move", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder", "Missed Win"];
+  return `<section class="card card-pad classification-summary"><div class="summary-table-head"><strong>Move quality</strong><span>White</span><span>Black</span></div>${categories.map(category => `<div class="summary-table-row"><span>${category}</span>${["w","b"].map(color => { const count = analysis.counts[color]?.[category] || 0; return `<button data-review-category="${category}" data-review-color="${color}" ${count ? "" : "disabled"}>${count}</button>`; }).join("")}</div>`).join("")}</section>`;
+}
+
+function engineRecommendationHTML(record) {
+  if (!record?.analysis) return "";
+  const principalVariation = record.analysis.principalVariation?.join(" ") || "No reliable continuation available.";
+  return `<section class="card card-pad engine-recommendation"><div class="section-head"><div><div class="eyebrow">Engine recommendation</div><h3>${record.analysis.bestNotation || "No legal move"}</h3></div><span class="badge">${record.analysis.moveAccuracy.toFixed(1)}% move accuracy</span></div><div class="line-toggle"><button class="${state.reviewMode === "played" ? "active" : ""}" data-action="review-show-played">Played · ${record.notation}</button><button class="${state.reviewMode === "best" ? "active" : ""}" data-action="review-show-best" ${record.suggestion ? "" : "disabled"}>Best · ${record.analysis.bestNotation || "—"}</button></div><p><strong>Best continuation:</strong> ${principalVariation}</p><small>${state.reviewAnalysis.engine} · depth ${state.reviewAnalysis.depth}</small></section>`;
+}
+
+function reviewView() {
+  ensureDemoGame();
+  const index = Math.min(state.reviewIndex, state.game.snapshots.length - 1);
+  const board = state.game.snapshots[index];
+  if (state.reviewStatus === "idle") queueMicrotask(() => startReviewAnalysis());
+  if (state.reviewStatus !== "complete") return analysisProgressView(board, index);
+  const analysis = reviewAnalytics();
+  const record = index ? analysis.records[index - 1] : null;
+  const evaluationPayload = index ? record?.analysis?.evaluationAfter : analysis.records[0]?.analysis?.evaluationBefore;
+  const evaluation = evaluationDisplay(evaluationPayload);
+  const whiteShare = Math.max(8, Math.min(92, 50 + evaluation.score * 6));
+  const [title, explanation] = effectiveReviewExplanation(record);
+  const label = effectiveReviewClassification(record);
+  const [symbol, color] = classificationMeta(label);
+  const trial = state.reviewTrial;
+  const playerColorName = state.playerColor === "w" ? "White" : "Black";
+  const opponentColorName = state.playerColor === "w" ? "Black" : "White";
+  const playerAccuracy = analysis.accuracy[state.playerColor];
+  const opponentAccuracy = analysis.accuracy[state.playerColor === "w" ? "b" : "w"];
+  const recommendedPosition = state.reviewMode === "best" ? bestMovePosition(index, record) : null;
+  const reviewBoard = recommendedPosition?.board || board;
+  const reviewHighlight = recommendedPosition?.lastMove || (record ? { from:record.from, to:record.to } : null);
+  const trialBoard = trial ? boardHTML(trial.game.board, {
+    interactive: !trial.complete,
+    review: false,
+    orientation: state.boardOrientation,
+    interactionAttr: "data-trial-square",
+    selection: trial.selected,
+    legalMoves: trial.legal,
+    gameContext: trial.game,
+    highlightMove: trial.complete ? trial.game.lastMove : null
+  }) : "";
+  return shell(`<div class="review-layout">
+    <section class="review-board">
+      <div class="review-position-head"><div><span class="eyebrow">Position</span><strong>${trial ? `Try again before ${trial.targetRecord.notation}` : index ? `Move ${index} of ${state.game.history.length}` : "Starting position"}</strong></div><button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} Flip board</button></div>
+      ${trial ? `<div class="review-trial-banner"><div><strong>Find a better move as ${trial.targetRecord.color === "w" ? "White" : "Black"}</strong><p>${trial.complete ? trial.feedback : "Select a piece, then choose a legal destination."}</p></div><div class="trial-actions">${trial.complete ? '<button class="btn btn-light btn-sm" data-action="reset-review-trial">Reset</button>' : ""}${trial.targetRecord.suggestion ? '<button class="btn btn-dark btn-sm" data-action="show-review-answer">Show suggestion</button>' : ""}<button class="btn btn-ghost btn-sm" data-action="exit-review-trial">Exit</button></div></div>` : ""}
+      <div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><span class="eval-score top">${evaluation.score < 0 ? evaluation.text : ""}</span><div class="eval-white" style="height:${whiteShare}%"></div><span class="eval-score bottom">${evaluation.score >= 0 ? evaluation.text : ""}</span></div><span>White</span></div>${trial ? trialBoard : boardHTML(reviewBoard,{ interactive:false, review:true, orientation:state.boardOrientation, highlightMove:reviewHighlight })}</div>
+      <div class="review-controls"><button class="btn btn-light" data-action="review-start" aria-label="First move" ${index === 0 || trial ? "disabled" : ""}>${icon("skipBack",16)}</button><button class="btn btn-light" data-action="review-prev" aria-label="Previous move" ${index === 0 || trial ? "disabled" : ""}>${icon("chevronLeft",18)}</button><input class="move-slider" aria-label="Move in game" type="range" min="0" max="${state.game.history.length}" value="${index}" id="review-slider" ${trial ? "disabled" : ""}><button class="btn btn-light" data-action="review-next" aria-label="Next move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("chevronRight",18)}</button><button class="btn btn-light" data-action="review-end" aria-label="Last move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("skipForward",16)}</button></div>${reviewTimeline(analysis.records)}
+    </section>
+    <aside class="stack">
+      ${reviewSummaryTable(analysis)}
+      ${engineRecommendationHTML(record)}
+      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">${analysis.result}</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>${escapeHTML(state.user.username)} · ${playerColorName} · You</small><strong>${playerAccuracy}%</strong><div class="accuracy-bar"><span style="width:${playerAccuracy}%"></span></div></div><div class="accuracy-card"><small>${escapeHTML(opponent().username)} · ${opponentColorName}</small><strong>${opponentAccuracy}%</strong><div class="accuracy-bar"><span style="width:${opponentAccuracy}%"></span></div></div></div><div class="stats-row" style="margin-top:12px"><div class="stat"><small>Your blunders</small><strong>${analysis.blunders}</strong></div><div class="stat"><small>Your mistakes</small><strong>${analysis.mistakes}</strong></div><div class="stat"><small>Your best move</small><strong style="font-size:16px">${analysis.bestMove}</strong></div></div></section>
+      <section class="review-callout ${label === "Brilliant Move" ? "brilliant" : ""} ${record?.notation?.endsWith("#") ? "success" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy","Missed Win"].includes(label) && record ? `<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move${record.bestAlternative ? ` · ${record.bestAlternative}` : ""}</button>` : ""}</section>
+      <section class="card card-pad review-insights"><div><small>Turning point</small><strong>${analysis.turningPoint?.notation || "No major swing"}</strong></div><div><small>Biggest miss</small><strong>${analysis.biggestMiss ? `${analysis.biggestMiss.notation} · ${analysis.biggestMiss.classification}` : "None"}</strong></div></section>
+      <section class="card card-pad"><div class="section-head"><div><h3>Move by move</h3><p class="muted">Select any move to inspect it</p></div></div><div class="review-list">${effectiveReviewMoveList(analysis)}</div></section>
+      <div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-light grow" data-view="home">Back home</button></div>
+    </aside>
+  </div>`);
+}
+
+function resultOverlay() {
+  const won = state.game?.winner === state.playerColor;
+  const draw = !state.game?.winner;
+  const reason = state.game?.status === "resigned" ? "by resignation" : state.game?.status === "timeout" ? "on time" : state.game?.status === "checkmate" ? "by checkmate" : state.game?.status === "stalemate" ? "by stalemate" : "by draw";
+  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${won ? state.user.username : opponent().username} wins ${reason}.`}</p></div><div class="result-body stack">
+    <div class="rating-change"><div><small class="muted">Rapid rating</small><strong>${state.user.rating}</strong></div>${icon("arrow",20)}<div><small class="muted">New rating</small><strong class="${won ? "positive" : "negative"}">${draw ? state.user.rating : state.user.rating + (won ? 11 : -8)}</strong></div><span class="badge ${won ? "" : "red"}">${draw ? "±0" : won ? "+11" : "−8"}</span></div>
+    <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
+    <div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div><button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>
+  </div></section></div>`;
+}
+
+function friendsView() {
+  return shell(`<div class="page-grid"><div class="stack">
+    <section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Invite someone online or manage your list.</p></div><span class="badge">${friends.filter(f=>f.online).length} online</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends"></div><div id="friend-list" class="stack" style="margin-top:17px">${friends.map(friend => `<article class="friend-card" data-friend-name="${friend.name.toLowerCase()}">${avatar(friend.name)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow"><strong>${friend.name}</strong><div class="muted" style="font-size:11px">${friend.rating} rating · ${friend.note}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="invite" data-name="${friend.name}" ${friend.online ? "" : "disabled"}>${icon("play",13)} Play</button><button class="btn btn-light btn-icon btn-sm" data-action="friend-menu" aria-label="Friend options">${icon("more",16)}</button></div></article>`).join("")}</div></section>
+    <section class="card card-pad"><div class="section-head"><div><h3>Recent players</h3><p class="muted">People from your latest games</p></div></div>${[["TheoB",1321],["AvaCastle",1255]].map(([name,rating]) => `<div class="friend-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:10px">${rating} · played recently</div></div><button class="btn btn-light btn-sm" data-action="add-friend" data-name="${name}">${icon("plus",14)} Add friend</button></div>`).join("")}</section>
+  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Private game</div><h2 style="margin-bottom:7px">Share a table</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Anyone with this one-time link can join your private game.</p><div class="invite-link"><input readonly value="boardcall.app/join/BC-84K2"><button class="btn btn-light btn-icon" data-action="copy-link" aria-label="Copy link">${icon("copy",16)}</button></div></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Usernames are unique, so you'll always reach the right player.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" required></div><button class="btn btn-primary wide">Send friend request</button></form></section></aside></div>`);
+}
+
+const lessons = [
+  { id:1, level:"Beginner", title:"How every piece moves", desc:"A clear tour of the board and your six pieces.", minutes:8, piece:"♙", color:"", progress:100 },
+  { id:2, level:"Beginner", title:"Your first opening plan", desc:"Develop pieces, control the center, and castle.", minutes:11, piece:"♘", color:"blue", progress:45 },
+  { id:3, level:"Intermediate", title:"Tactical patterns: forks", desc:"Create two threats with one powerful move.", minutes:9, piece:"♞", color:"purple", progress:0 },
+  { id:4, level:"Intermediate", title:"Winning simple endgames", desc:"Turn an extra pawn into a confident win.", minutes:14, piece:"♔", color:"orange", progress:100 },
+  { id:5, level:"Advanced", title:"Positional sacrifices", desc:"Give material to seize long-term control.", minutes:16, piece:"♜", color:"purple", progress:20 },
+  { id:6, level:"Advanced", title:"Rook endgame technique", desc:"Cut off the king and activate your rook.", minutes:13, piece:"♖", color:"blue", progress:0 }
+];
+
+function classesView() {
+  const filtered = state.lessonLevel === "All lessons" ? lessons : lessons.filter(l => l.level === state.lessonLevel);
+  return shell(`<section class="card card-pad" style="margin-bottom:20px"><div class="section-head"><div><div class="eyebrow">BoardCall academy</div><h2>Small lessons. Stronger games.</h2><p class="muted">Beginner-friendly videos, practical positions, and progress you can see.</p></div><div class="desktop-only"><span class="badge">${state.completed.size} completed</span></div></div><div class="course-tabs">${["All lessons","Beginner","Intermediate","Advanced"].map(level => `<button class="course-tab ${state.lessonLevel === level ? "active" : ""}" data-lesson-level="${level}">${level}</button>`).join("")}</div><div class="course-grid">${filtered.map(lesson => `<article class="card course-card"><div class="course-cover ${lesson.color}"><span class="badge" style="background:rgba(255,255,255,.15);color:white">${lesson.level}</span><div class="play-button" style="margin-top:22px">${icon("play",16)}</div><span class="course-piece">${lesson.piece}</span></div><div class="course-body"><div class="row between"><small class="muted">${lesson.minutes} min · Video lesson</small><button class="link-button" data-action="favorite-lesson" data-id="${lesson.id}" aria-label="Save lesson" style="color:${state.favorites.has(lesson.id) ? "#e1514b" : "#87958f"}">${icon("heart",15)}</button></div><h3>${lesson.title}</h3><p>${lesson.desc}</p><div class="row between"><div class="progress-track grow"><span style="width:${lesson.progress}%"></span></div><small class="muted">${lesson.progress}%</small></div><button class="btn ${lesson.progress ? "btn-light" : "btn-primary"} wide btn-sm" style="margin-top:14px" data-action="start-lesson" data-id="${lesson.id}">${lesson.progress === 100 ? "Review lesson" : lesson.progress ? "Continue" : "Start lesson"}</button></div></article>`).join("")}</div></section>`);
+}
+
+function matchRows() {
+  return [["TheoB","Win","+11","Today"],["endgame_em","Loss","−8","Yesterday"],["AvaCastle","Win","+9","Jul 15"],["KaiCheck","Win","+10","Jul 14"]].map(([name,result,change,date]) => `<div class="match-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:10px">5 min · ${date}</div></div><span class="badge ${result === "Loss" ? "red" : ""}">${result}</span><strong class="${result === "Loss" ? "negative" : "positive"}" style="font-size:11px">${change}</strong></div>`).join("");
+}
+
+function profileView() {
+  return shell(`<div class="page-grid"><div class="stack"><section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${escapeHTML(state.user.username)}</h2><p>${escapeHTML(state.user.email)} · Member since April 2026</p><div class="row" style="margin-top:9px"><span class="badge">Silver II</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} Fair player</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} Edit</button></div><div class="profile-stats"><div class="profile-stat"><small>Rapid rating</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>Win rate</small><strong>61%</strong></div></div></section><section class="card card-pad"><div class="section-head"><div><h3>Match history</h3><p class="muted">Last 30 days · +46 rating</p></div><button class="btn btn-light btn-sm" data-action="demo-review">${icon("barChart",15)} Review a game</button></div>${matchRows()}</section></div><aside class="stack"><section class="card card-pad"><div class="section-head"><div><h3>Rating progress</h3><p class="muted">Last 10 games</p></div><span class="badge">+46</span></div><svg viewBox="0 0 300 120" width="100%" role="img" aria-label="Rating rose from 1222 to 1268"><defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#0aa36c" stop-opacity=".25"/><stop offset="1" stop-color="#0aa36c" stop-opacity="0"/></linearGradient></defs><path d="M5 102 37 92 70 97 103 69 136 79 169 55 202 61 235 32 268 42 295 18V115H5Z" fill="url(#area)"/><path d="M5 102 37 92 70 97 103 69 136 79 169 55 202 61 235 32 268 42 295 18" fill="none" stroke="#0aa36c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="295" cy="18" r="5" fill="#0aa36c"/></svg></section><section class="card card-pad"><div class="section-head"><div><h3>Saved lessons</h3><p class="muted">${state.favorites.size} favorites</p></div><button class="link-button" data-view="classes">Browse</button></div>${lessons.filter(l=>state.favorites.has(l.id)).map(l=>`<div class="lesson-row"><span class="play-mode-icon" style="width:39px;height:39px;margin:0">${l.piece}</span><div class="grow"><strong style="font-size:12px">${l.title}</strong><div class="muted" style="font-size:9px">${l.minutes} min · ${l.level}</div></div></div>`).join("") || '<div class="empty-state">No saved lessons yet.</div>'}</section></aside></div>`);
+}
+
+const settingsSections = [
+  ["Account","user"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
+];
+
+function settingsContent() {
+  if (state.settingsTab === "Account") return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Password</h4><p>Last changed 3 months ago</p></div><button class="btn btn-light btn-sm" data-action="change-password">Update</button></div><div class="setting-row"><div><h4>Username</h4><p>${state.user.username} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
+  if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
+  if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
+  if (state.settingsTab === "Privacy") return `<h2>Privacy</h2><p class="muted">Control who can contact you and view your activity.</p>${[["Show online status","Friends can see when you're available",true],["Allow friend requests","Players can add you by username",true],["Show match history","Other players can see your recent games",true],["Messages from non-friends","Allow post-game messages from opponents",false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
+  return `<h2>Blocked users</h2><p class="muted">Blocked players cannot message, call, invite, or add you.</p><div class="empty-state">${icon("shield",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">Your block list is empty</h3><p>You can block someone from their profile or the safety menu in a game.</p></div>`;
+}
+
+function settingsView() {
+  return shell(`<div class="settings-layout"><nav class="card settings-menu">${settingsSections.map(([label,ico])=>`<button class="${state.settingsTab===label?"active":""}" data-settings-tab="${label}">${icon(ico,16)}${label}</button>`).join("")}</nav><section class="card settings-section">${settingsContent()}</section></div>`);
+}
+
+function modalView() {
+  const modals = {
+    resign: ["Resign this game?", "The game will end immediately and count as a loss. This cannot be undone.", "Keep playing", "Resign", "confirm-resign"],
+    draw: ["Offer a draw?", "Your opponent can accept or decline. The game continues while they decide.", "Cancel", "Send offer", "confirm-draw"],
+    report: ["Safety tools", "Mute chat, block this player, or send a report to the moderation team after the game.", "Close", "Report player", "confirm-report"],
+    profile: ["Edit profile", "Your username must still follow BoardCall's uniqueness and community rules.", "Cancel", "Save changes", "save-profile"]
+  };
+  const [title,text,cancel,confirm,action] = modals[state.modal] || ["BoardCall", "This action is ready in the prototype.", "Close", "Done", "close-modal"];
+  return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>${title}</h2><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">${text}</p>${state.modal === "profile" ? `<div class="field"><label>Display name</label><input id="profile-name" value="${escapeHTML(state.user.username)}"></div>` : state.modal === "report" ? `<div class="field"><label>Reason</label><select id="report-reason"><option>Harassment or abusive chat</option><option>Offensive username</option><option>Suspected cheating</option><option>Other safety concern</option></select></div>` : ""}<div class="modal-actions"><button class="btn btn-light" data-action="close-modal">${cancel}</button><button class="btn ${state.modal === "resign" ? "btn-danger" : "btn-primary"}" data-action="${action}">${confirm}</button></div></section></div>`;
+}
+
+function render() {
+  const views = {
+    welcome: welcomeView, signup: signupView, login: loginView, username: usernameView,
+    home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
+    friends: friendsView, classes: classesView, profile: profileView, settings: settingsView
+  };
+  app.innerHTML = (views[state.view] || welcomeView)();
+  requestAnimationFrame(() => {
+    const messages = document.querySelector("#message-list");
+    if (messages) messages.scrollTop = messages.scrollHeight;
+    const reviewList = document.querySelector(".review-list");
+    const activeMove = reviewList?.querySelector(".review-move.active");
+    if (reviewList && activeMove) reviewList.scrollTop = activeMove.offsetTop - reviewList.clientHeight / 2;
+  });
+}
+
+function randomPlayerColor() {
+  if (globalThis.crypto?.getRandomValues) return crypto.getRandomValues(new Uint8Array(1))[0] % 2 ? "w" : "b";
+  return Math.random() >= .5 ? "w" : "b";
+}
+
+function launchGame() {
+  const minutes = Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes);
+  state.reviewWorker?.terminate();
+  state.reviewWorker = null;
+  state.game = createGame(minutes);
+  state.gameId = state.setup.type === "friend" ? "BC-84K2" : (globalThis.crypto?.randomUUID?.() || `game-${Date.now()}`);
+  state.playerColor = randomPlayerColor();
+  state.boardOrientation = state.playerColor;
+  state.selected = null;
+  state.legal = [];
+  state.promotion = null;
+  state.moveSubmitting = false;
+  state.reviewAnalysis = null;
+  state.reviewStatus = "idle";
+  state.gamePanel = state.setup.mode === "call" ? "comm" : "moves";
+  state.messages = [{ mine: false, text: "Good luck — have fun!", time: "Now" }];
+  state.matchmaking = false;
+  state.matchmakingStep = 0;
+  state.resultVisible = false;
+  state.view = "game";
+  render();
+  requestAnimationFrame(() => window.scrollTo(0, 0));
+  toast(`You have the ${state.playerColor === "w" ? "white" : "black"} pieces`);
+  if (state.playerColor === "b") scheduleOpponentMove();
+}
+
+function beginMatchmaking() {
+  state.matchmaking = true;
+  state.matchmakingStep = state.setup.type === "friend" ? 1 : 0;
+  render();
+  const token = Symbol("match");
+  state.matchToken = token;
+  if (state.setup.type === "online") {
+    setTimeout(() => {
+      if (state.matchToken !== token || !state.matchmaking) return;
+      state.matchmakingStep = 1;
+      render();
+    }, 1050);
+  }
+  setTimeout(() => {
+    if (state.matchToken !== token || !state.matchmaking) return;
+    launchGame();
+  }, state.setup.type === "online" ? 2100 : 1300);
+}
+
+function movePriority(move) {
+  const pieceValue = { q: 9, r: 5, b: 3, n: 3, p: 1, k: 0 };
+  const center = 3.5 - (Math.abs(move.to.row - 3.5) + Math.abs(move.to.col - 3.5)) / 2;
+  return (move.capture ? pieceValue[move.capture.type] * 12 : 0) + (move.promotion ? pieceValue[move.promotion] * 10 : 0) + center + Math.random() * 4;
+}
+
+function scheduleOpponentMove() {
+  if (!state.game || state.game.status !== "active" || state.game.turn === state.playerColor || state.thinking) return;
+  state.thinking = true;
+  setTimeout(() => {
+    if (!state.game || state.game.status !== "active" || state.game.turn === state.playerColor) { state.thinking = false; return; }
+    const moves = allLegalMoves(state.game);
+    moves.sort((a, b) => movePriority(b) - movePriority(a));
+    if (moves[0]) publishMove(playMove(state.game, moves[0]));
+    state.thinking = false;
+    state.selected = null;
+    state.legal = [];
+    render();
+    checkGameComplete();
+  }, 650 + Math.random() * 650);
+}
+
+function checkGameComplete() {
+  if (state.game?.status !== "active" && state.view === "game") {
+    setTimeout(() => {
+      if (state.view === "game") { state.resultVisible = true; render(); }
+    }, 450);
+  }
+}
+
+function handleSquare(row, col) {
+  if (!state.game || state.game.status !== "active") return;
+  if (state.promotion) return;
+  if (state.game.turn !== state.playerColor) { toast("Wait for your opponent's move"); return; }
+  const piece = state.game.board[row][col];
+  const destinationMoves = state.legal.filter(move => move.to.row === row && move.to.col === col);
+  if (state.selected && destinationMoves.length) {
+    if (destinationMoves.some(move => move.promotion)) {
+      state.promotion = { color: state.playerColor, moves: destinationMoves };
+      state.selected = null;
+      state.legal = [];
+      render();
+      return;
+    }
+    commitPlayerMove(destinationMoves[0]);
+    return;
+  }
+  if (piece?.color === state.playerColor) {
+    state.selected = { row, col };
+    state.legal = legalMovesFor(state.game, row, col);
+  } else {
+    state.selected = null;
+    state.legal = [];
+  }
+  render();
+}
+
+async function validateMoveOnServer(move) {
+  const response = await fetch("/api/validate-move", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      minutes: Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes),
+      history: state.game.history.map(record => ({ from: record.from, to: record.to, promotion: record.promotion || null })),
+      move: { from: move.from, to: move.to, promotion: move.promotion || null }
+    })
+  });
+  if (!response.ok) return false;
+  const result = await response.json();
+  return result.legal === true;
+}
+
+async function commitPlayerMove(move) {
+  if (state.moveSubmitting) return;
+  state.moveSubmitting = true;
+  if (state.promotion) render();
+  try {
+    if (!await validateMoveOnServer(move)) { toast("The server rejected that move"); state.moveSubmitting = false; render(); return; }
+  } catch {
+    toast("Move verification is temporarily unavailable");
+    state.moveSubmitting = false;
+    render();
+    return;
+  } finally {
+    state.moveSubmitting = false;
+  }
+  const record = playMove(state.game, move);
+  if (!record) { toast("That move is no longer legal"); return; }
+  publishMove(record);
+  state.promotion = null;
+  state.selected = null;
+  state.legal = [];
+  render();
+  checkGameComplete();
+  scheduleOpponentMove();
+}
+
+function choosePromotion(piece) {
+  const pending = state.promotion;
+  if (!pending || pending.color !== state.playerColor || state.game?.turn !== state.playerColor) return;
+  if (!["q", "r", "b", "n"].includes(piece)) return;
+  const move = pending.moves.find(candidate => candidate.promotion === piece);
+  if (!move) return;
+  commitPlayerMove(move);
+}
+
+function updateReviewIndex(value) {
+  state.reviewIndex = Math.max(0, Math.min(state.game.history.length, Number(value)));
+  state.reviewTrial = null;
+  state.reviewMode = "played";
+  render();
+}
+
+app.addEventListener("click", event => {
+  const viewTarget = event.target.closest("[data-view]");
+  if (viewTarget) {
+    const view = viewTarget.dataset.view;
+    if (view === "gameSetup") state.setup.type = "online";
+    setView(view);
+    return;
+  }
+
+  const promotionChoice = event.target.closest("[data-promotion-piece]");
+  if (promotionChoice) {
+    choosePromotion(promotionChoice.dataset.promotionPiece);
+    return;
+  }
+
+  const trialSquare = event.target.closest("[data-trial-square]");
+  if (trialSquare) {
+    const [row, col] = trialSquare.dataset.trialSquare.split(",").map(Number);
+    handleReviewTrialSquare(row, col);
+    return;
+  }
+
+  const square = event.target.closest("[data-square]");
+  if (square) {
+    const [row, col] = square.dataset.square.split(",").map(Number);
+    handleSquare(row, col);
+    return;
+  }
+
+  const setupType = event.target.closest("[data-setup-type]");
+  if (setupType) { state.setup.type = setupType.dataset.setupType; render(); return; }
+  const setupMode = event.target.closest("[data-setup-mode]");
+  if (setupMode) { state.setup.mode = setupMode.dataset.setupMode; render(); return; }
+  const time = event.target.closest("[data-time]");
+  if (time) { state.setup.minutes = time.dataset.time === "custom" ? "custom" : Number(time.dataset.time); render(); return; }
+  const gamePanel = event.target.closest("[data-game-panel]");
+  if (gamePanel) { state.gamePanel = gamePanel.dataset.gamePanel; render(); return; }
+  const reviewIndex = event.target.closest("[data-review-index]");
+  if (reviewIndex) { updateReviewIndex(reviewIndex.dataset.reviewIndex); return; }
+  const reviewCategory = event.target.closest("[data-review-category]");
+  if (reviewCategory) {
+    const analysis = reviewAnalytics();
+    const index = analysis.records.findIndex(move => move.color === reviewCategory.dataset.reviewColor && move.classification === reviewCategory.dataset.reviewCategory);
+    if (index >= 0) updateReviewIndex(index + 1);
+    return;
+  }
+  const lessonLevel = event.target.closest("[data-lesson-level]");
+  if (lessonLevel) { state.lessonLevel = lessonLevel.dataset.lessonLevel; render(); return; }
+  const settingsTab = event.target.closest("[data-settings-tab]");
+  if (settingsTab) { state.settingsTab = settingsTab.dataset.settingsTab; render(); return; }
+
+  const actionEl = event.target.closest("[data-action]");
+  if (!actionEl) return;
+  const action = actionEl.dataset.action;
+  if (action === "quick-match") { state.setup.type = "online"; setView("gameSetup"); }
+  if (action === "friend-setup") { state.setup.type = "friend"; setView("gameSetup"); }
+  if (action === "start-match") beginMatchmaking();
+  if (action === "cancel-match") { state.matchmaking = false; state.matchToken = null; render(); }
+  if (action === "flip-board") { state.boardOrientation = state.boardOrientation === "w" ? "b" : "w"; render(); }
+  if (action === "resign") { state.modal = "resign"; render(); }
+  if (action === "offer-draw") { state.modal = "draw"; render(); }
+  if (action === "report") { state.modal = "report"; render(); }
+  if (action === "close-modal") { state.modal = null; render(); }
+  if (action === "confirm-resign") {
+    resignGame(state.game, state.playerColor); state.modal = null; state.resultVisible = true; render();
+  }
+  if (action === "confirm-draw") {
+    state.game.status = "draw"; state.game.winner = null; state.modal = null; state.resultVisible = true; render();
+  }
+  if (action === "confirm-report") { state.modal = null; render(); toast("Report saved for the moderation team"); }
+  if (action === "toggle-mic") { state.call.mic = !state.call.mic; render(); toast(state.call.mic ? "Microphone on" : "Microphone muted"); }
+  if (action === "toggle-camera") { state.call.camera = !state.call.camera; render(); toast(state.call.camera ? "Camera on" : "Camera off"); }
+  if (action === "rematch") { state.resultVisible = false; launchGame(); }
+  if (action === "open-review") { state.resultVisible = false; state.reviewTrial = null; state.reviewMode = "played"; state.reviewIndex = state.game.history.length; setView("review"); }
+  if (action === "demo-review") { state.game = null; state.reviewTrial = null; state.reviewAnalysis = null; state.reviewStatus = "idle"; state.reviewMode = "played"; ensureDemoGame(); state.reviewIndex = state.game.history.length; setView("review"); }
+  if (action === "review-start") updateReviewIndex(0);
+  if (action === "review-prev") updateReviewIndex(state.reviewIndex - 1);
+  if (action === "review-next") updateReviewIndex(state.reviewIndex + 1);
+  if (action === "review-end") updateReviewIndex(state.game.history.length);
+  if (action === "review-flip") { state.boardOrientation = state.boardOrientation === "w" ? "b" : "w"; render(); }
+  if (action === "review-show-played") { state.reviewMode = "played"; render(); }
+  if (action === "review-show-best") { state.reviewMode = "best"; render(); }
+  if (action === "retry-analysis") startReviewAnalysis(true);
+  if (action === "try-again") { createReviewTrial(state.reviewIndex - 1); render(); }
+  if (action === "show-review-answer") playReviewSuggestion();
+  if (action === "exit-review-trial") { state.reviewTrial = null; render(); }
+  if (action === "reset-review-trial") { createReviewTrial(state.reviewTrial.targetIndex); render(); }
+  if (action === "invite") toast(`Game invite sent to ${actionEl.dataset.name}`);
+  if (action === "copy-link") {
+    const value = "https://boardcall.app/join/BC-84K2";
+    navigator.clipboard?.writeText(value).catch(() => {});
+    toast("Private invite link copied");
+  }
+  if (action === "add-friend") { actionEl.disabled = true; actionEl.textContent = "Request sent"; toast(`Friend request sent to ${actionEl.dataset.name}`); }
+  if (action === "friend-menu") toast("Friend options: invite, view profile, or remove friend");
+  if (action === "favorite-lesson") {
+    const id = Number(actionEl.dataset.id);
+    state.favorites.has(id) ? state.favorites.delete(id) : state.favorites.add(id);
+    render(); toast(state.favorites.has(id) ? "Lesson saved" : "Lesson removed from saved items");
+  }
+  if (action === "start-lesson") { state.completed.add(Number(actionEl.dataset.id)); render(); toast("Lesson opened — progress will be saved"); }
+  if (action === "edit-profile") { state.modal = "profile"; render(); }
+  if (action === "save-profile") {
+    const name = document.querySelector("#profile-name")?.value || "";
+    if (!validateUsername(name).valid) { toast("Please enter a valid, respectful username"); return; }
+    state.user.username = name; state.modal = null; render(); toast("Profile updated");
+  }
+  if (["change-email","change-password","device-test","notifications","forgot"].includes(action)) toast({
+    "change-email":"Secure email update opened", "change-password":"Password reset link prepared", "device-test":"Microphone and speaker test started", notifications:"You're all caught up", forgot:"Password reset instructions sent"
+  }[action]);
+  if (action === "logout") { state.game = null; state.view = "welcome"; render(); toast("Logged out securely"); }
+});
+
+app.addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.target;
+  const data = new FormData(form);
+  if (form.id === "signup-form") {
+    state.authEmail = String(data.get("email") || "");
+    state.user.email = state.authEmail;
+    state.usernameDraft = "";
+    setView("username");
+  }
+  if (form.id === "login-form") {
+    state.user.email = String(data.get("email") || state.user.email);
+    setView("home"); toast("Welcome back to BoardCall");
+  }
+  if (form.id === "username-form") {
+    const name = String(data.get("username") || "").trim();
+    if (!validateUsername(name).valid) { toast("Please fix the username before continuing"); return; }
+    state.user.username = name;
+    setView("home"); toast(`Welcome, ${name}!`);
+  }
+  if (form.id === "chat-form") {
+    const message = String(data.get("message") || "").trim();
+    if (!message) return;
+    const abusive = blockedNames.some(word => message.toLowerCase().includes(word));
+    if (abusive) { toast("Please keep chat respectful. That message wasn't sent."); return; }
+    state.messages.push({ mine: true, text: message, time: "Now" });
+    render();
+    setTimeout(() => { if (state.view === "game") { state.messages.push({ mine: false, text: "Nice! Let's keep playing 🙂", time: "Now" }); render(); } }, 900);
+  }
+  if (form.id === "find-friend-form") {
+    const username = String(data.get("username") || "").trim();
+    if (!validateUsername(username).valid) { toast("Enter a valid BoardCall username"); return; }
+    toast(`Friend request sent to ${username}`); form.reset();
+  }
+});
+
+app.addEventListener("input", event => {
+  if (event.target.id === "username") {
+    state.usernameDraft = event.target.value;
+    const rules = validateUsername(state.usernameDraft);
+    const preview = document.querySelector(".username-preview strong");
+    const previewAvatar = document.querySelector(".username-preview .avatar");
+    if (preview) preview.textContent = state.usernameDraft || "Your username";
+    if (previewAvatar) previewAvatar.textContent = initials(state.usernameDraft || "New player");
+    const button = document.querySelector("#username-form button[type=submit]");
+    if (button) button.disabled = !rules.valid;
+    const entries = [rules.letters,rules.notNumbers,rules.adjacency,rules.allowed,rules.length,rules.respectful];
+    document.querySelectorAll(".rule").forEach((node,index) => {
+      node.classList.toggle("ok", Boolean(state.usernameDraft) && entries[index]);
+      node.classList.toggle("bad", Boolean(state.usernameDraft) && !entries[index]);
+    });
+  }
+  if (event.target.id === "friend-search") {
+    const term = event.target.value.toLowerCase();
+    document.querySelectorAll("[data-friend-name]").forEach(row => row.hidden = !row.dataset.friendName.includes(term));
+  }
+  if (event.target.id === "review-slider") updateReviewIndex(event.target.value);
+});
+
+app.addEventListener("change", event => {
+  if (event.target.id === "custom-time") {
+    state.setup.custom = Math.max(1, Math.min(60, Number(event.target.value) || 5));
+    render();
+  }
+});
+
+setInterval(() => {
+  if (state.view !== "game" || !state.game || state.game.status !== "active" || state.matchmaking) return;
+  const activeColor = state.game.turn;
+  state.game.clocks[activeColor] -= 1;
+  if (state.game.clocks[activeColor] <= 0) {
+    state.game.clocks[activeColor] = 0;
+    timeoutGame(state.game, activeColor);
+    state.resultVisible = true;
+    render();
+    return;
+  }
+  document.querySelectorAll(`[data-clock-color="${activeColor}"]`).forEach(clock => {
+    clock.textContent = formatClock(state.game.clocks[activeColor]);
+  });
+}, 1000);
+
+render();
