@@ -154,6 +154,7 @@ function createRTCConfig(environment, userId = "player") {
 }
 
 export async function createBoardCallServer(options = {}) {
+  const startupStartedAt = Date.now();
   const environment = options.environment || process.env;
   const configuredPrivacyEmail = String(environment.PRIVACY_CONTACT_EMAIL || "privacy@boardcalls.com").trim();
   const privacyContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredPrivacyEmail) ? configuredPrivacyEmail : "privacy@boardcalls.com";
@@ -252,7 +253,25 @@ export async function createBoardCallServer(options = {}) {
     return match.historyRecording;
   };
 
+  let firstResponseLogged = false;
   const server = createServer(async (req, res) => {
+    const requestStartedAt = Date.now();
+    const requestPath = String(req.url || "/").split("?", 1)[0];
+    res.once("finish", () => {
+      const durationMs = Date.now() - requestStartedAt;
+      if (!firstResponseLogged) {
+        firstResponseLogged = true;
+        logRuntimeEvent({
+          event: "http.first-response",
+          kind: requestPath.startsWith("/api/") ? "api" : requestPath.includes(".") ? "asset" : "page",
+          durationMs,
+          status: res.statusCode
+        });
+      }
+      if (requestPath === "/api/auth/session") {
+        logAuthEvent({ event: "session.performance", durationMs, status: res.statusCode });
+      }
+    });
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -321,7 +340,11 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/auth/session") {
         const user = await accounts.session(rawToken);
-        return sendJSON(res, 200, { authenticated: Boolean(user), user });
+        return sendJSON(res, 200, {
+          authenticated: Boolean(user),
+          user,
+          config: { privacyContactEmail }
+        });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/logout") {
@@ -605,22 +628,31 @@ export async function createBoardCallServer(options = {}) {
 
       let isAsset = filePath.startsWith(`${assetsRoot}${sep}`);
       const isPublicFile = publicFiles.has(filePath);
-      const info = isAsset || isPublicFile ? await stat(filePath).catch(() => null) : null;
+      let info = isAsset || isPublicFile ? await stat(filePath).catch(() => null) : null;
       if (!info?.isFile()) {
         const acceptsHTML = req.headers.accept?.includes("text/html");
         if (!extname(requested) && acceptsHTML) {
           filePath = join(root, "index.html");
           isAsset = false;
+          info = await stat(filePath).catch(() => null);
         } else {
           return sendText(res, 404, "Not found");
         }
       }
 
-      const body = await readFile(filePath);
-      res.writeHead(200, {
+      const etag = `W/"${info?.size || 0}-${Math.trunc(info?.mtimeMs || 0)}"`;
+      const responseHeaders = {
         "Content-Type": mime[extname(filePath)] || "application/octet-stream",
-        "Cache-Control": isAsset ? "public, max-age=604800" : "no-cache"
-      });
+        "Cache-Control": isAsset ? "public, max-age=604800" : "no-cache",
+        "ETag": etag,
+        ...(info?.mtime ? { "Last-Modified": info.mtime.toUTCString() } : {})
+      };
+      if (req.headers["if-none-match"] === etag) {
+        res.writeHead(304, responseHeaders);
+        return res.end();
+      }
+      const body = await readFile(filePath);
+      res.writeHead(200, responseHeaders);
       res.end(req.method === "HEAD" ? undefined : body);
     } catch (error) {
       apiError(res, error);
@@ -649,6 +681,7 @@ export async function createBoardCallServer(options = {}) {
   server.realtime = realtime;
   server.social = social;
   server.accountStore = store;
+  logRuntimeEvent({ event: "server.startup", durationMs: Date.now() - startupStartedAt, ready: true });
 
   return server;
 }

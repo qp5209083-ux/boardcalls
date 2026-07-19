@@ -22,6 +22,7 @@ import {
 
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
+const applicationStartedAt = Date.now();
 const initialSoundEnabled = (() => {
   try { return localStorage.getItem("boardcall:sounds") !== "off"; } catch { return true; }
 })();
@@ -211,6 +212,7 @@ const iconPaths = {
   star: '<path d="m12 2 3 6 7 .9-5 4.9 1.3 7-6.3-3.3-6.3 3.3 1.3-7-5-4.9L9 8z"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="m3 3 18 18"/><path d="M10.6 5.2A11.4 11.4 0 0 1 12 5c6.5 0 10 7 10 7a16.8 16.8 0 0 1-2.1 3.1M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a10.8 10.8 0 0 0 4.2-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   logOut: '<path d="M10 17l5-5-5-5M15 12H3"/><path d="M15 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-5"/>',
   edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -222,6 +224,10 @@ const iconPaths = {
 
 function icon(name, size = 20) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.star}</svg>`;
+}
+
+function passwordInput({ id, name = "password", autocomplete, placeholder = "", minlength = null }) {
+  return `<div class="input-wrap password-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="${id}" name="${name}" type="password" autocomplete="${autocomplete}"${placeholder ? ` placeholder="${placeholder}"` : ""}${minlength ? ` minlength="${minlength}"` : ""} required><button class="password-toggle" type="button" data-action="toggle-password" data-password-target="${id}" aria-label="Show password" aria-pressed="false">${icon("eye",18)}</button></div>`;
 }
 
 function brandMark() {
@@ -270,13 +276,28 @@ function toast(message) {
   setTimeout(() => el.remove(), 2800);
 }
 
-async function apiRequest(path, { method = "GET", body } = {}) {
-  const response = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body)
-  });
+async function apiRequest(path, { method = "GET", body, timeoutMs = 20_000 } = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      const timeoutError = new Error("BoardCall is taking longer than expected to load.");
+      timeoutError.code = "REQUEST_TIMEOUT";
+      throw timeoutError;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
   let payload = {};
   try { payload = await response.json(); } catch {}
   if (!response.ok) {
@@ -476,6 +497,10 @@ function authVisual() {
   </section>`;
 }
 
+function loadErrorView() {
+  return `<main class="load-error-page"><section class="load-error-card stack">${brandLogo(false, true)}<span class="load-error-icon">${icon("clock",26)}</span><div><h1>BoardCall is taking longer than expected to load.</h1><p>Check your connection and try again. Your account and game data remain safely stored.</p></div><button class="btn btn-primary" data-action="retry-app">Retry</button></section></main>`;
+}
+
 function welcomeView() {
   return `<main class="auth-page">${authVisual()}<section class="auth-side">
     <div class="auth-card">
@@ -504,7 +529,7 @@ function signupView() {
       ${authFeedback()}
       <div><div class="eyebrow">Start playing</div><h2>Create your account</h2><p class="lead">Just your email—no social login, no distractions.</p></div>
       <div class="field"><label for="signup-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
-      <div class="field"><label for="signup-password">Create password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="signup-password" name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" minlength="8" required></div><span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
+      <div class="field"><label for="signup-password">Create password</label>${passwordInput({ id: "signup-password", autocomplete: "new-password", placeholder: "At least 8 characters", minlength: 8 })}<span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
       <label class="check-row"><input name="terms" type="checkbox" aria-describedby="signup-agreement"><span id="signup-agreement" class="agreement-copy">I agree to the <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></span></label>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Creating account…" : `Continue ${icon("arrow",18)}`}</button>
       <p class="auth-foot">Already a member? <button class="link-button" type="button" data-view="login">Log in</button></p>
@@ -608,7 +633,7 @@ function loginView() {
       ${authFeedback()}
       <div><div class="eyebrow">Welcome back</div><h2>Ready for your next game?</h2><p class="lead">Log in with the email you used to create your account.</p></div>
       <div class="field"><label for="login-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
-      <div class="field"><div class="row between"><label for="login-password">Password</label><button class="link-button" type="button" data-action="forgot">Forgot password?</button></div><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" required></div></div>
+      <div class="field"><div class="row between"><label for="login-password">Password</label><button class="link-button" type="button" data-action="forgot">Forgot password?</button></div>${passwordInput({ id: "login-password", autocomplete: "current-password", placeholder: "Your password" })}</div>
       <label class="check-row"><input name="remember" type="checkbox"> Remember me on this device</label>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Logging in…" : `Log in ${icon("arrow",18)}`}</button>
       <p class="auth-foot">New to BoardCall? <button class="link-button" type="button" data-view="signup">Create an account</button></p>
@@ -637,7 +662,7 @@ function resetPasswordView() {
     <form class="auth-card stack" id="reset-password-form">
       <div><div class="eyebrow">Code confirmed</div><h2>Create a new password</h2><p class="lead">Use at least 8 characters. Your other signed-in sessions will be ended for security.</p></div>
       ${authFeedback()}
-      <div class="field"><label for="reset-password">New password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="reset-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div></div>
+      <div class="field"><label for="reset-password">New password</label>${passwordInput({ id: "reset-password", autocomplete: "new-password", placeholder: "At least 8 characters", minlength: 8 })}</div>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Updating…" : "Set new password"}</button>
     </form>
   </section></main>`;
@@ -1759,8 +1784,8 @@ function modalView() {
   }
   if (state.modal === "password") {
     if (state.passwordChangeStep === "success") return `<div class="modal-backdrop"><section class="modal stack recovery-success"><span class="recovery-success-icon">${icon("check",28)}</span><div><div class="eyebrow">Password updated</div><h2>Password updated successfully.</h2><p class="muted">Use your new password the next time you log in.</p></div><button class="btn btn-primary wide" data-action="close-modal">Done</button></section></div>`;
-    if (state.passwordChangeStep === "password") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-password-form"><div class="row between"><div><div class="eyebrow">Code confirmed</div><h2>Create a new password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">Your new password must be at least 8 characters.</p><div class="field"><label for="password-change-value">New password</label><input id="password-change-value" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Update password</button></div></form></div>`;
-    if (state.passwordChangeStep === "current") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-current-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Confirm your current password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">After confirmation, BoardCall will email a 4-digit code to ${escapeHTML(state.user.email)}.</p><div class="field"><label for="password-change-current">Current password</label><input id="password-change-current" name="currentPassword" type="password" autocomplete="current-password" required></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Send code</button></div></form></div>`;
+    if (state.passwordChangeStep === "password") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-password-form"><div class="row between"><div><div class="eyebrow">Code confirmed</div><h2>Create a new password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">Your new password must be at least 8 characters.</p><div class="field"><label for="password-change-value">New password</label>${passwordInput({ id: "password-change-value", autocomplete: "new-password", placeholder: "At least 8 characters", minlength: 8 })}</div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Update password</button></div></form></div>`;
+    if (state.passwordChangeStep === "current") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-current-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Confirm your current password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">After confirmation, BoardCall will email a 4-digit code to ${escapeHTML(state.user.email)}.</p><div class="field"><label for="password-change-current">Current password</label>${passwordInput({ id: "password-change-current", name: "currentPassword", autocomplete: "current-password" })}</div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Send code</button></div></form></div>`;
     const changeCooldown = cooldownSeconds("passwordChangeCooldownUntil");
     return `<div class="modal-backdrop"><form class="modal stack" id="password-change-code-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Enter your 4-digit code</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">We sent a password change code to ${escapeHTML(state.user.email)}. It expires in 10 minutes.</p><div class="field"><label for="password-change-code">Password change code</label><input id="password-change-code" class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required></div><button class="btn btn-primary wide" type="submit">Continue</button><div class="recovery-actions"><span>Didn’t receive it?</span><button class="link-button" type="button" data-action="resend-password-change-code" ${changeCooldown ? "disabled" : ""}>${changeCooldown ? `Resend in ${changeCooldown}s` : "Resend Code"}</button></div></form></div>`;
   }
@@ -1784,7 +1809,7 @@ function modalView() {
 
 function render() {
   const views = {
-    welcome: welcomeView, signup: signupView, login: loginView,
+    loadError: loadErrorView, welcome: welcomeView, signup: signupView, login: loginView,
     forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
     home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
     friends: friendsView, practice: practiceView, profile: profileView, publicProfile: publicProfileView, settings: settingsView,
@@ -3220,6 +3245,21 @@ app.addEventListener("click", async event => {
   const actionEl = event.target.closest("[data-action]");
   if (!actionEl) return;
   const action = actionEl.dataset.action;
+  if (action === "toggle-password") {
+    const input = document.getElementById(actionEl.dataset.passwordTarget || "");
+    if (!(input instanceof HTMLInputElement)) return;
+    const selectionStart = input.selectionStart;
+    const selectionEnd = input.selectionEnd;
+    const reveal = input.type === "password";
+    input.type = reveal ? "text" : "password";
+    actionEl.setAttribute("aria-label", reveal ? "Hide password" : "Show password");
+    actionEl.setAttribute("aria-pressed", reveal ? "true" : "false");
+    actionEl.innerHTML = icon(reveal ? "eyeOff" : "eye", 18);
+    input.focus({ preventScroll: true });
+    if (selectionStart !== null && selectionEnd !== null) input.setSelectionRange(selectionStart, selectionEnd);
+    return;
+  }
+  if (action === "retry-app") { window.location.reload(); return; }
   if (action === "toggle-draw-mode") {
     if (state.boardDrawMode) clearBoardDrawings({ disableMode: true });
     else {
@@ -3826,55 +3866,64 @@ document.addEventListener("visibilitychange", () => {
   syncCallMediaElements();
 });
 
+async function restoreMatchmakingState() {
+  try {
+    const matchStatus = await apiRequest("/api/matchmaking/status");
+    if (matchStatus.status === "matched") {
+      openMatchedGame(matchStatus.match);
+      return;
+    }
+    if (matchStatus.status === "waiting") {
+      state.setup = { ...state.setup, type: "online", minutes: matchStatus.minutes, mode: matchStatus.mode };
+      state.view = "gameSetup";
+      state.matchmaking = true;
+      const token = Symbol("resumed-match");
+      state.matchToken = token;
+      render();
+      state.matchPollTimer = setTimeout(() => pollMatchmaking(token), 500);
+    }
+  } catch {}
+}
+
 async function initializeApp() {
   const initialPublicView = publicRoutes[window.location.pathname];
   const initialAppView = appRoutes[window.location.pathname];
   const initialProfileUsername = profileUsernameFromPath();
   if (window.location.pathname === "/classes") window.history.replaceState({ view: "practice" }, "", "/practice");
+  let result;
+  const sessionStartedAt = Date.now();
   try {
-    const config = await apiRequest("/api/config");
-    if (typeof config.privacyContactEmail === "string" && config.privacyContactEmail) state.privacyContactEmail = config.privacyContactEmail;
-  } catch {}
-  try {
-    const result = await apiRequest("/api/auth/session");
-    if (result.authenticated && result.user) {
-      applyUser(result.user);
-      state.view = result.user.username ? (initialAppView || "home") : "username";
-      if (result.user.username && !initialPublicView) {
-        await refreshAccountData({ rerender: false });
-        connectSocialRealtime();
-        if (initialProfileUsername) {
-          await loadPublicProfile(initialProfileUsername, { navigate: false });
-          return;
-        }
-        try {
-          const matchStatus = await apiRequest("/api/matchmaking/status");
-          if (matchStatus.status === "matched") {
-            openMatchedGame(matchStatus.match);
-            return;
-          }
-          if (matchStatus.status === "waiting") {
-            state.setup = { ...state.setup, type: "online", minutes: matchStatus.minutes, mode: matchStatus.mode };
-            state.view = "gameSetup";
-            state.matchmaking = true;
-            const token = Symbol("resumed-match");
-            state.matchToken = token;
-            render();
-            state.matchPollTimer = setTimeout(() => pollMatchmaking(token), 500);
-            return;
-          }
-        } catch {}
-      }
-    }
-  } catch {
-    state.view = "welcome";
+    result = await apiRequest("/api/auth/session", { timeoutMs: 12_000 });
+    console.info("BoardCall performance.", { event: "initial-session", durationMs: Date.now() - sessionStartedAt });
+  } catch (error) {
+    console.warn("BoardCall initialization failed.", { code: error?.code || "INITIAL_SESSION_FAILED", durationMs: Date.now() - sessionStartedAt });
+    state.view = "loadError";
+    render();
+    return;
   }
+  if (typeof result.config?.privacyContactEmail === "string" && result.config.privacyContactEmail) {
+    state.privacyContactEmail = result.config.privacyContactEmail;
+  }
+  if (result.authenticated && result.user) {
+    applyUser(result.user);
+    state.view = result.user.username ? (initialAppView || "home") : "username";
+  } else state.view = "welcome";
   if (initialProfileUsername) {
-    await loadPublicProfile(initialProfileUsername, { navigate: false });
+    const profileLoad = loadPublicProfile(initialProfileUsername, { navigate: false });
+    console.info("BoardCall performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
+    await profileLoad;
     return;
   }
   if (initialPublicView) state.view = initialPublicView;
   render();
+  console.info("BoardCall performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
+  if (result.authenticated && result.user?.username && !initialPublicView) {
+    connectSocialRealtime();
+    void refreshAccountData().then(() => {
+      console.info("BoardCall performance.", { event: "optional-account-data", durationMs: Date.now() - applicationStartedAt });
+    });
+    void restoreMatchmakingState();
+  }
 }
 
 window.addEventListener("popstate", async () => {

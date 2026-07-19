@@ -42,6 +42,12 @@ export function createEmptyDatabase() {
   };
 }
 
+function readCollections(store, collections, callback) {
+  return typeof store.readCollections === "function"
+    ? store.readCollections(collections, callback)
+    : store.read(callback);
+}
+
 function userPreferences(user) {
   return {
     premove: user.preferences?.premove !== false,
@@ -392,9 +398,14 @@ export class AccountService {
   async session(rawToken) {
     if (!rawToken) return null;
     const now = this.now();
+    const tokenHash = hashToken(rawToken);
+    if (typeof this.store.sessionUser === "function") {
+      const user = await this.store.sessionUser(tokenHash, now);
+      return user ? publicUser(user) : null;
+    }
     return this.store.mutate(database => {
       database.sessions = database.sessions.filter(session => session.expiresAt > now);
-      const session = database.sessions.find(candidate => safeHexEqual(candidate.tokenHash, hashToken(rawToken)));
+      const session = database.sessions.find(candidate => safeHexEqual(candidate.tokenHash, tokenHash));
       if (!session) return null;
       const user = database.users.find(candidate => candidate.id === session.userId);
       if (!user) return null;
@@ -406,6 +417,10 @@ export class AccountService {
   async logout(rawToken) {
     if (!rawToken) return;
     const tokenHash = hashToken(rawToken);
+    if (typeof this.store.deleteSession === "function") {
+      await this.store.deleteSession(tokenHash);
+      return;
+    }
     await this.store.mutate(database => {
       database.sessions = database.sessions.filter(session => !safeHexEqual(session.tokenHash, tokenHash));
     });
@@ -587,7 +602,7 @@ export class AccountService {
   }
 
   async listPracticeGames(userId, limit = 20) {
-    return this.store.read(database => ({
+    return readCollections(this.store, ["practiceGames"], database => ({
       games: (database.practiceGames || []).filter(game => game.userId === userId)
         .slice(0, Math.max(1, Math.min(100, Number(limit) || 20)))
         .map(game => ({
@@ -600,7 +615,7 @@ export class AccountService {
   }
 
   async getPracticeGame(userId, gameId) {
-    return this.store.read(database => {
+    return readCollections(this.store, ["practiceGames"], database => {
       const game = (database.practiceGames || []).find(candidate => candidate.id === gameId && candidate.userId === userId);
       if (!game) throw new AccountError(404, "Practice game not found.", "PRACTICE_GAME_NOT_FOUND");
       return { game: structuredClone(game) };
@@ -608,7 +623,7 @@ export class AccountService {
   }
 
   async listGames(userId, limit = 30) {
-    return this.store.read(database => {
+    return readCollections(this.store, ["users", "games"], database => {
       database.games ||= [];
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
@@ -623,7 +638,7 @@ export class AccountService {
   }
 
   async getGame(userId, gameId) {
-    return this.store.read(database => {
+    return readCollections(this.store, ["users", "games"], database => {
       database.games ||= [];
       const record = database.games.find(candidate => candidate.id === gameId);
       const game = record ? gameForUser(record, userId, database, true) : null;
