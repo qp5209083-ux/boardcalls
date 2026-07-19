@@ -930,6 +930,12 @@ function clearBoardDrawings({ disableMode = false, refresh = true } = {}) {
   }
 }
 
+function clearBoardDrawingsOnPrimaryPointer(event) {
+  if (!["game", "review"].includes(state.view) || !state.game || !state.boardDrawings.length) return;
+  if (state.boardDrawMode || event.button !== 0 || !event.target.closest(".chess-board")) return;
+  clearBoardDrawings();
+}
+
 function activateBoardDrawing() {
   if (drawingRuntime.pointerId === null || drawingRuntime.cancelled) return;
   drawingRuntime.active = true;
@@ -3079,6 +3085,7 @@ async function openPracticeReview(gameId) {
 app.addEventListener("contextmenu", event => {
   if (event.target.closest(".chess-board")) event.preventDefault();
 });
+app.addEventListener("pointerdown", clearBoardDrawingsOnPrimaryPointer);
 app.addEventListener("pointerdown", beginBoardDrawing);
 app.addEventListener("pointerdown", beginPieceDrag);
 document.addEventListener("pointermove", moveBoardDrawing, { passive: false });
@@ -3183,9 +3190,12 @@ app.addEventListener("click", async event => {
   if (!actionEl) return;
   const action = actionEl.dataset.action;
   if (action === "toggle-draw-mode") {
-    state.boardDrawMode = !state.boardDrawMode;
-    resetDrawingGesture();
-    syncBoardDrawingControls();
+    if (state.boardDrawMode) clearBoardDrawings({ disableMode: true });
+    else {
+      state.boardDrawMode = true;
+      resetDrawingGesture();
+      syncBoardDrawingControls();
+    }
     toast(state.boardDrawMode ? "Draw mode on — long press a square" : "Draw mode off");
     return;
   }
