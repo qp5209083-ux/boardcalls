@@ -137,6 +137,14 @@ function gameForUser(record, userId, database, includeMoves = false) {
   };
 }
 
+function ratingResultsForRecord(record) {
+  return Object.fromEntries(["w", "b"].map(color => {
+    const before = Number(record.players?.[color]?.rating) || 1200;
+    const change = Number(record.ratingChanges?.[color]) || 0;
+    return [color, { before, change, after: Math.max(100, before + change) }];
+  }));
+}
+
 function newCodeChallenge(email, now, previous = null) {
   let code;
   do {
@@ -424,7 +432,8 @@ export class AccountService {
     const now = this.now();
     return this.store.mutate(database => {
       database.games ||= [];
-      if (database.games.some(game => game.id === input.id)) return { recorded: false };
+      const existing = database.games.find(game => game.id === input.id);
+      if (existing) return { recorded: false, ratingResults: ratingResultsForRecord(existing) };
       const white = database.users.find(user => user.id === input.players.w.id);
       const black = database.users.find(user => user.id === input.players.b.id);
       if (!white || !black) throw new AccountError(404, "A game participant account was not found.", "GAME_PLAYER_NOT_FOUND");
@@ -460,9 +469,13 @@ export class AccountService {
         const whiteScore = record.winner === "w" ? 1 : record.winner === "b" ? 0 : .5;
         const expectedWhite = 1 / (1 + 10 ** ((blackRating - whiteRating) / 400));
         const whiteChange = Math.round(24 * (whiteScore - expectedWhite));
-        record.ratingChanges = { w: whiteChange, b: -whiteChange };
-        white.rating = Math.max(100, whiteRating + whiteChange);
-        black.rating = Math.max(100, blackRating - whiteChange);
+        const nextWhiteRating = Math.max(100, whiteRating + whiteChange);
+        const nextBlackRating = Math.max(100, blackRating - whiteChange);
+        record.players.w.rating = whiteRating;
+        record.players.b.rating = blackRating;
+        record.ratingChanges = { w: nextWhiteRating - whiteRating, b: nextBlackRating - blackRating };
+        white.rating = nextWhiteRating;
+        black.rating = nextBlackRating;
       }
       database.games.push(record);
       database.games.sort((left, right) => right.completedAt - left.completedAt);
@@ -475,7 +488,7 @@ export class AccountService {
         winner.updatedAt = record.completedAt;
         loser.updatedAt = record.completedAt;
       }
-      return { recorded: true };
+      return { recorded: true, ratingResults: ratingResultsForRecord(record) };
     });
   }
 

@@ -45,6 +45,8 @@ const state = {
   gameId: null,
   opponent: null,
   matchRevision: -1,
+  matchRatingStart: null,
+  ratingResult: null,
   matchPollTimer: null,
   matchPollInFlight: false,
   drawOfferPending: false,
@@ -1557,13 +1559,29 @@ function reviewView() {
   </div>`);
 }
 
+function signedRatingChange(change) {
+  if (!change) return "No change";
+  return `${change > 0 ? "+" : "−"}${Math.abs(change)}`;
+}
+
+function ratedResultHTML() {
+  const current = Number(state.user.rating) || 1200;
+  const starting = Number(state.matchRatingStart) || current;
+  const result = state.ratingResult || { before: starting, after: current, change: current - starting };
+  const tone = result.change > 0 ? "gain" : result.change < 0 ? "loss" : "neutral";
+  return `<div class="rating-change rating-result">
+    <div class="rating-result-head"><small>Rapid rating</small><span class="rating-delta ${tone}">${signedRatingChange(result.change)}</span></div>
+    <div class="rating-result-values"><div><small>Before</small><strong>${result.before}</strong></div><span class="rating-result-arrow" aria-hidden="true">${icon("arrow",20)}</span><div><small>New rating</small><strong>${result.after}</strong></div></div>
+  </div>`;
+}
+
 function resultOverlay() {
   const won = state.game?.winner === state.playerColor;
   const draw = !state.game?.winner;
   const practice = state.setup.type === "practice";
   const reason = state.game?.status === "resigned" ? "by resignation" : state.game?.status === "timeout" ? "on time" : state.game?.status === "checkmate" ? "by checkmate" : state.game?.status === "stalemate" ? "by stalemate" : "by draw";
   return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${escapeHTML(won ? state.user.username : opponent().username)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${escapeHTML(opponent().username)}'s profile</button>`}</div><div class="result-body stack">
-    ${practice ? `<div class="rating-change"><div><small class="muted">Practice game</small><strong>${escapeHTML(state.practice.bot?.name || "Bot")}</strong></div><span class="badge">No rating change</span></div>` : state.setup.rated === false ? `<div class="rating-change"><div><small class="muted">Casual game</small><strong>No rating impact</strong></div><span class="badge">±0</span></div>` : `<div class="rating-change"><div><small class="muted">Rapid rating</small><strong>${state.user.rating}</strong></div>${icon("arrow",20)}<div><small class="muted">Rating updates</small><strong>After result sync</strong></div></div>`}
+    ${practice ? `<div class="rating-change"><div><small class="muted">Practice game</small><strong>${escapeHTML(state.practice.bot?.name || "Bot")}</strong></div><span class="badge">No rating change</span></div>` : state.setup.rated === false ? `<div class="rating-change"><div><small class="muted">Casual game</small><strong>No rating impact</strong></div><span class="badge">±0</span></div>` : ratedResultHTML()}
     <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
     <div class="row"><button class="btn btn-primary grow" data-action="${practice ? "practice-rematch" : "rematch"}">${icon("rotate",16)} ${practice ? "Rematch Bot" : "Rematch"}</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>${practice ? `<div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
   </div></section></div>`;
@@ -2404,6 +2422,19 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   const hadIncomingDrawOffer = state.incomingDrawOffer;
   if (!sameMatch) clearBoardDrawings({ disableMode: true, refresh: false });
   else if ((match.game?.history?.length || 0) !== previousHistoryLength) clearBoardDrawings({ refresh: false });
+  if (!sameMatch) {
+    state.matchRatingStart = Number(state.user.rating) || 1200;
+    state.ratingResult = null;
+  }
+  if (match.ratingResult) {
+    const before = Number(match.ratingResult.before);
+    const after = Number(match.ratingResult.after);
+    const change = Number(match.ratingResult.change);
+    if ([before, after, change].every(Number.isFinite)) {
+      state.ratingResult = { before, after, change };
+      state.user.rating = after;
+    }
+  }
   state.gameId = match.id;
   state.playerColor = match.playerColor;
   state.boardOrientation = sameMatch ? state.boardOrientation : match.playerColor;

@@ -222,6 +222,7 @@ export class MatchService {
           createdAt: message.createdAt,
           mine: message.userId === userId
         })),
+        ratingResult: match.ratingResults?.[playerColor] || null,
         drawOffer: Boolean(match.drawOfferBy && match.drawOfferBy !== userId),
         drawOfferPending: match.drawOfferBy === userId
       }

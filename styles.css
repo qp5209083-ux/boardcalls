@@ -498,6 +498,19 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .result-body { padding: 25px; }
 .rating-change { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 18px; border-radius: 16px; background: var(--mint); }
 .rating-change strong { font-size: 25px; }
+.rating-result { display: grid; gap: 13px; }
+.rating-result-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rating-result-head small { color: var(--ink); font-size: 12px; font-weight: 850; }
+.rating-delta { min-width: 70px; padding: 6px 10px; border-radius: 99px; text-align: center; font-size: 12px; font-weight: 900; }
+.rating-delta.gain { color: #08764f; background: #c9f4e3; }
+.rating-delta.loss { color: #b23d4c; background: #ffe1e5; }
+.rating-delta.neutral { color: #54645f; background: rgba(255,255,255,.72); }
+.rating-result-values { display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 16px; }
+.rating-result-values > div { display: grid; gap: 2px; }
+.rating-result-values > div:last-child { text-align: right; }
+.rating-result-values small { color: var(--muted); font-size: 10px; }
+.rating-result-values strong { color: var(--ink); font-size: 30px; line-height: 1; }
+.rating-result-arrow { align-self: end; display: grid; place-items: center; padding-bottom: 4px; color: var(--green-2); }
 
 /* Friends, classes, profile, settings */
 .page-grid { display: grid; grid-template-columns: minmax(0,1fr) 330px; gap: 22px; align-items: start; }

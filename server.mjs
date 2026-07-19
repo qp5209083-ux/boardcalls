@@ -167,26 +167,30 @@ export async function createBoardCallServer(options = {}) {
   });
   const persistCompletedMatch = async match => {
     if (!match || match.game.status === "active" || match.historyRecorded) return;
-    match.historyRecorded = true;
-    try {
-      await accounts.recordGame({
-        id: match.id,
-        players: match.players,
-        minutes: match.minutes,
-        mode: match.mode,
-        rated: match.rated !== false,
-        source: match.source || "matchmaking",
-        status: match.game.status,
-        winner: match.game.winner,
-        moves: match.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null })),
-        clocks: match.game.clocks,
-        createdAt: match.createdAt,
-        completedAt: match.updatedAt
-      });
-    } catch (error) {
-      match.historyRecorded = false;
-      throw error;
-    }
+    if (match.historyRecording) return match.historyRecording;
+    match.historyRecording = (async () => {
+      try {
+        const record = await accounts.recordGame({
+          id: match.id,
+          players: match.players,
+          minutes: match.minutes,
+          mode: match.mode,
+          rated: match.rated !== false,
+          source: match.source || "matchmaking",
+          status: match.game.status,
+          winner: match.game.winner,
+          moves: match.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null })),
+          clocks: match.game.clocks,
+          createdAt: match.createdAt,
+          completedAt: match.updatedAt
+        });
+        match.ratingResults = record.ratingResults || null;
+        match.historyRecorded = true;
+      } finally {
+        match.historyRecording = null;
+      }
+    })();
+    return match.historyRecording;
   };
 
   const server = createServer(async (req, res) => {
@@ -471,6 +475,7 @@ export async function createBoardCallServer(options = {}) {
         }
         if (result) {
           await persistCompletedMatch(match);
+          if (match.game.status !== "active") result = matches.snapshot(match, user.id);
           if (req.method === "POST") realtime?.broadcastMatch(match, action || "sync", payload?.clientMoveId || null, user.id);
           return sendJSON(res, 200, result);
         }

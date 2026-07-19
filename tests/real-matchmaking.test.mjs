@@ -125,9 +125,11 @@ test("server-authoritative moves, chat, draw offers, and resignations sync to bo
   const resigned = await request(app, `/api/matches/${matchId}/resign`, { method: "POST", cookie: blackCookie, body: {} });
   assert.equal(resigned.payload.match.game.status, "resigned");
   assert.equal(resigned.payload.match.game.winner, "w");
+  assert.deepEqual(resigned.payload.match.ratingResult, { before: 1200, change: -12, after: 1188 });
   const whiteResult = await request(app, `/api/matches/${matchId}`, { cookie: whiteCookie });
   assert.equal(whiteResult.payload.match.game.status, "resigned");
   assert.equal(whiteResult.payload.match.game.winner, "w");
+  assert.deepEqual(whiteResult.payload.match.ratingResult, { before: 1200, change: 12, after: 1212 });
 
   const whiteHistory = await request(app, "/api/games", { cookie: whiteCookie });
   assert.equal(whiteHistory.payload.games.length, 1);
@@ -165,6 +167,24 @@ test("server-authoritative moves, chat, draw offers, and resignations sync to bo
 
   const completedMatchStatus = await request(app, "/api/matchmaking/status", { cookie: whiteCookie });
   assert.equal(completedMatchStatus.payload.status, "idle");
+});
+
+test("rated draws return a clear no-change rating result to both players", async t => {
+  const app = await startTestApp();
+  t.after(() => app.close());
+  const whiteCookie = await createPlayer(app, "draw-white@boardcall.test", "DrawWhite");
+  const blackCookie = await createPlayer(app, "draw-black@boardcall.test", "DrawBlack");
+  await request(app, "/api/matchmaking/join", { method: "POST", cookie: whiteCookie, body: { minutes: 5, mode: "chat" } });
+  const matched = await request(app, "/api/matchmaking/join", { method: "POST", cookie: blackCookie, body: { minutes: 5, mode: "chat" } });
+  const matchId = matched.payload.match.id;
+
+  await request(app, `/api/matches/${matchId}/draw`, { method: "POST", cookie: whiteCookie, body: { action: "offer" } });
+  const accepted = await request(app, `/api/matches/${matchId}/draw`, { method: "POST", cookie: blackCookie, body: { action: "accept" } });
+  assert.equal(accepted.payload.match.game.status, "draw");
+  assert.deepEqual(accepted.payload.match.ratingResult, { before: 1200, change: 0, after: 1200 });
+
+  const whiteResult = await request(app, `/api/matches/${matchId}`, { cookie: whiteCookie });
+  assert.deepEqual(whiteResult.payload.match.ratingResult, { before: 1200, change: 0, after: 1200 });
 });
 
 test("a lone player stays waiting and can cancel without receiving a bot", async t => {
