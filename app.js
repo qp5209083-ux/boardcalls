@@ -45,7 +45,19 @@ const state = {
   messages: [
     { mine: false, text: "Good luck — have fun!", time: "Now" }
   ],
-  call: { mic: true, camera: false },
+  call: {
+    mic: false,
+    camera: false,
+    remoteCamera: false,
+    peerPresent: false,
+    status: "idle",
+    error: "",
+    needsPlayback: false,
+    endedByUser: false,
+    turnAvailable: false
+  },
+  realtime: { status: "offline", latency: null },
+  clockSync: null,
   reviewIndex: 0,
   reviewTrial: null,
   reviewAnalysis: null,
@@ -74,6 +86,39 @@ const state = {
   soundsEnabled: initialSoundEnabled,
   audioContext: null,
   endSoundForGame: null
+};
+
+const realtimeRuntime = {
+  socket: null,
+  matchId: null,
+  generation: 0,
+  reconnectTimer: null,
+  heartbeatTimer: null,
+  reconnectAttempts: 0,
+  lastPongAt: 0,
+  pending: new Map()
+};
+
+const callRuntime = {
+  peer: null,
+  localStream: null,
+  remoteStream: null,
+  videoSender: null,
+  rtcConfig: null,
+  pendingCandidates: [],
+  reconnectTimer: null,
+  starting: null
+};
+
+const dragRuntime = {
+  pointerId: null,
+  from: null,
+  startX: 0,
+  startY: 0,
+  sourcePiece: null,
+  ghost: null,
+  moved: false,
+  suppressClickUntil: 0
 };
 
 const iconPaths = {
@@ -297,6 +342,10 @@ function updateSoundPreference(enabled) {
 }
 
 function setView(view) {
+  if (state.view === "game" && view !== "game") {
+    cleanupCall({ notify: true });
+    disconnectRealtime({ reconnect: false });
+  }
   state.view = view;
   state.modal = null;
   state.resultVisible = false;
@@ -636,6 +685,15 @@ function formatClock(total) {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
+function visibleClock(color) {
+  if (!state.game) return 0;
+  if (state.game.status !== "active" || state.game.turn !== color || !state.clockSync?.turnDeadlineAt) {
+    return state.game.clocks[color];
+  }
+  const serverNow = Date.now() + state.clockSync.offsetMs;
+  return Math.max(0, (state.clockSync.turnDeadlineAt - serverNow) / 1000);
+}
+
 function opponent() { return state.opponent || { username: "Opponent", avatar: null, rating: "—" }; }
 
 function playerRow(color, isOpponent = false) {
@@ -643,10 +701,10 @@ function playerRow(color, isOpponent = false) {
   const game = state.game;
   const active = game?.turn === color && game.status === "active";
   const caps = capturedPieces(game.history)[color];
-  return `<div class="card player-card">
+  return `<div class="card player-card" data-player-color="${color}">
     ${avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
     <div class="player-meta"><strong>${escapeHTML(data.username)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
-    <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${formatClock(game.clocks[color])}</time>
+    <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${formatClock(visibleClock(color))}</time>
   </div>`;
 }
 
@@ -705,12 +763,34 @@ function chatHTML() {
 }
 
 function callHTML() {
+  const statusLabel = {
+    idle: "Call unavailable",
+    connecting: "Connecting…",
+    connected: "Connected",
+    reconnecting: "Reconnecting…",
+    unavailable: "Call unavailable"
+  }[state.call.status] || "Call unavailable";
+  const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
   return `<div class="panel-body"><div class="call-view">
-    <div class="video-tile">${avatar(opponent().username,"dark",opponent().avatar)}<span class="video-label">${escapeHTML(opponent().username)} · camera off</span></div>
-    <div class="video-tile you">${state.call.camera ? `<div style="font-size:11px;text-align:center">${icon("video",28)}<br>Your video preview</div>` : avatar(state.user.username)}<span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
-    <div class="call-controls"><button class="btn btn-icon ${state.call.mic ? "btn-dark" : "off"}" data-action="toggle-mic" aria-label="Toggle microphone">${icon(state.call.mic ? "mic" : "micOff",18)}</button><button class="btn btn-icon ${state.call.camera ? "btn-dark" : "off"}" data-action="toggle-camera" aria-label="Toggle camera">${icon(state.call.camera ? "video" : "videoOff",18)}</button><button class="btn btn-icon btn-light" data-action="report" aria-label="Safety options">${icon("shield",18)}</button></div>
-    <div class="privacy-note">${icon("shield",16)} <span>Audio and video controls remain private to you. Safety tools are always available.</span></div>
+    <div class="call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for your opponent’s call</small>"}</div>
+    <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${avatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${escapeHTML(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
+    <div class="video-tile you ${state.call.camera ? "has-video" : ""}"><video id="local-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
+    ${state.call.needsPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to hear your opponent</button>` : ""}
+    ${state.call.error ? `<div class="call-error" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
+    ${state.call.endedByUser ? `<button class="btn btn-primary wide btn-sm" data-action="rejoin-call">Rejoin call</button>` : `<div class="call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",18)}<small>${state.call.mic ? "Mic On" : "Mic Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.camera}">${icon(state.call.camera ? "video" : "videoOff",18)}<small>${state.call.camera ? "Camera On" : "Camera Off"}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",18)}<small>Leave Call</small></button></div>`}
+    <div class="privacy-note">${icon("shield",16)} <span>Media is peer-to-peer and is not recorded or stored by BoardCall.</span></div>
   </div></div>`;
+}
+
+function connectionIndicatorHTML() {
+  let label = "Reconnecting";
+  let quality = "reconnecting";
+  if (state.realtime.status === "connected") {
+    const unstable = Number.isFinite(state.realtime.latency) && state.realtime.latency > 500;
+    label = unstable ? "Unstable" : "Good";
+    quality = unstable ? "unstable" : "good";
+  }
+  return `<span class="connection-quality ${quality}" title="Game connection: ${label}"><span></span>${label}</span>`;
 }
 
 function gamePanelHTML() {
@@ -729,6 +809,11 @@ function gameStatusText() {
   return state.game.turn === state.playerColor ? "Your turn — take your time" : `${opponent().username} is thinking…`;
 }
 
+function turnBannerContentHTML() {
+  const callLabel = { connecting: "Connecting…", connected: "Connected", reconnecting: "Reconnecting…", unavailable: "Call unavailable", idle: "Call unavailable" }[state.call.status];
+  return `<span><strong>${gameStatusText()}</strong></span><span class="game-live-states">${connectionIndicatorHTML()}${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${state.setup.mode === "call" ? callLabel : "Chat only"}</span>`;
+}
+
 function gameView() {
   if (!state.game) return setupView();
   const otherColor = state.playerColor === "w" ? "b" : "w";
@@ -739,9 +824,50 @@ function gameView() {
       <div class="game-status">${gameStatusText()}</div>
       ${playerRow(state.playerColor, false)}
     </aside>
-    <section class="board-wrap"><div class="turn-banner"><span><strong>${gameStatusText()}</strong></span><span>${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${state.setup.mode === "call" ? "Call connected" : "Chat only"}</span></div>${boardHTML(state.game.board)}<div class="board-actions"><button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? "Draw offered" : "½ Offer draw"}</button><button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} Resign</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
-    ${gamePanelHTML()}
+    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions"><button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? "Draw offered" : "½ Offer draw"}</button><button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} Resign</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
+    ${gamePanelHTML()}${state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay></audio>' : ""}
   </div>`);
+}
+
+function elementFromHTML(markup, selector) {
+  const template = document.createElement("template");
+  template.innerHTML = markup.trim();
+  return selector ? template.content.querySelector(selector) : template.content.firstElementChild;
+}
+
+function renderGameLiveUpdate() {
+  if (state.view !== "game" || !state.game || !document.querySelector(".game-layout")) {
+    render();
+    return;
+  }
+  const currentBoard = document.querySelector(".chess-board");
+  const boardMarkup = boardHTML(state.game.board);
+  const replacementBoard = elementFromHTML(boardMarkup, ".chess-board");
+  if (currentBoard && replacementBoard) currentBoard.replaceWith(replacementBoard);
+  document.querySelector(".promotion-backdrop")?.remove();
+  const promotion = elementFromHTML(boardMarkup, ".promotion-backdrop");
+  if (promotion) document.querySelector(".board-wrap")?.append(promotion);
+
+  for (const [color, isOpponent] of [[state.playerColor === "w" ? "b" : "w", true], [state.playerColor, false]]) {
+    const current = document.querySelector(`[data-player-color="${color}"]`);
+    const replacement = elementFromHTML(playerRow(color, isOpponent));
+    if (current && replacement) current.replaceWith(replacement);
+  }
+  const status = document.querySelector(".game-status");
+  if (status) status.textContent = gameStatusText();
+  const banner = document.querySelector(".turn-banner");
+  if (banner) banner.innerHTML = turnBannerContentHTML();
+  if (state.gamePanel !== "comm" || state.setup.mode !== "call") {
+    const panel = document.querySelector(".game-panel");
+    const replacement = elementFromHTML(gamePanelHTML());
+    if (panel && replacement) panel.replaceWith(replacement);
+  }
+  const draw = document.querySelector('[data-action="offer-draw"]');
+  if (draw) {
+    draw.disabled = state.drawOfferPending;
+    draw.textContent = state.drawOfferPending ? "Draw offered" : "½ Offer draw";
+  }
+  syncCallMediaElements();
 }
 
 function ensureDemoGame() {
@@ -1247,6 +1373,7 @@ function render() {
     const reviewList = document.querySelector(".review-list");
     const activeMove = reviewList?.querySelector(".review-move.active");
     if (reviewList && activeMove) reviewList.scrollTop = activeMove.offsetTop - reviewList.clientHeight / 2;
+    syncCallMediaElements();
   });
 }
 
@@ -1254,6 +1381,574 @@ function stopMatchPolling() {
   if (state.matchPollTimer) clearTimeout(state.matchPollTimer);
   state.matchPollTimer = null;
   state.matchPollInFlight = false;
+}
+
+function realtimeURL(matchId) {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}/api/realtime?matchId=${encodeURIComponent(matchId)}`;
+}
+
+function updateConnectionIndicator() {
+  const indicator = document.querySelector(".connection-quality");
+  if (!indicator) return;
+  const unstable = state.realtime.status === "connected" && Number.isFinite(state.realtime.latency) && state.realtime.latency > 500;
+  const label = state.realtime.status === "connected" ? (unstable ? "Unstable" : "Good") : "Reconnecting";
+  indicator.className = `connection-quality ${state.realtime.status === "connected" ? (unstable ? "unstable" : "good") : "reconnecting"}`;
+  indicator.title = `Game connection: ${label}`;
+  indicator.lastChild.textContent = label;
+}
+
+function setRealtimeStatus(status, latency = state.realtime.latency) {
+  state.realtime.status = status;
+  state.realtime.latency = latency;
+  updateConnectionIndicator();
+}
+
+function sendRealtime(payload) {
+  const socket = realtimeRuntime.socket;
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify(payload));
+  return true;
+}
+
+function rejectPendingRealtime(code = "REALTIME_UNAVAILABLE", message = "The real-time game connection was interrupted.") {
+  for (const pending of realtimeRuntime.pending.values()) {
+    const error = new Error(message);
+    error.code = code;
+    pending.reject(error);
+  }
+  realtimeRuntime.pending.clear();
+}
+
+function disconnectRealtime({ reconnect = false } = {}) {
+  realtimeRuntime.generation += 1;
+  if (realtimeRuntime.reconnectTimer) clearTimeout(realtimeRuntime.reconnectTimer);
+  if (realtimeRuntime.heartbeatTimer) clearInterval(realtimeRuntime.heartbeatTimer);
+  realtimeRuntime.reconnectTimer = null;
+  realtimeRuntime.heartbeatTimer = null;
+  const socket = realtimeRuntime.socket;
+  realtimeRuntime.socket = null;
+  if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "Leaving match.");
+  rejectPendingRealtime();
+  if (!reconnect) {
+    realtimeRuntime.matchId = null;
+    realtimeRuntime.reconnectAttempts = 0;
+    setRealtimeStatus("offline", null);
+  }
+}
+
+async function syncMatchAfterReconnect() {
+  if (!state.gameId || state.game?.status !== "active") return;
+  try {
+    const result = await apiRequest(`/api/matches/${state.gameId}`);
+    if (result.match?.id === state.gameId) applyMatchSnapshot(result.match);
+  } catch {}
+}
+
+function scheduleRealtimeReconnect(matchId) {
+  if (!matchId || state.gameId !== matchId || state.game?.status !== "active") return;
+  if (realtimeRuntime.reconnectTimer) return;
+  setRealtimeStatus("reconnecting", null);
+  if (state.setup.mode === "call" && !state.call.endedByUser && state.call.status !== "unavailable") {
+    state.call.status = "reconnecting";
+  }
+  render();
+  const delay = Math.min(8_000, 400 * (2 ** Math.min(realtimeRuntime.reconnectAttempts, 4)));
+  realtimeRuntime.reconnectTimer = setTimeout(() => {
+    realtimeRuntime.reconnectTimer = null;
+    realtimeRuntime.reconnectAttempts += 1;
+    void syncMatchAfterReconnect();
+    connectRealtime(matchId);
+  }, delay);
+}
+
+function startRealtimeHeartbeat() {
+  if (realtimeRuntime.heartbeatTimer) clearInterval(realtimeRuntime.heartbeatTimer);
+  realtimeRuntime.lastPongAt = Date.now();
+  const ping = () => {
+    const socket = realtimeRuntime.socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (Date.now() - realtimeRuntime.lastPongAt > 25_000) {
+      socket.close(4000, "Heartbeat timed out.");
+      return;
+    }
+    sendRealtime({ type: "ping", sentAt: Date.now() });
+  };
+  ping();
+  realtimeRuntime.heartbeatTimer = setInterval(ping, 10_000);
+}
+
+function connectRealtime(matchId) {
+  if (!matchId || typeof WebSocket === "undefined") {
+    scheduleRealtimeReconnect(matchId);
+    return;
+  }
+  if (realtimeRuntime.socket?.readyState === WebSocket.OPEN && realtimeRuntime.matchId === matchId) return;
+  disconnectRealtime({ reconnect: true });
+  realtimeRuntime.matchId = matchId;
+  const generation = realtimeRuntime.generation;
+  setRealtimeStatus(realtimeRuntime.reconnectAttempts ? "reconnecting" : "connecting", null);
+
+  let socket;
+  try { socket = new WebSocket(realtimeURL(matchId)); } catch { scheduleRealtimeReconnect(matchId); return; }
+  realtimeRuntime.socket = socket;
+
+  socket.addEventListener("message", event => {
+    if (generation !== realtimeRuntime.generation) return;
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    void handleRealtimeMessage(message);
+  });
+  socket.addEventListener("close", () => {
+    if (generation !== realtimeRuntime.generation) return;
+    realtimeRuntime.socket = null;
+    if (realtimeRuntime.heartbeatTimer) clearInterval(realtimeRuntime.heartbeatTimer);
+    realtimeRuntime.heartbeatTimer = null;
+    rejectPendingRealtime();
+    if (callRuntime.peer) restartCall("reconnecting");
+    scheduleRealtimeReconnect(matchId);
+  });
+  socket.addEventListener("error", () => {
+    if (generation === realtimeRuntime.generation) setRealtimeStatus("reconnecting", null);
+  });
+}
+
+async function handleRealtimeMessage(message) {
+  if (message.type === "ready") {
+    realtimeRuntime.reconnectAttempts = 0;
+    setRealtimeStatus("connected", 0);
+    startRealtimeHeartbeat();
+    if (message.match?.id === state.gameId) applyMatchSnapshot(message.match);
+    if (message.rtcConfig) callRuntime.rtcConfig = message.rtcConfig;
+    if (state.setup.mode === "call" && state.game?.status === "active" && !state.call.endedByUser) {
+      await initializeCall(message.rtcConfig || callRuntime.rtcConfig);
+    }
+    return;
+  }
+  if (message.type === "pong") {
+    realtimeRuntime.lastPongAt = Date.now();
+    const latency = message.sentAt ? Math.max(0, Date.now() - Number(message.sentAt)) : null;
+    setRealtimeStatus("connected", latency);
+    if (state.clockSync && Number.isFinite(Number(message.serverNow))) {
+      state.clockSync.offsetMs = Number(message.serverNow) - Date.now() + Math.max(0, Number(latency) || 0) / 2;
+    }
+    return;
+  }
+  if (message.type === "match-snapshot") {
+    if (message.match?.id === state.gameId) applyMatchSnapshot(message.match);
+    if (message.requestId && realtimeRuntime.pending.has(message.requestId)) {
+      realtimeRuntime.pending.get(message.requestId).resolve(message.match);
+      realtimeRuntime.pending.delete(message.requestId);
+    }
+    return;
+  }
+  if (message.type === "error") {
+    if (message.match?.id === state.gameId) applyMatchSnapshot(message.match);
+    if (message.requestId && realtimeRuntime.pending.has(message.requestId)) {
+      const error = new Error(message.message || "The server rejected that move.");
+      error.code = message.code;
+      error.status = message.status;
+      realtimeRuntime.pending.get(message.requestId).reject(error);
+      realtimeRuntime.pending.delete(message.requestId);
+    } else if (message.code === "CALL_UNAVAILABLE" || message.code === "INVALID_CALL_SIGNAL") {
+      state.call.status = "unavailable";
+      state.call.error = message.message;
+      render();
+    }
+    return;
+  }
+  if (message.type === "peer-presence") {
+    if (!message.connected) {
+      state.call.peerPresent = false;
+      if (callRuntime.peer?.connectionState === "connected") state.call.status = "reconnecting";
+    }
+    if (state.view === "game" && state.setup.mode === "call") render();
+    return;
+  }
+  if (message.type === "call-peer-ready") {
+    state.call.peerPresent = Boolean(message.ready);
+    if (message.ready && !callRuntime.peer && callRuntime.localStream) createPeerConnection();
+    if (state.playerColor === "w" && message.ready) await makeCallOffer();
+    render();
+    return;
+  }
+  if (message.type === "call-peer-state") {
+    if (!message.camera) state.call.remoteCamera = false;
+    render();
+    return;
+  }
+  if (message.type === "call-peer-left") {
+    state.call.peerPresent = false;
+    state.call.remoteCamera = false;
+    if (state.game?.status === "active" && !state.call.endedByUser) state.call.status = "reconnecting";
+    closePeerConnection();
+    render();
+    return;
+  }
+  if (message.type === "signal") {
+    await handleCallSignal(message.signal);
+    return;
+  }
+  if (message.type === "call-ended") cleanupCall({ notify: false });
+}
+
+function sendRealtimeMove(move, requestId, expectedRevision) {
+  return new Promise((resolve, reject) => {
+    if (!sendRealtime({ type: "move", requestId, expectedRevision, move })) {
+      const error = new Error("The real-time game connection is unavailable.");
+      error.code = "REALTIME_UNAVAILABLE";
+      reject(error);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!realtimeRuntime.pending.has(requestId)) return;
+      realtimeRuntime.pending.delete(requestId);
+      const error = new Error("The real-time move confirmation timed out.");
+      error.code = "REALTIME_TIMEOUT";
+      reject(error);
+    }, 5_000);
+    realtimeRuntime.pending.set(requestId, {
+      resolve: value => { clearTimeout(timer); resolve(value); },
+      reject: error => { clearTimeout(timer); reject(error); }
+    });
+  });
+}
+
+function callStatus(status, error = state.call.error) {
+  state.call.status = status;
+  state.call.error = error || "";
+  if (state.view === "game" && state.setup.mode === "call") render();
+}
+
+function syncCallMediaElements() {
+  const local = document.querySelector("#local-call-media");
+  const remoteVideo = document.querySelector("#remote-call-media");
+  const remoteAudio = document.querySelector("#remote-call-audio");
+  if (local && local.srcObject !== callRuntime.localStream) local.srcObject = callRuntime.localStream;
+  if (remoteVideo && remoteVideo.srcObject !== callRuntime.remoteStream) remoteVideo.srcObject = callRuntime.remoteStream;
+  if (remoteAudio && remoteAudio.srcObject !== callRuntime.remoteStream) remoteAudio.srcObject = callRuntime.remoteStream;
+  local?.play().catch(() => {});
+  remoteVideo?.play().catch(() => {});
+  if (remoteAudio && callRuntime.remoteStream?.getAudioTracks().length) {
+    remoteAudio.play().then(() => {
+      if (state.call.needsPlayback) {
+        state.call.needsPlayback = false;
+        document.querySelector('[data-action="resume-call-media"]')?.remove();
+      }
+    }).catch(() => {
+      if (!state.call.needsPlayback) {
+        state.call.needsPlayback = true;
+        render();
+      }
+    });
+  }
+}
+
+function closePeerConnection() {
+  if (callRuntime.reconnectTimer) clearTimeout(callRuntime.reconnectTimer);
+  callRuntime.reconnectTimer = null;
+  const peer = callRuntime.peer;
+  callRuntime.peer = null;
+  callRuntime.videoSender = null;
+  callRuntime.pendingCandidates = [];
+  if (peer) {
+    peer.ontrack = null;
+    peer.onicecandidate = null;
+    peer.onconnectionstatechange = null;
+    peer.close();
+  }
+  for (const track of callRuntime.remoteStream?.getTracks() || []) track.stop();
+  callRuntime.remoteStream = null;
+  state.call.remoteCamera = false;
+}
+
+function createPeerConnection() {
+  closePeerConnection();
+  if (typeof RTCPeerConnection === "undefined") throw new Error("This browser does not support WebRTC calls.");
+  const peer = new RTCPeerConnection({
+    iceServers: callRuntime.rtcConfig?.iceServers || [],
+    bundlePolicy: "max-bundle",
+    iceCandidatePoolSize: 4
+  });
+  callRuntime.peer = peer;
+  callRuntime.remoteStream = new MediaStream();
+
+  for (const track of callRuntime.localStream?.getAudioTracks() || []) {
+    const sender = peer.addTrack(track, callRuntime.localStream);
+    const parameters = sender.getParameters();
+    parameters.encodings = parameters.encodings?.length ? parameters.encodings : [{}];
+    parameters.encodings[0].maxBitrate = 64_000;
+    parameters.encodings[0].priority = "high";
+    parameters.encodings[0].networkPriority = "high";
+    void sender.setParameters(parameters).catch(() => {});
+  }
+  const videoTransceiver = peer.addTransceiver("video", { direction: "sendrecv" });
+  callRuntime.videoSender = videoTransceiver.sender;
+  const videoTrack = callRuntime.localStream?.getVideoTracks()?.[0] || null;
+  if (videoTrack) void callRuntime.videoSender.replaceTrack(videoTrack);
+  const videoParameters = callRuntime.videoSender.getParameters();
+  videoParameters.encodings = videoParameters.encodings?.length ? videoParameters.encodings : [{}];
+  videoParameters.encodings[0].maxBitrate = 400_000;
+  videoParameters.encodings[0].priority = "low";
+  videoParameters.encodings[0].networkPriority = "low";
+  videoParameters.degradationPreference = "balanced";
+  void callRuntime.videoSender.setParameters(videoParameters).catch(() => {});
+
+  peer.onicecandidate = event => {
+    const candidate = event.candidate ? (event.candidate.toJSON?.() || {
+      candidate: event.candidate.candidate,
+      sdpMid: event.candidate.sdpMid,
+      sdpMLineIndex: event.candidate.sdpMLineIndex,
+      usernameFragment: event.candidate.usernameFragment
+    }) : null;
+    sendRealtime({ type: "signal", signal: { kind: "candidate", candidate } });
+  };
+  peer.ontrack = event => {
+    const track = event.track;
+    if (!callRuntime.remoteStream.getTracks().some(existing => existing.id === track.id)) callRuntime.remoteStream.addTrack(track);
+    if (track.kind === "video") {
+      const update = enabled => {
+        state.call.remoteCamera = enabled && track.readyState === "live";
+        if (state.view === "game" && state.gamePanel === "comm") render();
+      };
+      track.onunmute = () => update(true);
+      track.onmute = () => update(false);
+      track.onended = () => update(false);
+      update(!track.muted);
+    }
+    syncCallMediaElements();
+  };
+  peer.onconnectionstatechange = () => {
+    if (peer !== callRuntime.peer || state.call.endedByUser) return;
+    if (peer.connectionState === "connected") {
+      if (callRuntime.reconnectTimer) clearTimeout(callRuntime.reconnectTimer);
+      callRuntime.reconnectTimer = null;
+      callStatus("connected", "");
+    } else if (["new", "connecting"].includes(peer.connectionState)) {
+      callStatus("connecting", "");
+    } else if (peer.connectionState === "disconnected") {
+      callStatus("reconnecting", "Unable to connect the call. Retrying…");
+      callRuntime.reconnectTimer = setTimeout(() => {
+        if (callRuntime.peer === peer && peer.connectionState === "disconnected") restartCall("reconnecting");
+      }, 3_000);
+    } else if (peer.connectionState === "failed") {
+      restartCall("reconnecting");
+    }
+  };
+  syncCallMediaElements();
+  return peer;
+}
+
+async function initializeCall(config = callRuntime.rtcConfig) {
+  if (callRuntime.starting) return callRuntime.starting;
+  if (state.call.endedByUser || state.game?.status !== "active" || state.setup.mode !== "call") return;
+  callRuntime.rtcConfig = config || { iceServers: [] };
+  state.call.turnAvailable = Boolean(callRuntime.rtcConfig.turnAvailable);
+  state.call.error = "";
+  state.call.status = "connecting";
+  render();
+
+  callRuntime.starting = (async () => {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      state.call.status = "unavailable";
+      state.call.error = "Call Mode requires HTTPS and a browser with microphone support.";
+      render();
+      return;
+    }
+    if (!callRuntime.localStream?.getAudioTracks().length) {
+      try {
+        callRuntime.localStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false
+        });
+        if (state.call.endedByUser || state.game?.status !== "active" || state.setup.mode !== "call") {
+          for (const track of callRuntime.localStream.getTracks()) track.stop();
+          callRuntime.localStream = null;
+          return;
+        }
+        state.call.mic = true;
+      } catch {
+        state.call.status = "unavailable";
+        state.call.error = "Microphone access is required for voice chat. You can enable it in your browser/device settings.";
+        render();
+        return;
+      }
+    }
+    createPeerConnection();
+    sendRealtime({ type: "call-ready", camera: state.call.camera });
+    sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
+    render();
+  })().finally(() => { callRuntime.starting = null; });
+  return callRuntime.starting;
+}
+
+async function makeCallOffer({ iceRestart = false } = {}) {
+  const peer = callRuntime.peer;
+  if (!peer || state.playerColor !== "w" || peer.signalingState !== "stable") return;
+  try {
+    const offer = await peer.createOffer({ iceRestart });
+    if (peer !== callRuntime.peer) return;
+    await peer.setLocalDescription(offer);
+    sendRealtime({ type: "signal", signal: { kind: "description", description: peer.localDescription.toJSON?.() || peer.localDescription } });
+  } catch {
+    restartCall("reconnecting");
+  }
+}
+
+async function handleCallSignal(signal) {
+  if (!signal || state.call.endedByUser || state.setup.mode !== "call") return;
+  if (!callRuntime.peer) await initializeCall(callRuntime.rtcConfig);
+  const peer = callRuntime.peer;
+  if (!peer) return;
+  try {
+    if (signal.kind === "description") {
+      await peer.setRemoteDescription(signal.description);
+      for (const candidate of callRuntime.pendingCandidates.splice(0)) await peer.addIceCandidate(candidate);
+      if (signal.description.type === "offer") {
+        const answer = await peer.createAnswer();
+        await peer.setLocalDescription(answer);
+        sendRealtime({ type: "signal", signal: { kind: "description", description: peer.localDescription.toJSON?.() || peer.localDescription } });
+      }
+    } else if (signal.kind === "candidate") {
+      if (peer.remoteDescription) await peer.addIceCandidate(signal.candidate);
+      else callRuntime.pendingCandidates.push(signal.candidate);
+    }
+  } catch {
+    restartCall("reconnecting");
+  }
+}
+
+function restartCall(status = "reconnecting") {
+  if (state.call.endedByUser || state.game?.status !== "active" || state.setup.mode !== "call") return;
+  closePeerConnection();
+  state.call.status = status;
+  state.call.error = "Unable to connect the call. Retrying…";
+  render();
+  callRuntime.reconnectTimer = setTimeout(() => {
+    callRuntime.reconnectTimer = null;
+    if (realtimeRuntime.socket?.readyState === WebSocket.OPEN) {
+      try {
+        createPeerConnection();
+        sendRealtime({ type: "call-ready", camera: state.call.camera });
+      } catch {
+        state.call.status = "unavailable";
+        state.call.error = "Call unavailable";
+        render();
+      }
+    }
+  }, 700);
+}
+
+function cleanupCall({ notify = false, endedByUser = false, rerender = true } = {}) {
+  if (notify) sendRealtime({ type: "call-leave" });
+  closePeerConnection();
+  for (const track of callRuntime.localStream?.getTracks() || []) track.stop();
+  callRuntime.localStream = null;
+  state.call.mic = false;
+  state.call.camera = false;
+  state.call.remoteCamera = false;
+  state.call.peerPresent = false;
+  state.call.needsPlayback = false;
+  state.call.endedByUser = endedByUser;
+  state.call.status = endedByUser ? "unavailable" : "idle";
+  state.call.error = endedByUser ? "You left the call. The chess game is still active." : "";
+  if (rerender && state.view === "game" && state.setup.mode === "call") render();
+}
+
+async function toggleMicrophone() {
+  const track = callRuntime.localStream?.getAudioTracks()?.[0];
+  if (!track) {
+    await initializeCall(callRuntime.rtcConfig);
+    return;
+  }
+  track.enabled = !track.enabled;
+  state.call.mic = track.enabled;
+  sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
+  render();
+}
+
+async function toggleCamera() {
+  if (!callRuntime.localStream || !callRuntime.peer) return;
+  if (state.call.camera) {
+    await callRuntime.videoSender?.replaceTrack(null);
+    for (const track of callRuntime.localStream.getVideoTracks()) {
+      callRuntime.localStream.removeTrack(track);
+      track.stop();
+    }
+    state.call.camera = false;
+    state.call.error = "";
+  } else {
+    try {
+      const cameraStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } }
+      });
+      const track = cameraStream.getVideoTracks()[0];
+      callRuntime.localStream.addTrack(track);
+      await callRuntime.videoSender.replaceTrack(track);
+      state.call.camera = true;
+      state.call.error = "";
+    } catch {
+      state.call.camera = false;
+      state.call.error = "Camera access was denied. Voice chat is still available.";
+    }
+  }
+  sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
+  render();
+}
+
+async function resumeCallMedia() {
+  const remote = document.querySelector("#remote-call-audio");
+  try {
+    await remote?.play();
+    state.call.needsPlayback = false;
+    render();
+  } catch {
+    state.call.needsPlayback = true;
+  }
+}
+
+async function testAudioDevices() {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    toast("Audio testing requires HTTPS and browser media support");
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    const context = audioContext();
+    if (!context) throw new Error("Audio playback is unavailable.");
+    await context.resume();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(.0001, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(.08, context.currentTime + .02);
+    gain.gain.exponentialRampToValueAtTime(.0001, context.currentTime + .22);
+    oscillator.frequency.value = 660;
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + .24);
+
+    const source = context.createMediaStreamSource(stream);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    const samples = new Uint8Array(analyser.frequencyBinCount);
+    let peak = 0;
+    const startedAt = performance.now();
+    while (performance.now() - startedAt < 1_200) {
+      analyser.getByteFrequencyData(samples);
+      peak = Math.max(peak, ...samples);
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    source.disconnect();
+    analyser.disconnect();
+    toast(peak > 12 ? "Speaker tone played and microphone audio detected" : "Speaker tone played. Microphone is connected, but no sound was detected");
+  } catch {
+    toast("Microphone access is required for the device test. Enable it in browser settings.");
+  } finally {
+    for (const track of stream?.getTracks() || []) track.stop();
+  }
 }
 
 function messageTime(value) {
@@ -1274,6 +1969,10 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   state.setup = { ...state.setup, type: "online", minutes: match.minutes, mode: match.mode };
   state.game = match.game;
   state.matchRevision = match.revision;
+  state.clockSync = match.timing ? {
+    turnDeadlineAt: match.timing.turnDeadlineAt,
+    offsetMs: Number(match.timing.serverNow) - Date.now() + Math.max(0, Number(state.realtime.latency) || 0) / 2
+  } : null;
   state.messages = (match.messages || []).map(message => ({ ...message, time: messageTime(message.createdAt) }));
   state.drawOfferPending = Boolean(match.drawOfferPending);
   state.incomingDrawOffer = Boolean(match.drawOffer);
@@ -1282,6 +1981,12 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   state.moveSubmitting = false;
 
   if (open) {
+    if (!sameMatch) {
+      cleanupCall({ notify: false, rerender: false });
+      state.call.endedByUser = false;
+      state.call.status = match.mode === "call" ? "connecting" : "idle";
+      state.call.error = "";
+    }
     state.reviewWorker?.terminate();
     state.reviewWorker = null;
     state.selected = null;
@@ -1302,7 +2007,9 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   const revisionChanged = previousRevision !== match.revision;
   const newestMove = sameMatch && state.game.history.length > previousHistoryLength ? state.game.history.at(-1) : null;
   if (open || revisionChanged) {
-    render();
+    const needsFullRender = open || !sameMatch || hadIncomingDrawOffer !== state.incomingDrawOffer || state.game.status !== "active";
+    if (needsFullRender) render();
+    else renderGameLiveUpdate();
     if (newestMove?.color !== state.playerColor) playMoveSound(newestMove);
     checkGameComplete();
     if (newestMove?.color !== state.playerColor) void attemptPremove();
@@ -1314,6 +2021,8 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   }
   if (state.game.status !== "active") {
     stopMatchPolling();
+    cleanupCall({ notify: false, rerender: false });
+    disconnectRealtime({ reconnect: false });
     if (state.historySyncedGameId !== match.id) {
       state.historySyncedGameId = match.id;
       void refreshGameHistory({ rerender: false });
@@ -1325,29 +2034,11 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   }
 }
 
-async function pollActiveMatch() {
-  if (!state.gameId || state.game?.status !== "active" || state.matchPollInFlight) return;
-  state.matchPollInFlight = true;
-  try {
-    const result = await apiRequest(`/api/matches/${state.gameId}`);
-    if (result.match?.id === state.gameId) applyMatchSnapshot(result.match);
-  } catch (error) {
-    if (error.code === "AUTH_REQUIRED" || error.code === "MATCH_NOT_FOUND") {
-      stopMatchPolling();
-      toast(error.message);
-      return;
-    }
-  } finally {
-    state.matchPollInFlight = false;
-  }
-  if (state.gameId && state.game?.status === "active") state.matchPollTimer = setTimeout(pollActiveMatch, 750);
-}
-
 function openMatchedGame(match, options = {}) {
   stopMatchPolling();
   applyMatchSnapshot(match, { open: true, ...options });
   requestAnimationFrame(() => window.scrollTo(0, 0));
-  if (state.game?.status === "active") state.matchPollTimer = setTimeout(pollActiveMatch, 250);
+  if (state.game?.status === "active") connectRealtime(match.id);
 }
 
 async function pollMatchmaking(token) {
@@ -1428,7 +2119,7 @@ function queuePremove(move) {
   state.premoveSelection = null;
   state.premoveLegal = [];
   state.promotion = null;
-  render();
+  renderGameLiveUpdate();
 }
 
 const publicRoutes = {
@@ -1457,7 +2148,7 @@ function handleSquare(row, col) {
     );
     if (clickedQueuedSquare) {
       clearPremove();
-      render();
+      renderGameLiveUpdate();
       toast("Premove cancelled");
       return;
     }
@@ -1467,7 +2158,7 @@ function handleSquare(row, col) {
         state.promotion = { color: state.playerColor, moves: destinationMoves, premove: true };
         state.premoveSelection = null;
         state.premoveLegal = [];
-        render();
+        renderGameLiveUpdate();
         return;
       }
       queuePremove(destinationMoves[0]);
@@ -1480,7 +2171,7 @@ function handleSquare(row, col) {
       state.premoveSelection = null;
       state.premoveLegal = [];
     }
-    render();
+    renderGameLiveUpdate();
     return;
   }
 
@@ -1491,7 +2182,7 @@ function handleSquare(row, col) {
       state.promotion = { color: state.playerColor, moves: destinationMoves, premove: false };
       state.selected = null;
       state.legal = [];
-      render();
+      renderGameLiveUpdate();
       return;
     }
     void commitPlayerMove(destinationMoves[0]);
@@ -1504,7 +2195,64 @@ function handleSquare(row, col) {
     state.selected = null;
     state.legal = [];
   }
-  render();
+  renderGameLiveUpdate();
+}
+
+function clearPieceDrag() {
+  dragRuntime.ghost?.remove();
+  if (dragRuntime.sourcePiece) dragRuntime.sourcePiece.style.opacity = "";
+  dragRuntime.pointerId = null;
+  dragRuntime.from = null;
+  dragRuntime.sourcePiece = null;
+  dragRuntime.ghost = null;
+  dragRuntime.moved = false;
+}
+
+function beginPieceDrag(event) {
+  if (event.button !== 0 || dragRuntime.pointerId !== null || state.view !== "game" || state.game?.status !== "active" || state.moveSubmitting || state.promotion) return;
+  const square = event.target.closest("[data-square]");
+  const pieceElement = square?.querySelector(".piece");
+  if (!square || !pieceElement) return;
+  const [row, col] = square.dataset.square.split(",").map(Number);
+  if (state.game.board[row][col]?.color !== state.playerColor) return;
+  dragRuntime.pointerId = event.pointerId;
+  dragRuntime.from = { row, col };
+  dragRuntime.startX = event.clientX;
+  dragRuntime.startY = event.clientY;
+  dragRuntime.sourcePiece = pieceElement;
+  square.setPointerCapture?.(event.pointerId);
+}
+
+function movePieceDrag(event) {
+  if (event.pointerId !== dragRuntime.pointerId || !dragRuntime.from) return;
+  const distance = Math.hypot(event.clientX - dragRuntime.startX, event.clientY - dragRuntime.startY);
+  if (!dragRuntime.moved && distance < 6) return;
+  event.preventDefault();
+  if (!dragRuntime.moved) {
+    dragRuntime.moved = true;
+    dragRuntime.ghost = dragRuntime.sourcePiece.cloneNode(true);
+    dragRuntime.ghost.classList.add("drag-ghost");
+    document.body.append(dragRuntime.ghost);
+    dragRuntime.sourcePiece.style.opacity = ".22";
+  }
+  dragRuntime.ghost.style.left = `${event.clientX}px`;
+  dragRuntime.ghost.style.top = `${event.clientY}px`;
+}
+
+function finishPieceDrag(event) {
+  if (event.pointerId !== dragRuntime.pointerId) return;
+  const from = dragRuntime.from;
+  const moved = dragRuntime.moved;
+  const target = moved ? document.elementFromPoint(event.clientX, event.clientY)?.closest?.("[data-square]") : null;
+  clearPieceDrag();
+  if (!moved) return;
+  event.preventDefault();
+  dragRuntime.suppressClickUntil = Date.now() + 350;
+  if (!target) return;
+  const [toRow, toCol] = target.dataset.square.split(",").map(Number);
+  if (from.row === toRow && from.col === toCol) return;
+  handleSquare(from.row, from.col);
+  handleSquare(toRow, toCol);
 }
 
 async function validateMoveOnServer(move, history) {
@@ -1526,13 +2274,15 @@ async function commitPlayerMove(move) {
   if (state.moveSubmitting) return;
   const previousGame = structuredClone(state.game);
   const history = state.game.history.map(record => ({ from: record.from, to: record.to, promotion: record.promotion || null }));
+  const expectedRevision = state.matchRevision;
+  const clientMoveId = globalThis.crypto?.randomUUID?.() || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   state.moveSubmitting = true;
   const record = playMove(state.game, move);
   if (!record) {
     state.moveSubmitting = false;
     clearPremove();
     toast("That move is no longer legal");
-    render();
+    renderGameLiveUpdate();
     return;
   }
   state.promotion = null;
@@ -1540,20 +2290,28 @@ async function commitPlayerMove(move) {
   state.legal = [];
   clearPremove();
   playMoveSound(record);
-  render();
+  renderGameLiveUpdate();
 
   if (state.setup.type === "online" && state.gameId) {
     try {
-      const result = await apiRequest(`/api/matches/${state.gameId}/move`, {
-        method: "POST",
-        body: { from: move.from, to: move.to, promotion: move.promotion || null }
-      });
-      applyMatchSnapshot(result.match);
+      const wireMove = { from: move.from, to: move.to, promotion: move.promotion || null };
+      let confirmedMatch;
+      try {
+        confirmedMatch = await sendRealtimeMove(wireMove, clientMoveId, expectedRevision);
+      } catch (realtimeError) {
+        if (!["REALTIME_UNAVAILABLE", "REALTIME_TIMEOUT"].includes(realtimeError.code)) throw realtimeError;
+        const result = await apiRequest(`/api/matches/${state.gameId}/move`, {
+          method: "POST",
+          body: { ...wireMove, expectedRevision, clientMoveId }
+        });
+        confirmedMatch = result.match;
+      }
+      if (confirmedMatch?.id === state.gameId) applyMatchSnapshot(confirmedMatch);
     } catch (error) {
       state.game = previousGame;
       state.moveSubmitting = false;
       toast(error.message || "The server rejected that move");
-      render();
+      renderGameLiveUpdate();
     }
     return;
   }
@@ -1565,14 +2323,14 @@ async function commitPlayerMove(move) {
     state.game = previousGame;
     state.moveSubmitting = false;
     toast("Move verification is temporarily unavailable");
-    render();
+    renderGameLiveUpdate();
     return;
   }
   if (!verified) {
     state.game = previousGame;
     state.moveSubmitting = false;
     toast("The server rejected that move");
-    render();
+    renderGameLiveUpdate();
     return;
   }
   state.moveSubmitting = false;
@@ -1583,7 +2341,7 @@ async function attemptPremove() {
   if (!state.premove) return;
   if (!state.game || state.game.status !== "active") {
     clearPremove();
-    render();
+    renderGameLiveUpdate();
     return;
   }
   if (state.game.turn !== state.playerColor || state.moveSubmitting) return;
@@ -1593,7 +2351,7 @@ async function attemptPremove() {
   );
   clearPremove();
   if (!legal) {
-    render();
+    renderGameLiveUpdate();
     toast("Premove cancelled because the position changed");
     return;
   }
@@ -1649,7 +2407,16 @@ async function openSavedGame(gameId) {
   }
 }
 
+app.addEventListener("pointerdown", beginPieceDrag);
+document.addEventListener("pointermove", movePieceDrag, { passive: false });
+document.addEventListener("pointerup", finishPieceDrag);
+document.addEventListener("pointercancel", clearPieceDrag);
+
 app.addEventListener("click", async event => {
+  if (Date.now() < dragRuntime.suppressClickUntil && event.target.closest("[data-square]")) {
+    event.preventDefault();
+    return;
+  }
   const routeTarget = event.target.closest("[data-route]");
   if (routeTarget) {
     event.preventDefault();
@@ -1692,7 +2459,15 @@ app.addEventListener("click", async event => {
   const time = event.target.closest("[data-time]");
   if (time) { state.setup.minutes = time.dataset.time === "custom" ? "custom" : Number(time.dataset.time); render(); return; }
   const gamePanel = event.target.closest("[data-game-panel]");
-  if (gamePanel) { state.gamePanel = gamePanel.dataset.gamePanel; render(); return; }
+  if (gamePanel) {
+    state.gamePanel = gamePanel.dataset.gamePanel;
+    const current = document.querySelector(".game-panel");
+    const replacement = elementFromHTML(gamePanelHTML());
+    if (current && replacement) current.replaceWith(replacement);
+    else render();
+    requestAnimationFrame(syncCallMediaElements);
+    return;
+  }
   const reviewIndex = event.target.closest("[data-review-index]");
   if (reviewIndex) { updateReviewIndex(reviewIndex.dataset.reviewIndex); return; }
   const reviewCategory = event.target.closest("[data-review-category]");
@@ -1710,14 +2485,14 @@ app.addEventListener("click", async event => {
   const actionEl = event.target.closest("[data-action]");
   if (!actionEl) return;
   const action = actionEl.dataset.action;
-  if (action === "cancel-premove") { clearPremove(); render(); toast("Premove cancelled"); return; }
+  if (action === "cancel-premove") { clearPremove(); renderGameLiveUpdate(); toast("Premove cancelled"); return; }
   if (action === "toggle-sounds") { updateSoundPreference(!state.soundsEnabled); render(); toast(state.soundsEnabled ? "Chess sounds on" : "Chess sounds off"); return; }
   if (action === "forgot") { setView("forgot"); return; }
   if (action === "quick-match") { state.setup.type = "online"; setView("gameSetup"); }
   if (action === "friend-setup") { state.setup.type = "friend"; setView("gameSetup"); }
   if (action === "start-match") { void beginMatchmaking(); return; }
   if (action === "cancel-match") { void cancelMatchmaking(); return; }
-  if (action === "flip-board") { state.boardOrientation = state.boardOrientation === "w" ? "b" : "w"; render(); }
+  if (action === "flip-board") { state.boardOrientation = state.boardOrientation === "w" ? "b" : "w"; renderGameLiveUpdate(); }
   if (action === "resign") { state.modal = "resign"; render(); }
   if (action === "offer-draw") { state.modal = "draw"; render(); }
   if (action === "report") { state.modal = "report"; render(); }
@@ -1749,8 +2524,16 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "confirm-report") { state.modal = null; render(); toast("Report saved for the moderation team"); }
-  if (action === "toggle-mic") { state.call.mic = !state.call.mic; render(); toast(state.call.mic ? "Microphone on" : "Microphone muted"); }
-  if (action === "toggle-camera") { state.call.camera = !state.call.camera; render(); toast(state.call.camera ? "Camera on" : "Camera off"); }
+  if (action === "toggle-mic") { await toggleMicrophone(); return; }
+  if (action === "toggle-camera") { await toggleCamera(); return; }
+  if (action === "leave-call") { cleanupCall({ notify: true, endedByUser: true }); return; }
+  if (action === "rejoin-call") {
+    state.call.endedByUser = false;
+    state.call.error = "";
+    await initializeCall(callRuntime.rtcConfig);
+    return;
+  }
+  if (action === "resume-call-media") { await resumeCallMedia(); return; }
   if (action === "rematch") {
     state.resultVisible = false;
     state.game = null;
@@ -1817,8 +2600,9 @@ app.addEventListener("click", async event => {
     } catch (error) { toast(error.message); }
     return;
   }
-  if (["change-email","device-test","notifications"].includes(action)) toast({
-    "change-email":"Secure email update opened", "device-test":"Microphone and speaker test started", notifications:"You're all caught up"
+  if (action === "device-test") { await testAudioDevices(); return; }
+  if (["change-email","notifications"].includes(action)) toast({
+    "change-email":"Secure email update opened", notifications:"You're all caught up"
   }[action]);
   if (action === "logout") {
     if (state.matchmaking) { try { await apiRequest("/api/matchmaking", { method: "DELETE" }); } catch {} }
@@ -2034,13 +2818,15 @@ app.addEventListener("change", async event => {
 setInterval(() => {
   if (state.view !== "game" || !state.game || state.game.status !== "active" || state.matchmaking) return;
   const activeColor = state.game.turn;
-  state.game.clocks[activeColor] -= 1;
+  if (state.setup.type === "online" && state.gameId) {
+    document.querySelectorAll("[data-clock-color]").forEach(clock => {
+      clock.textContent = formatClock(visibleClock(clock.dataset.clockColor));
+    });
+    return;
+  }
+  state.game.clocks[activeColor] -= .25;
   if (state.game.clocks[activeColor] <= 0) {
     state.game.clocks[activeColor] = 0;
-    if (state.setup.type === "online" && state.gameId) {
-      document.querySelectorAll(`[data-clock-color="${activeColor}"]`).forEach(clock => { clock.textContent = "0:00"; });
-      return;
-    }
     timeoutGame(state.game, activeColor);
     render();
     checkGameComplete();
@@ -2049,9 +2835,23 @@ setInterval(() => {
   document.querySelectorAll(`[data-clock-color="${activeColor}"]`).forEach(clock => {
     clock.textContent = formatClock(state.game.clocks[activeColor]);
   });
-}, 1000);
+}, 250);
 
 document.addEventListener("pointerdown", () => { audioContext(); }, { once: true, passive: true });
+
+window.addEventListener("pagehide", () => {
+  cleanupCall({ notify: true, rerender: false });
+  disconnectRealtime({ reconnect: false });
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || state.view !== "game" || state.game?.status !== "active") return;
+  if (realtimeRuntime.socket?.readyState !== WebSocket.OPEN) connectRealtime(state.gameId);
+  if (state.setup.mode === "call" && !state.call.endedByUser && ["failed", "disconnected", "closed"].includes(callRuntime.peer?.connectionState)) {
+    restartCall("reconnecting");
+  }
+  syncCallMediaElements();
+});
 
 async function initializeApp() {
   const initialPublicView = publicRoutes[window.location.pathname];

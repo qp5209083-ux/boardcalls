@@ -95,6 +95,7 @@ export class MatchService {
       game: createGame(settings.minutes),
       messages: [],
       drawOfferBy: null,
+      processedMoveIds: new Map(),
       revision: 0,
       createdAt: now,
       updatedAt: now,
@@ -143,7 +144,7 @@ export class MatchService {
   }
 
   syncClock(match) {
-    if (match.game.status !== "active") return;
+    if (match.game.status !== "active") return this.now();
     const now = this.now();
     const color = match.game.turn;
     const elapsed = Math.max(0, (now - match.turnStartedAt) / 1000);
@@ -154,10 +155,11 @@ export class MatchService {
       match.updatedAt = now;
       match.revision += 1;
     }
+    return now;
   }
 
   snapshot(match, userId) {
-    this.syncClock(match);
+    const serverNow = this.syncClock(match);
     const playerColor = this.colorFor(match, userId);
     if (!playerColor) throw matchError(404, "Match not found.", "MATCH_NOT_FOUND");
     const opponentColor = playerColor === "w" ? "b" : "w";
@@ -170,6 +172,13 @@ export class MatchService {
         minutes: match.minutes,
         mode: match.mode,
         revision: match.revision,
+        timing: {
+          serverNow,
+          turnStartedAt: match.turnStartedAt,
+          turnDeadlineAt: match.game.status === "active"
+            ? serverNow + Math.max(0, match.game.clocks[match.game.turn]) * 1000
+            : null
+        },
         game: structuredClone(match.game),
         messages: match.messages.map(message => ({
           id: message.id,
@@ -188,6 +197,12 @@ export class MatchService {
     const match = this.getForUser(matchId, user.id);
     this.syncClock(match);
     if (match.game.status !== "active") throw matchError(409, "This match has already ended.", "MATCH_COMPLETE");
+    const clientMoveId = String(input?.clientMoveId || "").trim();
+    const moveKey = clientMoveId ? `${user.id}:${clientMoveId}` : null;
+    if (moveKey && match.processedMoveIds.has(moveKey)) return this.snapshot(match, user.id);
+    if (Number.isInteger(input?.expectedRevision) && input.expectedRevision !== match.revision) {
+      throw matchError(409, "The game position changed before that move arrived.", "STALE_MATCH_REVISION");
+    }
     const color = this.colorFor(match, user.id);
     if (match.game.turn !== color) throw matchError(409, "Wait for your opponent's move.", "NOT_YOUR_TURN");
     const record = playMove(match.game, input || {});
@@ -196,6 +211,10 @@ export class MatchService {
     match.updatedAt = this.now();
     match.turnStartedAt = match.updatedAt;
     match.revision += 1;
+    if (moveKey) {
+      match.processedMoveIds.set(moveKey, match.revision);
+      while (match.processedMoveIds.size > 100) match.processedMoveIds.delete(match.processedMoveIds.keys().next().value);
+    }
     return this.snapshot(match, user.id);
   }
 

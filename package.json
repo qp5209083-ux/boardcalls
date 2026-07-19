@@ -6,10 +6,13 @@
   "main": "server.mjs",
   "scripts": {
     "start": "node server.mjs",
-    "build": "node --check server.mjs && node --check account-service.mjs && node --check email-service.mjs && node --check match-service.mjs && node --check app.js && node --check chess-engine.js && node --check analysis-worker.js",
+    "build": "node --check server.mjs && node --check account-service.mjs && node --check email-service.mjs && node --check match-service.mjs && node --check realtime-service.mjs && node --check app.js && node --check chess-engine.js && node --check analysis-worker.js",
     "test": "node --test"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "8.21.1"
   }
 }

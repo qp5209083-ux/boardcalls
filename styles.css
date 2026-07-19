@@ -297,7 +297,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .board-wrap { position: relative; min-width: 0; }
 .turn-banner { min-height: 36px; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; }
 .turn-banner strong { color: var(--ink); }
-.chess-board { position: relative; width: 100%; aspect-ratio: 1; display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); grid-template-rows: repeat(8,minmax(0,1fr)); overflow: hidden; isolation: isolate; border: 7px solid #17362d; border-radius: 14px; background: #17362d; box-shadow: 0 22px 46px rgba(9,44,32,.2); user-select: none; touch-action: manipulation; }
+.chess-board { position: relative; width: 100%; aspect-ratio: 1; display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); grid-template-rows: repeat(8,minmax(0,1fr)); overflow: hidden; isolation: isolate; border: 7px solid #17362d; border-radius: 14px; background: #17362d; box-shadow: 0 22px 46px rgba(9,44,32,.2); user-select: none; touch-action: none; }
 .square { position: relative; min-width: 0; min-height: 0; border: 0; padding: 0; display: grid; place-items: center; background: #ecf7f2; }
 .square.dark { background: #49ab7e; }
 .square.last { box-shadow: inset 0 0 0 999px rgba(255,214,74,.32); }
@@ -310,6 +310,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .move-dot.capture.premove-dot { background: transparent; border-color: rgba(29,76,184,.48); }
 .piece { position: relative; z-index: 2; opacity: 1; font-family: "Segoe UI Symbol", "Arial Unicode MS", serif; font-size: clamp(31px, 5.1vw, 63px); line-height: 1; transform: translateY(-1%); transition: transform .11s ease-out; will-change: transform; pointer-events: none; }
 .piece.just-moved { animation: piece-settle .14s ease-out; }
+.piece.drag-ghost { position: fixed; z-index: 300; width: min(11vw,70px); height: min(11vw,70px); display: grid; place-items: center; pointer-events: none; transform: translate(-50%,-50%) scale(1.08); filter: drop-shadow(0 10px 8px rgba(0,0,0,.24)); transition: none !important; animation: none !important; }
 @keyframes piece-settle { from { transform: translateY(-1%) scale(.88); } to { transform: translateY(-1%) scale(1); } }
 .piece.white { color: #fbfdfc; text-shadow: 0 1px 0 #556a62, 1px 0 0 #556a62, -1px 0 0 #556a62, 0 -1px 0 #556a62, 0 3px 5px rgba(0,0,0,.22); }
 .piece.black { color: #10261f; text-shadow: 0 2px 2px rgba(255,255,255,.12); }
@@ -355,7 +356,29 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .video-tile .avatar { width: 64px; height: 64px; font-size: 20px; }
 .video-label { position: absolute; bottom: 10px; left: 11px; padding: 5px 8px; border-radius: 8px; background: rgba(0,0,0,.28); color: white; font-size: 10px; }
 .call-controls { display: flex; justify-content: center; gap: 10px; }
-.call-controls .off { color: white; background: var(--danger); }
+.call-status { min-height: 42px; display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 12px; color: #4f625b; background: #f1f7f4; font-size: 11px; }
+.call-status small { margin-left: auto; color: var(--muted); }
+.call-status-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: #87958f; }
+.call-status.connected .call-status-dot { background: var(--green); box-shadow: 0 0 0 4px rgba(12,165,111,.12); }
+.call-status.connecting .call-status-dot,.call-status.reconnecting .call-status-dot { background: #d99b24; animation: call-pulse 1.2s ease-in-out infinite; }
+.call-status.unavailable .call-status-dot { background: var(--danger); }
+.call-video-media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .16s ease; }
+.video-tile.you .call-video-media { transform: scaleX(-1); }
+.video-tile.has-video .call-video-media { opacity: 1; }
+.video-tile.has-video .video-fallback { opacity: 0; }
+.video-fallback { display: grid; place-items: center; transition: opacity .16s ease; }
+.call-control { min-width: 74px; min-height: 58px; display: grid; place-items: center; gap: 3px; padding: 8px; border: 0; border-radius: 13px; color: white; background: var(--ink); cursor: pointer; }
+.call-control small { font-size: 9px; font-weight: 800; }
+.call-control.off,.call-control.leave { background: var(--danger); }
+.call-control:disabled { opacity: .45; cursor: not-allowed; }
+.call-error { padding: 10px 12px; border: 1px solid #f1c9c7; border-radius: 12px; color: #a43232; background: #fff4f3; font-size: 11px; line-height: 1.45; }
+.game-live-states { display: inline-flex; align-items: center; gap: 7px; }
+.connection-quality { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 999px; color: #53665f; background: rgba(255,255,255,.72); font-size: 9px; font-weight: 800; }
+.connection-quality > span { width: 7px; height: 7px; border-radius: 50%; background: #d99b24; }
+.connection-quality.good > span { background: var(--green); }
+.connection-quality.unstable > span { background: #d99b24; }
+.connection-quality.reconnecting > span { background: var(--danger); animation: call-pulse 1.2s ease-in-out infinite; }
+@keyframes call-pulse { 50% { opacity: .35; transform: scale(.82); } }
 .game-status { padding: 12px 14px; border-radius: 12px; color: #80530d; background: #fff5e3; font-size: 12px; font-weight: 700; }
 
 /* Review and results */
@@ -596,6 +619,12 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
   .chess-board { border-width: 4px; border-radius: 8px; }
   .piece { font-size: clamp(31px, 11vw, 53px); }
   .turn-banner { padding-inline: 5px; }
+  .game-live-states { gap: 4px; }
+  .connection-quality { padding: 3px 5px; }
+  .call-view { grid-template-columns: 1fr 1fr; }
+  .call-status,.call-controls,.call-error,.call-view > .privacy-note,.call-view > .btn { grid-column: 1 / -1; }
+  .video-tile { min-height: 125px; }
+  .call-control { min-width: 70px; }
   .review-layout { gap: 14px; }
   .review-controls { grid-template-columns: 42px 42px 1fr 42px 42px; }
   .review-trial-banner { align-items: flex-start; flex-direction: column; }

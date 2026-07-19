@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createHmac } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ import {
 import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
 import { MatchService } from "./match-service.mjs";
+import { createRealtimeService } from "./realtime-service.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const assetsRoot = join(root, "assets");
@@ -111,6 +113,34 @@ function apiError(res, error) {
   return sendJSON(res, 500, { error: "BoardCall server error", code: "SERVER_ERROR" });
 }
 
+function environmentURLs(value, fallback = []) {
+  const urls = String(value || "").split(",").map(entry => entry.trim()).filter(Boolean);
+  return urls.length ? urls : fallback;
+}
+
+function createRTCConfig(environment, userId = "player") {
+  const stunURLs = environmentURLs(environment.STUN_URLS, ["stun:stun.l.google.com:19302"]);
+  const turnURLs = environmentURLs(environment.TURN_URLS);
+  const sharedSecret = String(environment.TURN_SHARED_SECRET || "").trim();
+  let turnUsername = String(environment.TURN_USERNAME || "").trim();
+  let turnCredential = String(environment.TURN_CREDENTIAL || "").trim();
+  if (turnURLs.length && sharedSecret) {
+    const configuredTTL = Number(environment.TURN_CREDENTIAL_TTL_SECONDS) || 3600;
+    const ttl = Math.max(300, Math.min(86_400, configuredTTL));
+    const expiresAt = Math.floor(Date.now() / 1000) + ttl;
+    turnUsername = `${expiresAt}:${String(userId).replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64) || "player"}`;
+    turnCredential = createHmac("sha1", sharedSecret).update(turnUsername).digest("base64");
+  }
+  const turnAvailable = Boolean(turnURLs.length && turnUsername && turnCredential);
+  return {
+    iceServers: [
+      { urls: stunURLs },
+      ...(turnAvailable ? [{ urls: turnURLs, username: turnUsername, credential: turnCredential }] : [])
+    ],
+    turnAvailable
+  };
+}
+
 export async function createBoardCallServer(options = {}) {
   const environment = options.environment || process.env;
   const configuredPrivacyEmail = String(environment.PRIVACY_CONTACT_EMAIL || "privacy@boardcalls.com").trim();
@@ -122,7 +152,9 @@ export async function createBoardCallServer(options = {}) {
     now: options.now
   });
   const matches = options.matches || new MatchService({ now: options.now });
+  const rtcConfigForUser = userId => createRTCConfig(environment, userId);
   const takeRateLimit = createLimiter();
+  let realtime;
   const persistCompletedMatch = async match => {
     if (!match || match.game.status === "active" || match.historyRecorded) return;
     match.historyRecorded = true;
@@ -175,6 +207,15 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/config") {
         return sendJSON(res, 200, { privacyContactEmail });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/rtc-config") {
+        const user = await authenticated();
+        const match = matches.activeMatchFor(user.id);
+        if (!match || match.mode !== "call" || match.game.status !== "active") {
+          throw new AccountError(403, "Call configuration is available only inside an active Call Mode match.", "CALL_MATCH_REQUIRED");
+        }
+        return sendJSON(res, 200, rtcConfigForUser(user.id));
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/signup") {
@@ -294,20 +335,27 @@ export async function createBoardCallServer(options = {}) {
         const [, matchId, action] = matchRoute;
         const match = matches.getForUser(matchId, user.id);
         let result;
+        let payload = null;
         if (req.method === "GET" && !action) result = matches.snapshot(match, user.id);
-        else if (req.method === "POST" && action === "move") result = matches.move(user, matchId, await readJSON(req));
+        else if (req.method === "POST" && action === "move") {
+          payload = await readJSON(req);
+          result = matches.move(user, matchId, payload);
+        }
         else if (req.method === "POST" && action === "resign") result = matches.resign(user, matchId);
         if (req.method === "POST" && action === "draw") {
-          const { action: drawAction } = await readJSON(req);
+          payload = await readJSON(req);
+          const { action: drawAction } = payload;
           result = matches.draw(user, matchId, drawAction);
         }
         if (req.method === "POST" && action === "messages") {
           takeRateLimit(rateKey, 45, 60 * 1000);
-          const { text } = await readJSON(req);
+          payload = await readJSON(req);
+          const { text } = payload;
           result = matches.sendMessage(user, matchId, text);
         }
         if (result) {
           await persistCompletedMatch(match);
+          if (req.method === "POST") realtime?.broadcastMatch(match, action || "sync", payload?.clientMoveId || null, user.id);
           return sendJSON(res, 200, result);
         }
         return sendJSON(res, 405, { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" });
@@ -369,6 +417,17 @@ export async function createBoardCallServer(options = {}) {
       apiError(res, error);
     }
   });
+
+  realtime = createRealtimeService({
+    server,
+    accounts,
+    matches,
+    authenticateRequest: async request => accounts.session(parseCookies(request.headers.cookie).bc_session || ""),
+    originAllowed: sameOriginRequest,
+    persistCompletedMatch,
+    rtcConfigForUser
+  });
+  server.realtime = realtime;
 
   return server;
 }

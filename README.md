@@ -1,6 +1,6 @@
 # BoardCall
 
-BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative live games, secure accounts, remembered sessions, password recovery, profile pictures, premoves, move sounds, and game review.
+BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, remembered sessions, password recovery, profile pictures, premoves, move sounds, and game review.
 
 ## Does this need Node hosting?
 
@@ -25,15 +25,41 @@ Open `http://127.0.0.1:4173`. The health check at `http://127.0.0.1:4173/api/hea
 {"status":"ok"}
 ```
 
-No third-party runtime package is required. New accounts continue directly to username setup without email verification. Password reset/change codes are never returned to the browser or printed as a development fallback.
+The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification. Password reset/change codes are never returned to the browser or printed as a development fallback.
 
 ## Real-player online games
 
-Competitive online play matches only signed-in BoardCall accounts with completed usernames. Players are paired by time control and communication mode; if no compatible account is waiting, the queue remains open and does not substitute a computer opponent. Moves, clocks, chat, draw offers, and resignations are validated and synchronized by `server.mjs`.
+Competitive online play matches only signed-in BoardCall accounts with completed usernames. Players are paired by time control and communication mode; if no compatible account is waiting, the queue remains open and does not substitute a computer opponent. Active matches use an authenticated same-origin WebSocket room, so validated moves and match events are pushed to both players immediately. The browser applies a legal local move optimistically, then confirms or rolls it back against the server-authoritative revision. The existing HTTP move route remains as a connection-loss fallback and uses the same move ID to prevent duplicate execution.
+
+Clocks use server timestamps and turn deadlines. Browsers calculate the visible countdown locally instead of writing or polling every second, and the server remains authoritative for timeouts. A heartbeat reports Good, Unstable, or Reconnecting status and restores the latest authoritative snapshot after a connection interruption.
 
 The current live-match queue and active games are held in server memory. Run one Render service instance: a deploy or restart clears waiting and active matches, and multiple instances would not share matches. Before horizontal scaling, move live-match state to a shared service such as Redis while keeping accounts and avatars in their durable store.
 
 When a server-authoritative game finishes by checkmate, resignation, draw, stalemate, or timeout, BoardCall writes a compact move record to the account database under `DATA_DIR`. Home and Profile load only those completed games for the signed-in participant. New accounts display an empty history; no demo opponents or results are inserted. Saved moves can be reopened in Game Review, and other accounts cannot fetch a game they did not play.
+
+## Real Call Mode
+
+Call Mode uses WebRTC for peer-to-peer audio and optional video. Audio/video is not sent through the chess WebSocket, is not recorded, and is not stored. The WebSocket carries only authenticated SDP/ICE signaling between the two account IDs in the same match. The UI reports Connected only after `RTCPeerConnection.connectionState` is actually `connected`.
+
+- Microphone access is requested after a Call Mode match opens. Mute/unmute changes the real audio track's `enabled` state.
+- Camera starts off. Enabling it acquires a video track and uses `RTCRtpSender.replaceTrack`; disabling it replaces the track with `null` and stops the camera capture without restarting audio.
+- The peer connection and all local media tracks are closed when the player leaves the call, leaves the match view, logs out, the page closes, or the match ends.
+- Safari's `playsinline` requirement is applied. If autoplay is blocked, the call panel displays a user-gesture button to start remote audio.
+- Chess moves and media use separate transports, so degraded video does not block the server-authoritative game channel.
+
+WebRTC requires HTTPS outside localhost. The deployed `https://boardcalls.com` domain satisfies that browser requirement.
+
+### Configure STUN and TURN
+
+STUN alone is not enough for production Call Mode. Configure a TURN service before enabling Call Mode for live users, especially for mobile-data, carrier NAT, corporate, and restrictive firewall connections.
+
+1. Obtain TURN URLs and credentials from a TURN service you control or trust.
+2. In Render, set `STUN_URLS` and `TURN_URLS` as comma-separated URL lists.
+3. Prefer coturn's time-limited REST credential mechanism: store `TURN_SHARED_SECRET` only in Render and optionally set `TURN_CREDENTIAL_TTL_SECONDS` (default 3600). BoardCall creates a short-lived HMAC credential per authenticated player and never sends the shared secret to the browser.
+4. If the provider only supplies a fixed credential, set `TURN_USERNAME` and `TURN_CREDENTIAL` instead. Keep the credential only in Render; never commit it.
+5. Redeploy and verify candidates containing `relay` appear during a cross-network call. Test Wi-Fi to mobile data, not only two devices on the same network.
+
+The public `/api/rtc-config` response is authentication-protected. TURN session credentials must be delivered to the browser for WebRTC to use them; the server-side shared secret is never returned.
 
 ## Friends
 
@@ -58,8 +84,9 @@ Repository: `https://github.com/qp5209083-ux/boardcalls`
 6. Add the environment variable `DATA_DIR=/var/data/boardcall`.
 7. Keep the service at one instance while matchmaking uses in-memory live state.
 8. Configure email delivery using the steps below.
-9. Deploy. Check the homepage, `/api/health`, signup, login, a two-account match with one legal move from each player, and logout before promoting the deploy.
-10. Keep the existing custom domains `boardcalls.com` and `www.boardcalls.com` attached to the same web service. No frontend API URL is needed because the browser uses same-origin `/api/...` paths.
+9. Configure production STUN/TURN using the Call Mode steps above. Do not put TURN secrets in the repository.
+10. Deploy. Check the homepage, `/api/health`, signup, login, a two-account match with one legal move from each player, WebSocket reconnection, and logout before promoting the deploy.
+11. Keep the existing custom domains `boardcalls.com` and `www.boardcalls.com` attached to the same web service. No frontend API or WebSocket URL is needed because the browser uses same-origin `/api/...` and automatically chooses `wss://` on HTTPS.
 
 Render uses an ephemeral filesystem by default. A persistent disk is required for this file-backed account store to survive a redeploy or restart. Render currently supports persistent disks on paid web services; if the current service is free, upgrade it or migrate the account store to a managed database before accepting real user accounts. See [Render persistent disks](https://render.com/docs/disks) and [Render web services](https://render.com/docs/web-services).
 
@@ -96,6 +123,12 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCall` |
 | `EMAIL_FROM_ADDRESS` | Yes for password email | Sender on a verified domain |
 | `PRIVACY_CONTACT_EMAIL` | No | Public privacy contact shown in the app; defaults to `privacy@boardcalls.com` |
+| `STUN_URLS` | Recommended | Comma-separated STUN URLs; defaults to Google's public STUN endpoint |
+| `TURN_URLS` | Yes for production Call Mode | Comma-separated `turn:`/`turns:` relay URLs |
+| `TURN_SHARED_SECRET` | Preferred for TURN | Secret used server-side to create short-lived coturn REST credentials |
+| `TURN_CREDENTIAL_TTL_SECONDS` | No | Short-lived TURN credential lifetime; defaults to 3600 seconds |
+| `TURN_USERNAME` | Provider-dependent | Fixed TURN username when a shared-secret flow is unavailable |
+| `TURN_CREDENTIAL` | Provider-dependent | Fixed TURN credential; keep only in Render secrets |
 
 For compatibility with an existing Render service, `RESEND_API_KEY` and `EMAIL_FROM` are still accepted. New deployments should use the provider-neutral variable names above. BoardCall always applies the BoardCall sender name to the configured address.
 
@@ -111,6 +144,9 @@ Copy `.env.example` only as a list of variable names. Never commit populated sec
 - Manual logout invalidates the server session and expires the cookie.
 - Uploaded avatars are cropped/resized in the browser, then MIME type, file signature, and size checked again on the server.
 - Production state-changing browser requests are same-origin and API responses are not cached.
+- WebSocket upgrades require the signed-in session, enforce same origin, and authorize the account against the requested match room.
+- SDP and ICE payloads are size/type validated and relayed only to the other player in that room.
+- Audio/video remains peer-to-peer and is never recorded or persisted by BoardCall.
 
 ## Checks before merging
 
@@ -131,7 +167,12 @@ Then verify on desktop and mobile:
 - legal and cancelled premoves, including promotion and en passant;
 - move/capture/check/checkmate/start/end sounds and the sound toggle;
 - two signed-in accounts can match, exchange legal moves and chat, and see the same clocks/result;
+- two independent sessions receive moves over WebSocket immediately, duplicate/stale move IDs are rejected, and reconnect restores the authoritative revision;
+- in Call Mode, both players grant microphone access and hear each other; muting disables the actual outgoing audio track and unmuting restores it;
+- either player can independently enable/disable camera without interrupting audio, and the remote video never covers the board;
+- leaving, resigning, ending the game, closing the page, and reconnecting clean up or restore media correctly;
+- production Call Mode works PC-to-PC, iPhone-to-PC, PC-to-iPhone, and mobile-to-mobile across Wi-Fi and mobile data with a TURN relay candidate;
 - a lone signed-in account remains waiting without receiving a bot opponent;
 - a new account displays no recent games, a completed match appears once for both participants with the correct result, and only participants can open its saved moves;
 - a new account displays zero friends, adding an existing username creates one durable entry, and removing it restores the empty state;
-- timers, friends, call controls, ratings, username setup, and game review.
+- timers, friends, connection-quality status, ratings, username setup, and game review.
