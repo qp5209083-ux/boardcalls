@@ -8,6 +8,12 @@
     "start": "node server.mjs",
     "build": "node --check server.mjs && node --check account-service.mjs && node --check postgres-store.mjs && node --check social-service.mjs && node --check email-service.mjs && node --check match-service.mjs && node --check realtime-service.mjs && node --check app.js && node --check board-drawing.js && node --check chess-engine.js && node --check analysis-worker.js && node --check practice-worker.js && node --check scripts/migrate-database.mjs && node --check scripts/import-legacy-data.mjs",
     "test": "node --test",
+    "android:web": "node scripts/build-android-web.mjs",
+    "android:assets": "capacitor-assets generate --android --assetPath android-assets --iconBackgroundColor #ffffff --iconBackgroundColorDark #ffffff --splashBackgroundColor #f7faf8 --splashBackgroundColorDark #0b211a",
+    "android:sync": "node scripts/build-android-web.mjs && cap sync android",
+    "android:open": "cap open android",
+    "android:apk": "node scripts/build-android-web.mjs && cap sync android && cd android && gradlew.bat assembleDebug",
+    "android:aab": "node scripts/build-android-web.mjs && cap sync android && cd android && gradlew.bat bundleRelease",
     "db:migrate": "node scripts/migrate-database.mjs",
     "db:import-legacy": "node scripts/import-legacy-data.mjs"
   },
@@ -15,10 +21,21 @@
     "node": ">=18"
   },
   "dependencies": {
+    "@capacitor/app": "8.1.1",
+    "@capacitor/core": "8.4.2",
+    "@capacitor/keyboard": "8.0.5",
+    "@capacitor/network": "8.0.1",
+    "@capacitor/push-notifications": "8.1.2",
+    "@capacitor/splash-screen": "8.0.2",
+    "@capacitor/status-bar": "8.0.3",
     "pg": "8.22.0",
     "ws": "8.21.1"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.5.4"
+    "@capacitor/android": "8.4.2",
+    "@capacitor/assets": "3.0.5",
+    "@capacitor/cli": "8.4.2",
+    "@electric-sql/pglite": "0.5.4",
+    "esbuild": "0.28.1"
   }
 }

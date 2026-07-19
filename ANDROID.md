@@ -1,0 +1,190 @@
+# BoardCall Android
+
+BoardCall Android is a Capacitor 8 client for the existing BoardCall service. It is not a separate product or data silo.
+
+## Architecture
+
+The APK bundles the existing HTML, CSS, chess engine, Practice worker, analysis worker, and application code. Capacitor provides the Android shell and native lifecycle/network integrations.
+
+```text
+BoardCall Android (https://app.boardcalls.com local WebView origin)
+        | HTTPS API + secure HttpOnly session cookie
+        | WSS game/social channels + WebRTC signaling
+        v
+https://boardcalls.com (existing Node service)
+        |
+        v
+Existing Neon PostgreSQL, matchmaking, ratings, friends, games and notifications
+```
+
+`server.url` is deliberately not used. It is intended for live reload, while the release APK serves bundled assets from Capacitor's secure local origin. `APP_API_URL` defaults to `https://boardcalls.com`; it is converted to WSS by the shared frontend for real-time channels. The APK never connects to Neon or Resend directly.
+
+Authentication continues to use the server's secure `HttpOnly` session cookie in Android WebView's cookie store. Passwords, database credentials, email keys, TURN shared secrets, and session tokens are not stored in JavaScript or bundled configuration.
+
+## Project identity
+
+- App name: `BoardCall`
+- Application/package ID: `com.boardcall.app`
+- Version name: `1.0.0`
+- Version code: `1`
+- Minimum Android API: 24
+- Target/compile Android API: 36
+- Default orientation: portrait
+- Icon and splash source: `android-assets/logo.svg`, copied from the approved BoardCall app icon
+
+## Prerequisites
+
+Install:
+
+- Node.js 22 or newer for Capacitor 8 tooling
+- Android Studio with Android SDK Platform 36 and Build Tools 36
+- Java 21
+
+The BoardCall Node server itself remains compatible with the version declared in `package.json`, but the Android toolchain should use Node 22+.
+
+## Build and open the project
+
+From the repository root:
+
+```powershell
+npm install
+npm run build
+npm test
+npm run android:sync
+npm run android:assets
+npm run android:open
+```
+
+`android:sync` rebuilds `android-web`, bundles the native runtime, and synchronizes Capacitor plugins. Run `android:assets` when the approved icon or splash source changes.
+
+The production service URL is the default. To target a different HTTPS staging deployment for a test build:
+
+```powershell
+$env:APP_API_URL="https://staging.boardcalls.com"
+$env:APP_PUBLIC_URL="https://staging.boardcalls.com"
+npm run android:sync
+```
+
+Do not use localhost or HTTP for a production build. WebRTC, cookies, and production transport require secure origins.
+
+## APK and AAB outputs
+
+With Java and the Android SDK configured:
+
+```powershell
+npm run android:apk
+npm run android:aab
+```
+
+Expected outputs:
+
+- Debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`
+- Release AAB: `android/app/build/outputs/bundle/release/app-release.aab`
+
+You can also use Android Studio:
+
+1. Run `npm run android:sync`.
+2. Run `npm run android:open`.
+3. Select **Build > Build APK(s)** for a debug APK.
+4. Select **Build > Generate Signed Bundle / APK** for a Play-ready signed APK or AAB.
+
+The `Android build` GitHub Actions workflow runs the web/server checks, syncs Capacitor, builds a debug APK and release AAB, and uploads both as a workflow artifact. CI artifacts are for review/testing until a production upload key is configured.
+
+## Release signing
+
+No signing key or password is committed.
+
+Create an upload key locally in Android Studio or with Java's `keytool`, then choose one of these safe configurations:
+
+1. Copy `android/keystore.properties.example` to `android/keystore.properties`, point it at the local keystore, and fill in local values. The real file and all `*.jks`/`*.keystore` files are ignored by Git.
+2. In CI, provide these as encrypted secrets/environment variables:
+
+   - `BOARDCALL_ANDROID_KEYSTORE_FILE`
+   - `BOARDCALL_ANDROID_KEYSTORE_PASSWORD`
+   - `BOARDCALL_ANDROID_KEY_ALIAS`
+   - `BOARDCALL_ANDROID_KEY_PASSWORD`
+
+When all four values are present, Gradle signs the release build. Without them, the release bundle is intentionally unsigned.
+
+## Production backend configuration
+
+Set this explicitly on the existing BoardCall Render service:
+
+```text
+NATIVE_APP_ORIGINS=https://app.boardcalls.com
+```
+
+The server only reflects that exact trusted origin and allows credentials for it. Website same-origin requests continue unchanged. State-changing requests and WebSocket upgrades from other cross-origins remain blocked.
+
+Keep all existing server-only variables on Render, including `DATABASE_URL`, email provider keys, and TURN shared secrets. None belong in the Android project.
+
+## Camera, microphone and Call Mode
+
+The manifest declares `CAMERA`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and `INTERNET`. Camera and microphone hardware are optional so installation is not restricted to a particular device class.
+
+The existing Call Mode remains the implementation:
+
+- microphone permission is requested by `getUserMedia` when Call Mode starts;
+- camera permission is requested only when the user turns on video;
+- the front camera is preferred;
+- audio/video use the existing peer-to-peer WebRTC connection;
+- SDP/ICE use the existing authenticated match WebSocket;
+- TURN credentials continue to come from the server's authenticated RTC configuration endpoint;
+- denying camera keeps audio active, and denying microphone shows the existing BoardCall error instead of crashing.
+
+Physical cross-network media tests are required before a Play Store release, particularly Android-to-PC, Android-to-mobile-browser, and Android-to-Android with a TURN relay candidate.
+
+## Notifications
+
+Existing in-app friend, challenge, rematch, presence, and game notifications work through the same authenticated real-time channels.
+
+Capacitor Push Notifications is installed and a permission/registration bridge is exposed as `window.BoardCallNativePush`. FCM delivery is intentionally not faked. To add remote push later:
+
+1. Create a Firebase Android app for `com.boardcall.app`.
+2. Put `google-services.json` in `android/app/` locally or through an encrypted CI secret. It is ignored by Git.
+3. Add a server-side device-token registration table/API and a trusted FCM sender.
+4. Request permission from a clear user action and call the prepared registration bridge.
+
+Until that server work and Firebase credential are configured, only the fully functional in-app real-time notifications are promised.
+
+## Android App Links
+
+The manifest prepares verified links for:
+
+- `https://boardcalls.com/u/:username`
+- `https://boardcalls.com/profile/:username`
+- the same paths on `www.boardcalls.com`
+
+The server exposes `/.well-known/assetlinks.json` only after the signing fingerprint is configured. Add the public SHA-256 certificate fingerprint to Render:
+
+```text
+ANDROID_APP_LINK_SHA256_CERTS=AA:BB:...:FF
+```
+
+Multiple public fingerprints can be comma-separated, for example for an upload/debug certificate and the Google Play app-signing certificate. This fingerprint is public metadata, not a private key. Game/invite links are not claimed until those deployed web routes exist.
+
+## Navigation and offline behavior
+
+- Android back closes the current modal/result first.
+- Back during an active game opens the existing resign confirmation instead of closing the app.
+- Back from profiles/settings returns through history; back at the app root minimizes the app.
+- App foregrounding reconnects the real-time game/social connection and restores Call Mode when appropriate.
+- The Network plugin and browser events show `You’re offline. Check your internet connection.` when disconnected.
+- Backend startup/failure shows `BoardCall is temporarily unavailable. Try again.` with a Retry action.
+- A bundled branded `offline.html` prevents a blank WebView error page.
+
+## Required release QA
+
+Automated tests cover the Android configuration, exact trusted-origin CORS, authenticated native session reuse, native-origin WebSocket access, hostile-origin rejection, deep-link metadata, secure transport configuration, and all existing BoardCall web/server regressions.
+
+Before releasing, use at least two real accounts and physical devices to verify:
+
+- web signup to Android login, Android signup to web login, password reset, welcome email and Remember Me;
+- Android-to-PC, Android-to-mobile-web and Android-to-Android matchmaking/moves/timers/premoves/promotion/rematch;
+- microphone and camera in both directions on separate networks with TURN;
+- friends, presence, challenges, match history, profile pictures, ratings and notifications shared across clients;
+- Practice and Game Review performance on low/mid-range Android hardware;
+- process background/foreground, network loss/recovery, keyboard overlap, safe areas and back behavior;
+- signed App Links after the release certificate fingerprint is deployed.
+
+No automated test can truthfully replace the physical-device WebRTC and Google Play signing checks.

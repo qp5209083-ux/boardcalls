@@ -79,13 +79,13 @@ function requestIsSecure(req, environment) {
   return environment.NODE_ENV === "production" || req.headers["x-forwarded-proto"] === "https";
 }
 
-function sameOriginRequest(req) {
+function sameOriginRequest(req, additionalOrigins = new Set()) {
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
     const originURL = new URL(origin);
     const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
-    return originURL.host === forwardedHost;
+    return originURL.host === forwardedHost || additionalOrigins.has(originURL.origin);
   } catch {
     return false;
   }
@@ -123,6 +123,17 @@ function environmentURLs(value, fallback = []) {
   return urls.length ? urls : fallback;
 }
 
+function environmentOrigins(value, fallback = []) {
+  return environmentURLs(value, fallback).flatMap(entry => {
+    try {
+      const url = new URL(entry);
+      return url.protocol === "https:" && url.origin === entry.replace(/\/$/, "") ? [url.origin] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 function unavailableStore() {
   const unavailable = () => {
     throw new AccountError(503, "BoardCall account storage is temporarily unavailable.", "AUTH_STORAGE_UNAVAILABLE");
@@ -156,6 +167,14 @@ function createRTCConfig(environment, userId = "player") {
 export async function createBoardCallServer(options = {}) {
   const startupStartedAt = Date.now();
   const environment = options.environment || process.env;
+  const nativeAppOrigins = new Set(environmentOrigins(
+    environment.NATIVE_APP_ORIGINS,
+    ["https://app.boardcalls.com"]
+  ));
+  const androidAppLinkCertificates = String(environment.ANDROID_APP_LINK_SHA256_CERTS || "")
+    .split(",")
+    .map(value => value.trim().toUpperCase())
+    .filter(value => /^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/.test(value));
   const configuredPrivacyEmail = String(environment.PRIVACY_CONTACT_EMAIL || "privacy@boardcalls.com").trim();
   const privacyContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredPrivacyEmail) ? configuredPrivacyEmail : "privacy@boardcalls.com";
   const logRuntimeEvent = options.logRuntimeEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall runtime configuration.", details));
@@ -281,12 +300,28 @@ export async function createBoardCallServer(options = {}) {
 
     try {
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      const requestOrigin = String(req.headers.origin || "");
+      if (nativeAppOrigins.has(requestOrigin)) {
+        res.setHeader("Access-Control-Allow-Origin", requestOrigin);
+        res.setHeader("Access-Control-Allow-Credentials", "true");
+        res.setHeader("Vary", "Origin");
+      }
+      if (req.method === "OPTIONS") {
+        if (!sameOriginRequest(req, nativeAppOrigins)) {
+          throw new AccountError(403, "Cross-origin request blocked.", "ORIGIN_BLOCKED");
+        }
+        res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+        res.setHeader("Access-Control-Max-Age", "600");
+        res.writeHead(204);
+        return res.end();
+      }
       const cookies = parseCookies(req.headers.cookie);
       const rawToken = cookies.bc_session || "";
       const secureCookie = requestIsSecure(req, environment);
       const rateKey = `${clientAddress(req)}:${url.pathname}`;
 
-      if (!["GET", "HEAD", "OPTIONS"].includes(req.method || "GET") && !sameOriginRequest(req)) {
+      if (!["GET", "HEAD"].includes(req.method || "GET") && !sameOriginRequest(req, nativeAppOrigins)) {
         throw new AccountError(403, "Cross-origin request blocked.", "ORIGIN_BLOCKED");
       }
 
@@ -309,6 +344,20 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/config") {
         return sendJSON(res, 200, { privacyContactEmail });
+      }
+
+      if (req.method === "GET" && url.pathname === "/.well-known/assetlinks.json") {
+        if (!androidAppLinkCertificates.length) {
+          return sendJSON(res, 404, { error: "Android App Links are not configured.", code: "APP_LINKS_NOT_CONFIGURED" });
+        }
+        return sendJSON(res, 200, [{
+          relation: ["delegate_permission/common.handle_all_urls"],
+          target: {
+            namespace: "android_app",
+            package_name: "com.boardcall.app",
+            sha256_cert_fingerprints: androidAppLinkCertificates
+          }
+        }], { "Cache-Control": "public, max-age=3600" });
       }
 
       const publicProfileRoute = /^\/api\/public-profiles\/([^/]+)$/.exec(url.pathname);
@@ -666,7 +715,7 @@ export async function createBoardCallServer(options = {}) {
     accounts,
     matches,
     authenticateRequest: async request => accounts.session(parseCookies(request.headers.cookie).bc_session || ""),
-    originAllowed: sameOriginRequest,
+    originAllowed: request => sameOriginRequest(request, nativeAppOrigins),
     persistCompletedMatch,
     rtcConfigForUser,
     social

@@ -1,0 +1,78 @@
+import { App } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
+import { Keyboard, KeyboardResize } from "@capacitor/keyboard";
+import { Network } from "@capacitor/network";
+import { PushNotifications } from "@capacitor/push-notifications";
+import { SplashScreen } from "@capacitor/splash-screen";
+import { StatusBar, Style } from "@capacitor/status-bar";
+
+const apiOrigin = __BOARDCALL_API_ORIGIN__;
+const publicOrigin = __BOARDCALL_PUBLIC_ORIGIN__;
+
+window.__BOARDCALL_NATIVE_CONFIG__ = Object.freeze({
+  platform: Capacitor.getPlatform(),
+  apiOrigin,
+  publicOrigin,
+  isNative: Capacitor.isNativePlatform()
+});
+
+function boardCallPath(input) {
+  try {
+    const url = new URL(input);
+    if (!["boardcalls.com", "www.boardcalls.com"].includes(url.hostname)) return null;
+    if (["/", "/practice", "/privacy-policy", "/terms-of-play"].includes(url.pathname)
+      || /^\/(u|profile)\//.test(url.pathname)) {
+      return `${url.pathname}${url.search}${url.hash}`;
+    }
+  } catch {}
+  return null;
+}
+
+function publishDeepLink(url) {
+  const path = boardCallPath(url);
+  if (!path) return;
+  window.__BOARDCALL_PENDING_NATIVE_PATH__ = path;
+  window.dispatchEvent(new CustomEvent("boardcall:native-deep-link", { detail: { path } }));
+}
+
+function publishNetwork(status) {
+  window.__BOARDCALL_NATIVE_NETWORK__ = status;
+  window.dispatchEvent(new CustomEvent("boardcall:native-network", { detail: status }));
+}
+
+void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+void StatusBar.setBackgroundColor({ color: "#f7faf8" }).catch(() => {});
+void Keyboard.setResizeMode({ mode: KeyboardResize.Native }).catch(() => {});
+void Network.getStatus().then(publishNetwork).catch(() => {});
+void Network.addListener("networkStatusChange", publishNetwork);
+void App.addListener("appStateChange", ({ isActive }) => {
+  window.dispatchEvent(new CustomEvent("boardcall:native-app-state", { detail: { isActive } }));
+});
+void App.addListener("appUrlOpen", ({ url }) => publishDeepLink(url));
+void App.getLaunchUrl().then(result => result?.url && publishDeepLink(result.url)).catch(() => {});
+void App.addListener("backButton", async ({ canGoBack }) => {
+  const handled = window.BoardCallAndroid?.handleBack?.();
+  if (handled) return;
+  if (canGoBack) window.history.back();
+  else await App.minimizeApp();
+});
+
+window.BoardCallNativePush = Object.freeze({
+  async requestPermission() {
+    const permission = await PushNotifications.requestPermissions();
+    return permission.receive === "granted";
+  },
+  async register() {
+    await PushNotifications.register();
+  },
+  addRegistrationListener(listener) {
+    return PushNotifications.addListener("registration", listener);
+  },
+  addNotificationListener(listener) {
+    return PushNotifications.addListener("pushNotificationReceived", listener);
+  }
+});
+
+const hideSplash = () => void SplashScreen.hide({ fadeOutDuration: 250 }).catch(() => {});
+if (document.readyState === "complete") hideSplash();
+else window.addEventListener("load", hideSplash, { once: true });

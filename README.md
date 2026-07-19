@@ -29,6 +29,12 @@ In production, healthy storage reports `database: "postgresql"`. `status: "degra
 
 The health response reports only non-secret feature states; it never returns paths or provider credentials. The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification; a best-effort welcome message is sent after the account and session are created. Four-digit password reset/change codes are never returned to the browser or printed as a development fallback.
 
+## Android application
+
+The repository includes a Capacitor Android project with package ID `com.boardcall.app`. It bundles the shared BoardCall frontend while connecting over HTTPS/WSS to the same production Node service, Neon database, accounts, matchmaking, games, ratings, friends, notifications, challenges, WebRTC signaling, and server-generated TURN configuration as `boardcalls.com`. It does not contain a database connection or backend secret.
+
+Build commands, Android Studio prerequisites, output paths, signing, App Links, Firebase preparation, production environment settings, and the physical-device QA matrix are documented in [ANDROID.md](ANDROID.md).
+
 ## Real-player online games
 
 Competitive online play matches only signed-in BoardCall accounts with completed usernames. Players are paired by time control and communication mode; if no compatible account is waiting, the queue remains open and does not substitute a computer opponent. Active matches use an authenticated same-origin WebSocket room, so validated moves and match events are pushed to both players immediately. The browser applies a legal local move optimistically, then confirms or rolls it back against the server-authoritative revision. The existing HTTP move route remains as a connection-loss fallback and uses the same move ID to prevent duplicate execution.
@@ -189,6 +195,8 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `TURN_CREDENTIAL_TTL_SECONDS` | No | Short-lived TURN credential lifetime; defaults to 3600 seconds |
 | `TURN_USERNAME` | Provider-dependent | Fixed TURN username when a shared-secret flow is unavailable |
 | `TURN_CREDENTIAL` | Provider-dependent | Fixed TURN credential; keep only in Render secrets |
+| `NATIVE_APP_ORIGINS` | Yes for Android | Exact trusted Capacitor origin; use `https://app.boardcalls.com` |
+| `ANDROID_APP_LINK_SHA256_CERTS` | For verified App Links | Public comma-separated signing-certificate fingerprints; no private keys |
 
 For compatibility with an existing Render service, `RESEND_API_KEY` and `EMAIL_FROM` are still accepted. New deployments should use the provider-neutral variable names above. BoardCall always applies the BoardCall sender name to the configured address.
 
