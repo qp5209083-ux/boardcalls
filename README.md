@@ -25,7 +25,7 @@ Open `http://127.0.0.1:4173`. The health check at `http://127.0.0.1:4173/api/hea
 {"status":"ok"}
 ```
 
-The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification. Password reset/change codes are never returned to the browser or printed as a development fallback.
+The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification; a best-effort welcome message is sent after the account and session are created. Four-digit password reset/change codes are never returned to the browser or printed as a development fallback.
 
 ## Real-player online games
 
@@ -114,9 +114,11 @@ Repository: `https://github.com/qp5209083-ux/boardcalls`
 
 Render uses an ephemeral filesystem by default. A persistent disk is required for this file-backed account store to survive a redeploy or restart. Render currently supports persistent disks on paid web services; if the current service is free, upgrade it or migrate the account store to a managed database before accepting real user accounts. See [Render persistent disks](https://render.com/docs/disks) and [Render web services](https://render.com/docs/web-services).
 
-## Configure password recovery email
+## Configure account email
 
-BoardCall sends real password reset and signed-in password change codes through the Resend HTTPS API without adding an SDK dependency. The backend creates the code and sends both a responsive BoardCall HTML email and a plain-text alternative.
+BoardCall sends a welcome message after signup and real password reset/change codes through the Resend HTTPS API without adding an SDK dependency. The welcome message is not verification and never blocks account access. The backend sends responsive BoardCall HTML and plain-text alternatives.
+
+Password recovery uses a random four-digit numeric code. The server stores only a salted hash, expires it after 10 minutes, invalidates it on resend, allows at most five attempts, and enforces a 60-second resend cooldown. Successful verification consumes the code and creates a short-lived random proof for the separate password-completion request. Signed-in password changes also require the current password before the first email code is sent.
 
 1. In Resend, add and verify a sending domain or subdomain that you control, such as `mail.boardcalls.com`.
 2. Add the SPF and DKIM records supplied by Resend to the domain DNS. This does not require sharing a GoDaddy password with the application or with a developer.
@@ -127,10 +129,10 @@ BoardCall sends real password reset and signed-in password change codes through 
    EMAIL_PROVIDER=resend
    EMAIL_PROVIDER_API_KEY=<value stored only in Render>
    EMAIL_FROM_NAME=BoardCall
-   EMAIL_FROM_ADDRESS=verify@mail.boardcalls.com
+   EMAIL_FROM_ADDRESS=no-reply@boardcalls.com
    ```
 
-5. Redeploy, create an account directly, and complete a real password-reset inbox test.
+5. Redeploy and perform real inbox tests for a new-account welcome message, forgot-password code, resend, and signed-in password change.
 
 Do not put the actual API key in `.env.example`, source code, Git commits, screenshots, issues, or pull requests. Resend requires a verified domain for general recipients; see [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction) and [send-email API](https://resend.com/docs/api-reference/emails/send-email).
 
@@ -142,10 +144,10 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `HOST` | No | Bind address; defaults to `0.0.0.0` |
 | `NODE_ENV` | Yes | Set to `production` |
 | `DATA_DIR` | Yes for durable accounts | Persistent account/session/avatar directory |
-| `EMAIL_PROVIDER` | Yes for password email | Set to `resend` |
-| `EMAIL_PROVIDER_API_KEY` | Yes for password email | Secret Resend API key |
+| `EMAIL_PROVIDER` | Yes for account email | Set to `resend` |
+| `EMAIL_PROVIDER_API_KEY` | Yes for account email | Secret Resend API key |
 | `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCall` |
-| `EMAIL_FROM_ADDRESS` | Yes for password email | Sender on a verified domain |
+| `EMAIL_FROM_ADDRESS` | Yes for account email | Sender on a verified domain, such as `no-reply@boardcalls.com` |
 | `PRIVACY_CONTACT_EMAIL` | No | Public privacy contact shown in the app; defaults to `privacy@boardcalls.com` |
 | `STUN_URLS` | Recommended | Comma-separated STUN URLs; defaults to Google's public STUN endpoint |
 | `TURN_URLS` | Yes for production Call Mode | Comma-separated `turn:`/`turns:` relay URLs |
@@ -162,7 +164,9 @@ Copy `.env.example` only as a list of variable names. Never commit populated sec
 
 - Passwords are hashed with Node's `scrypt`; plaintext passwords are never stored.
 - Login only accepts an existing registered account, and signup rejects an existing email.
-- Password reset/change codes are generated server-side, stored as hashes, expire after 10 minutes, allow five attempts, and enforce request cooldowns.
+- Welcome email delivery is backend-only and is not an account-verification gate; a provider failure never rolls back a successfully created account.
+- Password reset/change codes are four random digits generated server-side, stored as salted hashes, expire after 10 minutes, allow five attempts, and enforce 60-second resend cooldowns.
+- Verifying a code consumes it and returns a short-lived random proof; only that server-validated proof can complete the password update.
 - Password-reset requests use the same public response whether or not an account exists.
 - Sessions use random server-side tokens in `HttpOnly`, `SameSite=Lax` cookies. Remembered sessions receive a 30-day cookie; normal sessions use a browser-session cookie and a 12-hour server timeout.
 - Manual logout invalidates the server session and expires the cookie.
@@ -186,7 +190,8 @@ Then verify on desktop and mobile:
 - `/privacy-policy` and `/terms-of-play` open directly, signup links reach them, and the agreement checkbox is enforced;
 - new signup, duplicate signup, missing-account login, existing-account login, remember me, refresh, and logout;
 - immediate signup and username setup without email verification;
-- correct, wrong, and expired password reset/change codes;
+- welcome email content and delivery after signup without an email-verification gate;
+- correct, wrong, expired, resent, single-use, and attempt-limited four-digit password reset/change codes;
 - avatar upload in profile, lobby, board, result, friends, chat, and call views;
 - Premove On/Off persistence, a five-move queue, one execution per opponent turn, illegal-queue clearing, promotion, castling, and en passant;
 - move/capture/check/checkmate/start/end sounds and the sound toggle;

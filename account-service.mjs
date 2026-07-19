@@ -137,8 +137,12 @@ function gameForUser(record, userId, database, includeMoves = false) {
   };
 }
 
-function newCodeChallenge(email, now) {
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+function newCodeChallenge(email, now, previous = null) {
+  let code;
+  do {
+    code = String(randomInt(0, 10_000)).padStart(4, "0");
+  } while ((previous?.codeSalt || previous?.usedCodeSalt) && (previous?.codeHash || previous?.usedCodeHash)
+    && safeHexEqual(hashToken(`${previous.codeSalt || previous.usedCodeSalt}:${code}`), previous.codeHash || previous.usedCodeHash));
   const salt = randomBytes(12).toString("hex");
   return {
     code,
@@ -156,11 +160,37 @@ function newCodeChallenge(email, now) {
 }
 
 function verifyCodeRecord(record, code, now) {
-  if (!record) return { status: 400, message: "Verification code is incorrect.", code: "INVALID_CODE" };
+  if (!record) return { status: 400, message: "Code is incorrect.", code: "INVALID_CODE" };
   if (record.attempts >= MAX_CODE_ATTEMPTS) return { status: 429, message: "Too many attempts. Please request a new code.", code: "TOO_MANY_ATTEMPTS" };
-  if (record.expiresAt <= now) return { status: 410, message: "Verification code expired. Please request a new code.", code: "CODE_EXPIRED" };
+  if (record.expiresAt <= now) return { status: 410, message: "Code expired. Please request a new code.", code: "CODE_EXPIRED" };
   const candidate = hashToken(`${record.codeSalt}:${String(code || "").trim()}`);
-  if (!safeHexEqual(candidate, record.codeHash)) return { status: 400, message: "Verification code is incorrect.", code: "INVALID_CODE" };
+  if (!/^\d{4}$/.test(String(code || "").trim()) || !safeHexEqual(candidate, record.codeHash)) {
+    record.attempts += 1;
+    if (record.attempts >= MAX_CODE_ATTEMPTS) return { status: 429, message: "Too many attempts. Please request a new code.", code: "TOO_MANY_ATTEMPTS" };
+    return { status: 400, message: "Code is incorrect.", code: "INVALID_CODE" };
+  }
+  return null;
+}
+
+function issueProof(record, now) {
+  const proof = randomBytes(32).toString("base64url");
+  record.usedCodeSalt = record.codeSalt;
+  record.usedCodeHash = record.codeHash;
+  record.codeSalt = null;
+  record.codeHash = null;
+  record.verifiedAt = now;
+  record.proofHash = hashToken(proof);
+  record.proofExpiresAt = Math.min(record.expiresAt, now + CODE_TTL_MS);
+  return proof;
+}
+
+function verifyProofRecord(record, proof, now) {
+  if (!record?.proofHash || !record.proofExpiresAt || record.proofExpiresAt <= now) {
+    return { status: 410, message: "Code expired. Please request a new code.", code: "CODE_EXPIRED" };
+  }
+  if (!safeHexEqual(hashToken(String(proof || "")), record.proofHash)) {
+    return { status: 403, message: "Password reset authorization is invalid. Please request a new code.", code: "INVALID_RESET_PROOF" };
+  }
   return null;
 }
 
@@ -283,7 +313,7 @@ export class AccountService {
     validatePassword(password);
     const passwordHash = await hashPassword(password);
     const now = this.now();
-    return this.store.mutate(database => {
+    const result = await this.store.mutate(database => {
       if (database.users.some(user => user.email === email)) throw new AccountError(409, ACCOUNT_ERRORS.accountExists, "ACCOUNT_EXISTS");
       database.pending = database.pending.filter(record => record.email !== email);
       const user = {
@@ -304,6 +334,10 @@ export class AccountService {
       database.sessions.push(session.record);
       return { user: publicUser(user), session };
     });
+    try {
+      await this.sendEmail({ to: email, purpose: "welcome", username: result.user.username || "player" });
+    } catch {}
+    return result;
   }
 
   async login({ email: inputEmail, password, remember = false }) {
@@ -538,38 +572,54 @@ export class AccountService {
 
   async requestPasswordReset(inputEmail) {
     const email = normalizeEmail(inputEmail);
-    if (!EMAIL_PATTERN.test(email)) return { accepted: true };
+    if (!EMAIL_PATTERN.test(email)) return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
     const now = this.now();
-    await this.store.mutate(async database => {
+    return this.store.mutate(async database => {
       const user = database.users.find(candidate => candidate.email === email);
-      if (!user) return;
+      if (!user) return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
       const recent = database.resets.find(record => record.email === email && record.expiresAt > now);
-      if (recent && now - recent.lastSentAt < CODE_COOLDOWN_MS) return;
-      const challenge = newCodeChallenge(email, now);
+      if (recent?.codeHash && now - recent.lastSentAt < CODE_COOLDOWN_MS) {
+        return { accepted: true, retryAfter: Math.ceil((CODE_COOLDOWN_MS - (now - recent.lastSentAt)) / 1000) };
+      }
+      const challenge = newCodeChallenge(email, now, recent);
       try {
         await this.sendEmail({ to: email, code: challenge.code, purpose: "reset-password" });
       } catch (error) {
-        console.error("BoardCall password reset email delivery failed:", error.code || "EMAIL_UNAVAILABLE");
-        return;
+        throw new AccountError(503, "Could not send email. Please try again.", "EMAIL_SEND_FAILED");
       }
       database.resets = database.resets.filter(record => record.email !== email);
       database.resets.push(challenge.record);
+      return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
     });
-    return { accepted: true };
   }
 
-  async resetPassword({ email: inputEmail, code, password }) {
+  async verifyPasswordReset({ email: inputEmail, code }) {
+    const email = normalizeEmail(inputEmail);
+    const now = this.now();
+    const result = await this.store.mutate(database => {
+      const record = database.resets.find(candidate => candidate.email === email);
+      const problem = verifyCodeRecord(record, code, now);
+      if (problem) {
+        if (["TOO_MANY_ATTEMPTS", "CODE_EXPIRED"].includes(problem.code)) {
+          database.resets = database.resets.filter(candidate => candidate.email !== email);
+        }
+        return { problem };
+      }
+      return { proof: issueProof(record, now), expiresAt: record.expiresAt };
+    });
+    if (result.problem) throw new AccountError(result.problem.status, result.problem.message, result.problem.code);
+    return { proof: result.proof, expiresIn: Math.max(1, Math.ceil((result.expiresAt - now) / 1000)) };
+  }
+
+  async completePasswordReset({ email: inputEmail, proof, password }) {
     const email = normalizeEmail(inputEmail);
     validatePassword(password);
     const passwordHash = await hashPassword(password);
     const now = this.now();
     const result = await this.store.mutate(database => {
       const record = database.resets.find(candidate => candidate.email === email);
-      const problem = verifyCodeRecord(record, code, now);
-      if (problem) {
-        if (record && problem.code === "INVALID_CODE") record.attempts += 1;
-        return { problem };
-      }
+      const problem = verifyProofRecord(record, proof, now);
+      if (problem) return { problem };
       const user = database.users.find(candidate => candidate.email === email);
       if (user) {
         user.passwordHash = passwordHash;
@@ -583,20 +633,29 @@ export class AccountService {
     return result;
   }
 
-  async requestPasswordChange(userId) {
+  async resetPassword({ email, code, password }) {
+    validatePassword(password);
+    const verified = await this.verifyPasswordReset({ email, code });
+    return this.completePasswordReset({ email, proof: verified.proof, password });
+  }
+
+  async requestPasswordChange(userId, currentPassword = null) {
     const now = this.now();
     return this.store.mutate(async database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       const recent = database.passwordChanges.find(record => record.userId === userId && record.expiresAt > now);
-      if (recent && now - recent.lastSentAt < CODE_COOLDOWN_MS) {
+      if (!recent && !await passwordMatches(String(currentPassword || ""), user.passwordHash)) {
+        throw new AccountError(401, "Current password is incorrect.", "INVALID_CURRENT_PASSWORD");
+      }
+      if (recent?.codeHash && now - recent.lastSentAt < CODE_COOLDOWN_MS) {
         throw new AccountError(429, "Please wait before requesting another code.", "CODE_COOLDOWN", { retryAfter: Math.ceil((CODE_COOLDOWN_MS - (now - recent.lastSentAt)) / 1000) });
       }
-      const challenge = newCodeChallenge(user.email, now);
+      const challenge = newCodeChallenge(user.email, now, recent);
       try {
         await this.sendEmail({ to: user.email, code: challenge.code, purpose: "change-password" });
       } catch {
-        throw new AccountError(503, "Could not send password verification email. Please try again.", "PASSWORD_EMAIL_FAILED");
+        throw new AccountError(503, "Could not send email. Please try again.", "EMAIL_SEND_FAILED");
       }
       database.passwordChanges = database.passwordChanges.filter(record => record.userId !== userId);
       database.passwordChanges.push({ ...challenge.record, userId });
@@ -604,18 +663,32 @@ export class AccountService {
     });
   }
 
-  async changePassword({ userId, rawToken, code, password }) {
+  async verifyPasswordChange({ userId, code }) {
+    const now = this.now();
+    const result = await this.store.mutate(database => {
+      const record = database.passwordChanges.find(candidate => candidate.userId === userId);
+      const problem = verifyCodeRecord(record, code, now);
+      if (problem) {
+        if (["TOO_MANY_ATTEMPTS", "CODE_EXPIRED"].includes(problem.code)) {
+          database.passwordChanges = database.passwordChanges.filter(candidate => candidate.userId !== userId);
+        }
+        return { problem };
+      }
+      return { proof: issueProof(record, now), expiresAt: record.expiresAt };
+    });
+    if (result.problem) throw new AccountError(result.problem.status, result.problem.message, result.problem.code);
+    return { proof: result.proof, expiresIn: Math.max(1, Math.ceil((result.expiresAt - now) / 1000)) };
+  }
+
+  async completePasswordChange({ userId, rawToken, proof, password }) {
     validatePassword(password);
     const passwordHash = await hashPassword(password);
     const now = this.now();
     const currentTokenHash = rawToken ? hashToken(rawToken) : null;
     const result = await this.store.mutate(database => {
       const record = database.passwordChanges.find(candidate => candidate.userId === userId);
-      const problem = verifyCodeRecord(record, code, now);
-      if (problem) {
-        if (record && problem.code === "INVALID_CODE") record.attempts += 1;
-        return { problem };
-      }
+      const problem = verifyProofRecord(record, proof, now);
+      if (problem) return { problem };
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) return { problem: { status: 404, message: "Account not found.", code: "ACCOUNT_NOT_FOUND" } };
       user.passwordHash = passwordHash;
@@ -626,6 +699,12 @@ export class AccountService {
     });
     if (result.problem) throw new AccountError(result.problem.status, result.problem.message, result.problem.code);
     return result;
+  }
+
+  async changePassword({ userId, rawToken, code, password }) {
+    validatePassword(password);
+    const verified = await this.verifyPasswordChange({ userId, code });
+    return this.completePasswordChange({ userId, rawToken, proof: verified.proof, password });
   }
 }
 

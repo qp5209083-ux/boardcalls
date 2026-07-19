@@ -81,6 +81,12 @@ const state = {
   authInfo: "",
   authBusy: false,
   passwordResetEmail: "",
+  passwordResetStep: "code",
+  passwordResetProof: "",
+  passwordResetCooldownUntil: 0,
+  passwordChangeStep: "current",
+  passwordChangeProof: "",
+  passwordChangeCooldownUntil: 0,
   privacyContactEmail: "privacy@boardcalls.com",
   friends: [],
   friendsOnline: 0,
@@ -100,6 +106,8 @@ const state = {
   audioContext: null,
   endSoundForGame: null
 };
+
+let recoveryCooldownTimer = null;
 
 const realtimeRuntime = {
   socket: null,
@@ -337,6 +345,19 @@ function authFeedback() {
   return "";
 }
 
+function cooldownSeconds(field) {
+  return Math.max(0, Math.ceil((Number(state[field]) - Date.now()) / 1000));
+}
+
+function startRecoveryCooldown(field, seconds = 60) {
+  state[field] = Date.now() + Math.max(1, Number(seconds) || 60) * 1000;
+  clearTimeout(recoveryCooldownTimer);
+  recoveryCooldownTimer = setTimeout(() => {
+    state[field] = 0;
+    if (state.view === "reset" || state.modal === "password") render();
+  }, Math.max(1, Number(seconds) || 60) * 1000 + 50);
+}
+
 function audioContext() {
   if (!state.soundsEnabled) return null;
   const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -508,11 +529,11 @@ function privacyPolicyView() {
           <p>If analytics or tracking tools are added later, this Privacy Policy will be updated and cookie consent will be added where required.</p>
         </section>
 
-        <section class="legal-section"><h2>3. How We Use Your Information</h2><p>BoardCall uses personal information to:</p>${policyList(["Create and manage user accounts","Allow users to log in securely","Run online chess matches","Match players with opponents","Show usernames, ratings, profiles, and match history","Enable friends, chat, audio calls, and optional video calls","Provide chess game review and learning features","Prevent cheating, spam, fraud, and abuse","Improve app performance and reliability","Send account-related emails such as password reset and password change codes","Provide customer support","Comply with legal obligations"])}</section>
+        <section class="legal-section"><h2>3. How We Use Your Information</h2><p>BoardCall uses personal information to:</p>${policyList(["Create and manage user accounts","Allow users to log in securely","Run online chess matches","Match players with opponents","Show usernames, ratings, profiles, and match history","Enable friends, chat, audio calls, and optional video calls","Provide chess game review and learning features","Prevent cheating, spam, fraud, and abuse","Improve app performance and reliability","Send account-related emails such as welcome messages and password reset/change codes","Provide customer support","Comply with legal obligations"])}</section>
 
         <section class="legal-section"><h2>4. Legal Basis for Processing</h2><p>Where required by privacy law, BoardCall processes personal data based on one or more of the following legal bases:</p>${policyList(["<strong>Contract:</strong> to provide the BoardCall service to users","<strong>Consent:</strong> when users choose optional features or agree to certain processing","<strong>Legitimate interests:</strong> to secure the app, prevent abuse, improve performance, and operate the platform","<strong>Legal obligation:</strong> when we must comply with applicable laws"])}</section>
 
-        <section class="legal-section"><h2>5. Password Reset and Account Emails</h2><p>BoardCall may send emails for:</p>${policyList(["Password reset","Password change verification","Security alerts","Important account notifications"])}<p>Verification codes are used to protect user accounts. Codes expire after a limited time and should not be shared with anyone.</p></section>
+        <section class="legal-section"><h2>5. Password Reset and Account Emails</h2><p>BoardCall may send emails for:</p>${policyList(["Welcome messages after account creation","Password reset","Password change confirmation","Security alerts","Important account notifications"])}<p>Welcome messages do not verify the account or block access. Password reset and change codes are used to protect user accounts, expire after a limited time, and should not be shared with anyone.</p></section>
 
         <section class="legal-section"><h2>6. Sharing of Information</h2><p>BoardCall does not sell personal information.</p><p>We may share limited information with trusted service providers only when needed to operate the app, such as:</p>${policyList(["Hosting providers","Database providers","Authentication services","Email delivery providers","Storage providers for profile pictures","Real-time communication services","Security and monitoring tools"])}<p>These providers should only process data as needed to provide their services.</p><p>We may also share information if required by law, court order, or to protect the rights, safety, and security of BoardCall, our users, or others.</p></section>
 
@@ -569,7 +590,7 @@ function forgotPasswordView() {
   return `<main class="auth-page">${authVisual()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="login">${icon("chevronLeft",16)} Back</button>
     <form class="auth-card stack" id="forgot-form">
-      <div><div class="eyebrow">Account recovery</div><h2>Reset your password</h2><p class="lead">We’ll email a verification code if an account uses this address.</p></div>
+      <div><div class="eyebrow">Account recovery</div><h2>Reset your password</h2><p class="lead">We’ll email a secure 4-digit code if an account uses this address.</p></div>
       ${authFeedback()}
       <div class="field"><label for="forgot-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="forgot-email" name="email" type="email" autocomplete="email" value="${escapeHTML(state.passwordResetEmail)}" required></div></div>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Sending…" : "Send reset code"}</button>
@@ -578,14 +599,27 @@ function forgotPasswordView() {
 }
 
 function resetPasswordView() {
-  return `<main class="auth-page">${authVisual()}<section class="auth-side">
-    <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} Back</button>
-    <form class="auth-card stack" id="reset-form">
-      <div><div class="eyebrow">Secure reset</div><h2>Choose a new password</h2><p class="lead">Enter the code sent to ${escapeHTML(state.passwordResetEmail)} and a new password.</p></div>
+  if (state.passwordResetStep === "success") return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <section class="auth-card stack recovery-success"><span class="recovery-success-icon">${icon("check",28)}</span><div><div class="eyebrow">Password updated</div><h2>You’re ready to play</h2><p class="lead">Your BoardCall password was updated successfully. Log in with your new password.</p></div><button class="btn btn-primary wide" data-view="login">Back to login ${icon("arrow",18)}</button></section>
+  </section></main>`;
+  if (state.passwordResetStep === "password") return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} Start over</button>
+    <form class="auth-card stack" id="reset-password-form">
+      <div><div class="eyebrow">Code confirmed</div><h2>Create a new password</h2><p class="lead">Use at least 8 characters. Your other signed-in sessions will be ended for security.</p></div>
       ${authFeedback()}
-      <div class="field"><label for="reset-code">Verification code</label><input id="reset-code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
       <div class="field"><label for="reset-password">New password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="reset-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div></div>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Updating…" : "Set new password"}</button>
+    </form>
+  </section></main>`;
+  const resetCooldown = cooldownSeconds("passwordResetCooldownUntil");
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} Back</button>
+    <form class="auth-card stack" id="reset-code-form">
+      <div><div class="eyebrow">Check your email</div><h2>Enter your 4-digit code</h2><p class="lead">Enter the password reset code sent to ${escapeHTML(state.passwordResetEmail)}. It expires in 10 minutes.</p></div>
+      ${authFeedback()}
+      <div class="field"><label for="reset-code">Password reset code</label><input id="reset-code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required></div>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Checking…" : "Continue"}</button>
+      <div class="recovery-actions"><span>Didn’t receive it?</span><button class="link-button" type="button" data-action="resend-reset-code" ${resetCooldown ? "disabled" : ""}>${resetCooldown ? `Resend in ${resetCooldown}s` : "Resend Code"}</button></div>
     </form>
   </section></main>`;
 }
@@ -1468,7 +1502,7 @@ const settingsSections = [
 ];
 
 function settingsContent() {
-  if (state.settingsTab === "Account") return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Password</h4><p>Last changed 3 months ago</p></div><button class="btn btn-light btn-sm" data-action="change-password">Update</button></div><div class="setting-row"><div><h4>Username</h4><p>${state.user.username} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
+  if (state.settingsTab === "Account") return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Change Password</h4><p>Confirm the change with a secure email code.</p></div><button class="btn btn-light btn-sm" data-action="change-password">Change Password</button></div><div class="setting-row"><div><h4>Username</h4><p>${state.user.username} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
   if (state.settingsTab === "Gameplay") return `<h2>Gameplay</h2><p class="muted">Control how the board behaves during live games.</p><div class="setting-row"><div><h4>Premove</h4><p>Queue moves while your opponent is thinking. Up to 5 premoves can be queued.</p></div><label class="toggle"><input id="premove-setting" type="checkbox" ${state.user.preferences?.premove !== false ? "checked" : ""}><span></span></label></div><div class="setting-row"><div><h4>Maximum premove queue</h4><p>Premoves execute one at a time after each opponent move and are revalidated by the server.</p></div><strong>5</strong></div>`;
   if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
   if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for games and Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Chess move sounds</h4><p>Move, capture, check, checkmate, start, and end cues.</p></div><button class="btn btn-light btn-sm" data-action="toggle-sounds" aria-pressed="${state.soundsEnabled}">${state.soundsEnabled ? "Turn off" : "Turn on"}</button></div><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
@@ -1500,7 +1534,11 @@ function modalView() {
     return `<div class="modal-backdrop"><section class="modal notification-modal"><div class="row between"><div><h2>Notifications</h2><p class="muted">Saved for you when you are offline</p></div><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><div class="notification-list">${entries}</div>${state.unreadNotifications ? `<button class="btn btn-light wide btn-sm" data-action="mark-notifications-read">Mark all as read</button>` : ""}</section></div>`;
   }
   if (state.modal === "password") {
-    return `<div class="modal-backdrop"><form class="modal stack" id="password-change-form"><div class="row between"><h2>Change password</h2><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">Enter the verification code sent to ${escapeHTML(state.user.email)}, then choose a new password.</p><div class="field"><label for="password-change-code">Verification code</label><input id="password-change-code" class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div><div class="field"><label for="password-change-value">New password</label><input id="password-change-value" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Update password</button></div></form></div>`;
+    if (state.passwordChangeStep === "success") return `<div class="modal-backdrop"><section class="modal stack recovery-success"><span class="recovery-success-icon">${icon("check",28)}</span><div><div class="eyebrow">Password updated</div><h2>Password updated successfully.</h2><p class="muted">Use your new password the next time you log in.</p></div><button class="btn btn-primary wide" data-action="close-modal">Done</button></section></div>`;
+    if (state.passwordChangeStep === "password") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-password-form"><div class="row between"><div><div class="eyebrow">Code confirmed</div><h2>Create a new password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">Your new password must be at least 8 characters.</p><div class="field"><label for="password-change-value">New password</label><input id="password-change-value" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Update password</button></div></form></div>`;
+    if (state.passwordChangeStep === "current") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-current-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Confirm your current password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">After confirmation, BoardCall will email a 4-digit code to ${escapeHTML(state.user.email)}.</p><div class="field"><label for="password-change-current">Current password</label><input id="password-change-current" name="currentPassword" type="password" autocomplete="current-password" required></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Send code</button></div></form></div>`;
+    const changeCooldown = cooldownSeconds("passwordChangeCooldownUntil");
+    return `<div class="modal-backdrop"><form class="modal stack" id="password-change-code-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Enter your 4-digit code</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">We sent a password change code to ${escapeHTML(state.user.email)}. It expires in 10 minutes.</p><div class="field"><label for="password-change-code">Password change code</label><input id="password-change-code" class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required></div><button class="btn btn-primary wide" type="submit">Continue</button><div class="recovery-actions"><span>Didn’t receive it?</span><button class="link-button" type="button" data-action="resend-password-change-code" ${changeCooldown ? "disabled" : ""}>${changeCooldown ? `Resend in ${changeCooldown}s` : "Resend Code"}</button></div></form></div>`;
   }
   if (state.modal === "draw-response") {
     return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>Draw offered</h2></div><p class="muted">${escapeHTML(opponent().username)} offered a draw. You can accept it or keep playing.</p><div class="modal-actions"><button class="btn btn-light" data-action="decline-draw">Keep playing</button><button class="btn btn-primary" data-action="accept-draw">Accept draw</button></div></section></div>`;
@@ -2927,7 +2965,31 @@ app.addEventListener("click", async event => {
   if (action === "practice-rematch") { state.resultVisible = false; startPracticeGame(); return; }
   if (action === "review-practice") { await openPracticeReview(actionEl.dataset.gameId); return; }
   if (action === "toggle-sounds") { updateSoundPreference(!state.soundsEnabled); render(); toast(state.soundsEnabled ? "Chess sounds on" : "Chess sounds off"); return; }
-  if (action === "forgot") { setView("forgot"); return; }
+  if (action === "forgot") {
+    state.passwordResetStep = "code";
+    state.passwordResetProof = "";
+    setView("forgot");
+    return;
+  }
+  if (action === "resend-reset-code") {
+    try {
+      const result = await apiRequest("/api/auth/password-reset/request", { method: "POST", body: { email: state.passwordResetEmail } });
+      startRecoveryCooldown("passwordResetCooldownUntil", result.retryAfter);
+      state.authError = "";
+      state.authInfo = "A new code has been sent.";
+      render();
+    } catch (error) { state.authError = error.message; state.authInfo = ""; render(); }
+    return;
+  }
+  if (action === "resend-password-change-code") {
+    try {
+      const result = await apiRequest("/api/account/password/request", { method: "POST", body: {} });
+      startRecoveryCooldown("passwordChangeCooldownUntil", result.retryAfter);
+      toast("A new code has been sent.");
+      render();
+    } catch (error) { toast(error.message); }
+    return;
+  }
   if (action === "quick-match") { state.setup.type = "online"; setView("gameSetup"); }
   if (action === "friend-setup") { state.setup.type = "friend"; setView("gameSetup"); }
   if (action === "start-match") { void beginMatchmaking(); return; }
@@ -2936,7 +2998,13 @@ app.addEventListener("click", async event => {
   if (action === "resign") { state.modal = "resign"; render(); }
   if (action === "offer-draw") { state.modal = "draw"; render(); }
   if (action === "report") { state.modal = "report"; render(); }
-  if (action === "close-modal") { state.modal = null; state.modalData = null; render(); return; }
+  if (action === "close-modal") {
+    if (state.modal === "password") state.passwordChangeProof = "";
+    state.modal = null;
+    state.modalData = null;
+    render();
+    return;
+  }
   if (action === "confirm-resign") {
     state.modal = null;
     if (state.setup.type === "practice") {
@@ -3126,11 +3194,10 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "change-password") {
-    try {
-      await apiRequest("/api/account/password/request", { method: "POST", body: {} });
-      state.modal = "password";
-      render();
-    } catch (error) { toast(error.message); }
+    state.passwordChangeStep = "current";
+    state.passwordChangeProof = "";
+    state.modal = "password";
+    render();
     return;
   }
   if (action === "device-test") { await testAudioDevices(); return; }
@@ -3143,6 +3210,8 @@ app.addEventListener("click", async event => {
     state.game = null;
     state.gameId = null;
     state.opponent = null;
+    state.passwordResetProof = "";
+    state.passwordChangeProof = "";
     state.user = { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0, createdAt: null, preferences: { premove: true, maxPremoves: 5 } };
     applyFriends({ friends: [], onlineCount: 0 });
     applyGameHistory({ games: [], stats: { wins: 0, losses: 0 } });
@@ -3230,22 +3299,40 @@ app.addEventListener("submit", async event => {
     render();
     try {
       const result = await apiRequest("/api/auth/password-reset/request", { method: "POST", body: { email: state.passwordResetEmail } });
+      state.passwordResetStep = "code";
+      state.passwordResetProof = "";
+      startRecoveryCooldown("passwordResetCooldownUntil", result.retryAfter);
       state.view = "reset";
       state.authInfo = result.message;
     } catch (error) { state.authError = error.message; }
     finally { state.authBusy = false; render(); }
     return;
   }
-  if (form.id === "reset-form") {
+  if (form.id === "reset-code-form") {
+    const code = String(data.get("code") || "").trim();
+    if (!/^\d{4}$/.test(code)) { state.authError = "Enter the 4-digit code from your email."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    state.authInfo = "";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/password-reset/verify", { method: "POST", body: { email: state.passwordResetEmail, code } });
+      state.passwordResetProof = result.proof;
+      state.passwordResetStep = "password";
+    } catch (error) { state.authError = error.message; }
+    finally { state.authBusy = false; render(); }
+    return;
+  }
+  if (form.id === "reset-password-form") {
     const password = String(data.get("password") || "");
     if (password.length < 8) { state.authError = "Password must be at least 8 characters."; render(); return; }
     state.authBusy = true;
     state.authError = "";
     render();
     try {
-      await apiRequest("/api/auth/password-reset/confirm", { method: "POST", body: { email: state.passwordResetEmail, code: String(data.get("code") || ""), password } });
-      state.view = "login";
-      state.authInfo = "Password updated. Log in with your new password.";
+      await apiRequest("/api/auth/password-reset/complete", { method: "POST", body: { email: state.passwordResetEmail, proof: state.passwordResetProof, password } });
+      state.passwordResetProof = "";
+      state.passwordResetStep = "success";
     } catch (error) { state.authError = error.message; }
     finally { state.authBusy = false; render(); }
     return;
@@ -3263,14 +3350,35 @@ app.addEventListener("submit", async event => {
     } catch (error) { toast(error.message); }
     return;
   }
-  if (form.id === "password-change-form") {
+  if (form.id === "password-change-current-form") {
+    try {
+      const result = await apiRequest("/api/account/password/request", { method: "POST", body: { currentPassword: String(data.get("currentPassword") || "") } });
+      state.passwordChangeStep = "code";
+      startRecoveryCooldown("passwordChangeCooldownUntil", result.retryAfter);
+      render();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (form.id === "password-change-code-form") {
+    const code = String(data.get("code") || "").trim();
+    if (!/^\d{4}$/.test(code)) { toast("Enter the 4-digit code from your email."); return; }
+    try {
+      const result = await apiRequest("/api/account/password/verify", { method: "POST", body: { code } });
+      state.passwordChangeProof = result.proof;
+      state.passwordChangeStep = "password";
+      render();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (form.id === "password-change-password-form") {
     const password = String(data.get("password") || "");
     if (password.length < 8) { toast("Password must be at least 8 characters."); return; }
     try {
-      await apiRequest("/api/account/password/confirm", { method: "POST", body: { code: String(data.get("code") || ""), password } });
-      state.modal = null;
+      await apiRequest("/api/account/password/complete", { method: "POST", body: { proof: state.passwordChangeProof, password } });
+      state.passwordChangeProof = "";
+      state.passwordChangeStep = "success";
       render();
-      toast("Password updated securely");
+      toast("Password updated successfully.");
     } catch (error) { toast(error.message); }
     return;
   }

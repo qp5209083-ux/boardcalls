@@ -1,13 +1,13 @@
-const EMAIL_CONTENT = {
+const PASSWORD_EMAIL_CONTENT = {
   "reset-password": {
     subject: "Your BoardCall password reset code",
     title: "Password reset code",
-    intro: "Enter this code in BoardCall to reset your password."
+    intro: "Use this 4-digit code to reset your BoardCall password:"
   },
   "change-password": {
-    subject: "Your BoardCall password reset code",
+    subject: "Your BoardCall password change code",
     title: "Password change code",
-    intro: "Enter this code in BoardCall to change your password."
+    intro: "Use this 4-digit code to change your BoardCall password:"
   }
 };
 
@@ -32,27 +32,13 @@ function providerConfiguration(environment) {
   return { provider, apiKey, from: fromAddress ? `BoardCall <${fromAddress}>` : "" };
 }
 
-export class EmailDeliveryError extends Error {
-  constructor(message = "Email delivery is unavailable.", code = "EMAIL_UNAVAILABLE") {
-    super(message);
-    this.name = "EmailDeliveryError";
-    this.status = 503;
-    this.code = code;
-  }
-}
-
-export function buildBoardCallEmail({ code, purpose }) {
-  const content = EMAIL_CONTENT[purpose] || EMAIL_CONTENT["reset-password"];
-  const safeCode = escapeHTML(String(code || ""));
-  const safeTitle = escapeHTML(content.title);
-  const safeIntro = escapeHTML(content.intro);
-  const text = `BoardCall\n\n${content.title}\n\n${content.intro}\n\n${code}\n\nThis code expires in 10 minutes.\n\nTo protect your account, do not share this code with anyone.\n\nIf you did not request this code, you can safely ignore this email.\n\n© BoardCall`;
-  const html = `<!doctype html>
+function emailFrame(content) {
+  return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>${safeTitle}</title>
+    <title>${content.title}</title>
   </head>
   <body style="margin:0;padding:0;background:#071d16;color:#13231e;font-family:Arial,Helvetica,sans-serif;">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#071d16;">
@@ -69,18 +55,9 @@ export function buildBoardCallEmail({ code, purpose }) {
                 </table>
               </td>
             </tr>
+            <tr><td style="padding:38px 32px 32px;">${content.body}</td></tr>
             <tr>
-              <td style="padding:38px 32px 32px;">
-                <h1 style="margin:0 0 14px;color:#0b211a;font-size:28px;line-height:1.2;">${safeTitle}</h1>
-                <p style="margin:0 0 28px;color:#4b6259;font-size:16px;line-height:1.6;">${safeIntro}</p>
-                <div style="margin:0 0 28px;padding:22px 16px;border:1px solid #bfe3d0;border-radius:14px;background:#f0fbf5;color:#08744e;text-align:center;font-size:36px;font-weight:800;letter-spacing:10px;line-height:1.2;">${safeCode}</div>
-                <p style="margin:0 0 10px;color:#263d34;font-size:15px;line-height:1.6;"><strong>This code expires in 10 minutes.</strong></p>
-                <p style="margin:0 0 10px;color:#263d34;font-size:15px;line-height:1.6;">To protect your account, <strong>do not share this code with anyone.</strong></p>
-                <p style="margin:0;color:#64776f;font-size:14px;line-height:1.6;">If you did not request this code, you can safely ignore this email.</p>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:20px 32px;background:#f7faf8;color:#73837d;text-align:center;font-size:13px;border-top:1px solid #e5eee9;">© BoardCall</td>
+              <td style="padding:20px 32px;background:#f7faf8;color:#73837d;text-align:center;font-size:13px;border-top:1px solid #e5eee9;">&copy; BoardCall</td>
             </tr>
           </table>
         </td>
@@ -88,24 +65,67 @@ export function buildBoardCallEmail({ code, purpose }) {
     </table>
   </body>
 </html>`;
-  return { subject: content.subject, text, html };
+}
+
+export class EmailDeliveryError extends Error {
+  constructor(message = "Email delivery is unavailable.", code = "EMAIL_UNAVAILABLE") {
+    super(message);
+    this.name = "EmailDeliveryError";
+    this.status = 503;
+    this.code = code;
+  }
+}
+
+export function buildBoardCallEmail({ code, purpose, username }) {
+  if (purpose === "welcome") {
+    const playerName = String(username || "player").trim() || "player";
+    const safeName = escapeHTML(playerName);
+    const title = "Welcome to BoardCall";
+    const body = `
+      <h1 style="margin:0 0 14px;color:#0b211a;font-size:30px;line-height:1.2;">${title}</h1>
+      <p style="margin:0 0 18px;color:#263d34;font-size:16px;line-height:1.65;">Hi ${safeName},</p>
+      <p style="margin:0 0 18px;color:#4b6259;font-size:16px;line-height:1.65;">Welcome to BoardCall — where chess meets real connection.</p>
+      <p style="margin:0 0 28px;color:#4b6259;font-size:16px;line-height:1.65;">You can now play online chess, challenge friends, use chat or Call Mode, practice against bots, review your games, and improve your skills.</p>
+      <p style="margin:0 0 28px;color:#263d34;font-size:16px;line-height:1.65;font-weight:700;">Start your first match and make every move count.</p>
+      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 30px;"><tr><td style="border-radius:12px;background:#059669;"><a href="https://boardcalls.com" style="display:inline-block;padding:15px 24px;color:#ffffff;text-decoration:none;font-size:16px;font-weight:800;">Open BoardCall</a></td></tr></table>
+      <p style="margin:0;color:#73837d;font-size:13px;line-height:1.6;">You received this email because you created a BoardCall account.</p>`;
+    return {
+      subject: title,
+      text: `BoardCall\n\n${title}\n\nHi ${playerName},\n\nWelcome to BoardCall — where chess meets real connection.\n\nYou can now play online chess, challenge friends, use chat or Call Mode, practice against bots, review your games, and improve your skills.\n\nStart your first match and make every move count.\n\nOpen BoardCall: https://boardcalls.com\n\nYou received this email because you created a BoardCall account.\n\n© BoardCall`,
+      html: emailFrame({ title, body })
+    };
+  }
+
+  const content = PASSWORD_EMAIL_CONTENT[purpose] || PASSWORD_EMAIL_CONTENT["reset-password"];
+  const safeCode = escapeHTML(String(code || ""));
+  const safeTitle = escapeHTML(content.title);
+  const safeIntro = escapeHTML(content.intro);
+  const body = `
+    <h1 style="margin:0 0 14px;color:#0b211a;font-size:28px;line-height:1.2;">${safeTitle}</h1>
+    <p style="margin:0 0 28px;color:#4b6259;font-size:16px;line-height:1.6;">${safeIntro}</p>
+    <div style="margin:0 0 28px;padding:22px 16px;border:1px solid #bfe3d0;border-radius:14px;background:#f0fbf5;color:#08744e;text-align:center;font-size:40px;font-weight:800;letter-spacing:12px;line-height:1.2;">${safeCode}</div>
+    <p style="margin:0 0 10px;color:#263d34;font-size:15px;line-height:1.6;"><strong>This code expires in 10 minutes.</strong></p>
+    <p style="margin:0 0 10px;color:#263d34;font-size:15px;line-height:1.6;"><strong>Do not share this code with anyone.</strong></p>
+    <p style="margin:0;color:#64776f;font-size:14px;line-height:1.6;">If you did not request this password ${purpose === "change-password" ? "change" : "reset"}, you can safely ignore this email.</p>`;
+  return {
+    subject: content.subject,
+    text: `BoardCall\n\n${content.title}\n\n${content.intro}\n\n${code}\n\nThis code expires in 10 minutes.\n\nDo not share this code with anyone.\n\nIf you did not request this password ${purpose === "change-password" ? "change" : "reset"}, you can safely ignore this email.\n\n© BoardCall`,
+    html: emailFrame({ title: safeTitle, body })
+  };
 }
 
 export function createEmailSender(environment = process.env, fetcher = globalThis.fetch) {
   const configuration = providerConfiguration(environment);
-
-  return async ({ to, code, purpose }) => {
+  const sender = async ({ to, code, purpose, username }) => {
     if (configuration.provider !== "resend") {
       throw new EmailDeliveryError("The configured email provider is not supported.", "EMAIL_PROVIDER_UNSUPPORTED");
     }
     if (!configuration.apiKey || !configuration.from) {
       throw new EmailDeliveryError("Email delivery is not configured.", "EMAIL_NOT_CONFIGURED");
     }
-    if (typeof fetcher !== "function") {
-      throw new EmailDeliveryError("Email delivery is unavailable.");
-    }
+    if (typeof fetcher !== "function") throw new EmailDeliveryError();
 
-    const email = buildBoardCallEmail({ code, purpose });
+    const email = buildBoardCallEmail({ code, purpose, username });
     let response;
     try {
       response = await fetcher("https://api.resend.com/emails", {
@@ -125,9 +145,10 @@ export function createEmailSender(environment = process.env, fetcher = globalThi
     } catch {
       throw new EmailDeliveryError();
     }
-
     if (!response.ok) {
       throw new EmailDeliveryError(`Email provider rejected the request (${response.status}).`, "EMAIL_PROVIDER_REJECTED");
     }
   };
+  sender.configured = Boolean(configuration.provider === "resend" && configuration.apiKey && configuration.from);
+  return sender;
 }

@@ -260,8 +260,22 @@ export async function createBoardCallServer(options = {}) {
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
         takeRateLimit(rateKey, 6, 15 * 60 * 1000);
         const { email } = await readJSON(req);
-        await accounts.requestPasswordReset(email);
-        return sendJSON(res, 202, { message: "If an account uses that email, a verification code has been sent." });
+        const result = await accounts.requestPasswordReset(email);
+        return sendJSON(res, 202, {
+          message: "If an account exists, we sent a password reset code to your email.",
+          retryAfter: result.retryAfter || 60
+        });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/password-reset/verify") {
+        takeRateLimit(rateKey, 12, 15 * 60 * 1000);
+        return sendJSON(res, 200, await accounts.verifyPasswordReset(await readJSON(req)));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/password-reset/complete") {
+        takeRateLimit(rateKey, 10, 15 * 60 * 1000);
+        await accounts.completePasswordReset(await readJSON(req));
+        return sendJSON(res, 200, { success: true });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/confirm") {
@@ -285,7 +299,23 @@ export async function createBoardCallServer(options = {}) {
       if (req.method === "POST" && url.pathname === "/api/account/password/request") {
         takeRateLimit(rateKey, 6, 15 * 60 * 1000);
         const user = await authenticated();
-        return sendJSON(res, 202, await accounts.requestPasswordChange(user.id));
+        const { currentPassword = null } = await readJSON(req);
+        return sendJSON(res, 202, await accounts.requestPasswordChange(user.id, currentPassword));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/account/password/verify") {
+        takeRateLimit(rateKey, 12, 15 * 60 * 1000);
+        const user = await authenticated();
+        const { code } = await readJSON(req);
+        return sendJSON(res, 200, await accounts.verifyPasswordChange({ userId: user.id, code }));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/account/password/complete") {
+        takeRateLimit(rateKey, 10, 15 * 60 * 1000);
+        const user = await authenticated();
+        const payload = await readJSON(req);
+        await accounts.completePasswordChange({ userId: user.id, rawToken, ...payload });
+        return sendJSON(res, 200, { success: true });
       }
 
       if (req.method === "POST" && url.pathname === "/api/account/password/confirm") {

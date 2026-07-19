@@ -127,6 +127,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .form-message.error { color: #a93430; border-color: #f0c6c3; background: #fff3f2; }
 .form-message.success { color: #076643; border-color: #bfe9d8; background: #effbf6; }
 .code-input { text-align: center; font-size: 24px; font-weight: 850; letter-spacing: .32em; font-variant-numeric: tabular-nums; }
+.recovery-actions { min-height: 28px; display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--muted); font-size: 12px; }
+.recovery-actions .link-button:disabled { opacity: .55; cursor: not-allowed; }
+.recovery-success { text-align: center; }
+.recovery-success-icon { width: 62px; height: 62px; margin: 0 auto 8px; display: grid; place-items: center; border-radius: 20px; color: white; background: var(--green); box-shadow: 0 12px 30px rgba(6,159,105,.25); }
 .check-row { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; color: var(--muted); }
 .check-row input { width: 17px; min-height: 17px; accent-color: var(--green); }
 .agreement-copy { line-height: 1.45; }
