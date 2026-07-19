@@ -13,6 +13,7 @@ async function startTestApp(options = {}) {
     dataDir,
     environment: { NODE_ENV: "test" },
     sendEmail: options.sendEmail || (async message => { messages.push(message); }),
+    logEmailError: options.logEmailError,
     now: () => currentTime
   });
   await new Promise((resolve, reject) => {
@@ -83,13 +84,18 @@ test("signup sends a welcome email but creates the session without verification"
 });
 
 test("signup is never blocked when the optional welcome email cannot be delivered", async t => {
-  const app = await startTestApp({ sendEmail: async () => { throw new Error("provider unavailable"); } });
+  const failures = [];
+  const app = await startTestApp({
+    sendEmail: async () => { throw new Error("provider unavailable"); },
+    logEmailError: details => failures.push(details)
+  });
   t.after(() => app.close());
 
   const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "direct@example.com", password: "long-enough-password" } });
   assert.equal(signup.response.status, 201);
   const session = await request(app, "/api/auth/session", { cookie: sessionFrom(signup.setCookie) });
   assert.equal(session.payload.authenticated, true);
+  assert.deepEqual(failures, [{ purpose: "welcome", code: "EMAIL_SEND_FAILED" }]);
 });
 
 test("four-digit reset and signed-in change codes use staged, single-use proof flows", async t => {
@@ -208,5 +214,5 @@ test("a password-email provider failure returns the required neutral error", asy
   await request(app, "/api/auth/signup", { method: "POST", body: { email: "failure@example.com", password: "long-enough-password" } });
   const failed = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "failure@example.com" } });
   assert.equal(failed.response.status, 503);
-  assert.equal(failed.payload.error, "Could not send email. Please try again.");
+  assert.equal(failed.payload.error, "Could not send email. Please try again later.");
 });

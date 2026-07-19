@@ -309,10 +309,15 @@ export class AccountStore {
 }
 
 export class AccountService {
-  constructor({ store, sendEmail, now = () => Date.now() }) {
+  constructor({ store, sendEmail, logEmailError = () => {}, now = () => Date.now() }) {
     this.store = store;
     this.sendEmail = sendEmail;
+    this.logEmailError = logEmailError;
     this.now = now;
+  }
+
+  reportEmailFailure(purpose, error) {
+    this.logEmailError({ purpose, code: String(error?.code || "EMAIL_SEND_FAILED") });
   }
 
   async signup({ email: inputEmail, password }) {
@@ -344,7 +349,9 @@ export class AccountService {
     });
     try {
       await this.sendEmail({ to: email, purpose: "welcome", username: result.user.username || "player" });
-    } catch {}
+    } catch (error) {
+      this.reportEmailFailure("welcome", error);
+    }
     return result;
   }
 
@@ -598,7 +605,8 @@ export class AccountService {
       try {
         await this.sendEmail({ to: email, code: challenge.code, purpose: "reset-password" });
       } catch (error) {
-        throw new AccountError(503, "Could not send email. Please try again.", "EMAIL_SEND_FAILED");
+        this.reportEmailFailure("reset-password", error);
+        throw new AccountError(503, "Could not send email. Please try again later.", "EMAIL_SEND_FAILED");
       }
       database.resets = database.resets.filter(record => record.email !== email);
       database.resets.push(challenge.record);
@@ -667,8 +675,9 @@ export class AccountService {
       const challenge = newCodeChallenge(user.email, now, recent);
       try {
         await this.sendEmail({ to: user.email, code: challenge.code, purpose: "change-password" });
-      } catch {
-        throw new AccountError(503, "Could not send email. Please try again.", "EMAIL_SEND_FAILED");
+      } catch (error) {
+        this.reportEmailFailure("change-password", error);
+        throw new AccountError(503, "Could not send email. Please try again later.", "EMAIL_SEND_FAILED");
       }
       database.passwordChanges = database.passwordChanges.filter(record => record.userId !== userId);
       database.passwordChanges.push({ ...challenge.record, userId });

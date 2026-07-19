@@ -149,9 +149,17 @@ export async function createBoardCallServer(options = {}) {
   const configuredPrivacyEmail = String(environment.PRIVACY_CONTACT_EMAIL || "privacy@boardcalls.com").trim();
   const privacyContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredPrivacyEmail) ? configuredPrivacyEmail : "privacy@boardcalls.com";
   const store = options.store || await new AccountStore(resolve(options.dataDir || environment.DATA_DIR || join(root, ".data"))).initialize();
+  const sendEmail = options.sendEmail || createEmailSender(environment);
+  const logEmailError = options.logEmailError || (environment.NODE_ENV === "test" ? () => {} : details => {
+    console.error("BoardCall email delivery failed.", {
+      purpose: details?.purpose || "account-email",
+      code: details?.code || "EMAIL_SEND_FAILED"
+    });
+  });
   const accounts = options.accounts || new AccountService({
     store,
-    sendEmail: options.sendEmail || createEmailSender(environment),
+    sendEmail,
+    logEmailError,
     now: options.now
   });
   const matches = options.matches || new MatchService({ now: options.now });
@@ -218,7 +226,10 @@ export async function createBoardCallServer(options = {}) {
       };
 
       if (req.method === "GET" && url.pathname === "/api/health") {
-        return sendJSON(res, 200, { status: "ok" });
+        return sendJSON(res, 200, {
+          status: "ok",
+          emailDelivery: sendEmail.configured === true ? "configured" : "unconfigured"
+        });
       }
 
       if (req.method === "GET" && url.pathname === "/api/config") {

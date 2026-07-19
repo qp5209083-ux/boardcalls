@@ -25,11 +25,28 @@ function addressFromLegacy(value) {
   return safeHeader(bracketed?.[1] || source);
 }
 
+function appURLFromEnvironment(value) {
+  try {
+    const url = new URL(String(value || "https://boardcalls.com"));
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error();
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return "https://boardcalls.com";
+  }
+}
+
 function providerConfiguration(environment) {
   const provider = safeHeader(environment.EMAIL_PROVIDER || "resend").toLowerCase();
   const apiKey = safeHeader(environment.EMAIL_PROVIDER_API_KEY || environment.RESEND_API_KEY);
   const fromAddress = safeHeader(environment.EMAIL_FROM_ADDRESS || addressFromLegacy(environment.EMAIL_FROM));
-  return { provider, apiKey, from: fromAddress ? `BoardCall <${fromAddress}>` : "" };
+  const configuredName = safeHeader(environment.EMAIL_FROM_NAME || "BoardCall");
+  const fromName = configuredName.toLowerCase() === "boardcall" ? configuredName : "BoardCall";
+  return {
+    provider,
+    apiKey,
+    from: fromAddress ? `${fromName} <${fromAddress}>` : "",
+    appURL: appURLFromEnvironment(environment.APP_URL)
+  };
 }
 
 function emailFrame(content) {
@@ -76,7 +93,7 @@ export class EmailDeliveryError extends Error {
   }
 }
 
-export function buildBoardCallEmail({ code, purpose, username }) {
+export function buildBoardCallEmail({ code, purpose, username, appURL = "https://boardcalls.com" }) {
   if (purpose === "welcome") {
     const playerName = String(username || "player").trim() || "player";
     const safeName = escapeHTML(playerName);
@@ -87,11 +104,11 @@ export function buildBoardCallEmail({ code, purpose, username }) {
       <p style="margin:0 0 18px;color:#4b6259;font-size:16px;line-height:1.65;">Welcome to BoardCall — where chess meets real connection.</p>
       <p style="margin:0 0 28px;color:#4b6259;font-size:16px;line-height:1.65;">You can now play online chess, challenge friends, use chat or Call Mode, practice against bots, review your games, and improve your skills.</p>
       <p style="margin:0 0 28px;color:#263d34;font-size:16px;line-height:1.65;font-weight:700;">Start your first match and make every move count.</p>
-      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 30px;"><tr><td style="border-radius:12px;background:#059669;"><a href="https://boardcalls.com" style="display:inline-block;padding:15px 24px;color:#ffffff;text-decoration:none;font-size:16px;font-weight:800;">Open BoardCall</a></td></tr></table>
+      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 30px;"><tr><td style="border-radius:12px;background:#059669;"><a href="${escapeHTML(appURL)}" style="display:inline-block;padding:15px 24px;color:#ffffff;text-decoration:none;font-size:16px;font-weight:800;">Open BoardCall</a></td></tr></table>
       <p style="margin:0;color:#73837d;font-size:13px;line-height:1.6;">You received this email because you created a BoardCall account.</p>`;
     return {
       subject: title,
-      text: `BoardCall\n\n${title}\n\nHi ${playerName},\n\nWelcome to BoardCall — where chess meets real connection.\n\nYou can now play online chess, challenge friends, use chat or Call Mode, practice against bots, review your games, and improve your skills.\n\nStart your first match and make every move count.\n\nOpen BoardCall: https://boardcalls.com\n\nYou received this email because you created a BoardCall account.\n\n© BoardCall`,
+      text: `BoardCall\n\n${title}\n\nHi ${playerName},\n\nWelcome to BoardCall — where chess meets real connection.\n\nYou can now play online chess, challenge friends, use chat or Call Mode, practice against bots, review your games, and improve your skills.\n\nStart your first match and make every move count.\n\nOpen BoardCall: ${appURL}\n\nYou received this email because you created a BoardCall account.\n\n© BoardCall`,
       html: emailFrame({ title, body })
     };
   }
@@ -125,7 +142,7 @@ export function createEmailSender(environment = process.env, fetcher = globalThi
     }
     if (typeof fetcher !== "function") throw new EmailDeliveryError();
 
-    const email = buildBoardCallEmail({ code, purpose, username });
+    const email = buildBoardCallEmail({ code, purpose, username, appURL: configuration.appURL });
     let response;
     try {
       response = await fetcher("https://api.resend.com/emails", {
