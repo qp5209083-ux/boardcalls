@@ -22,10 +22,10 @@ node server.mjs
 Open `http://127.0.0.1:4173`. The health check at `http://127.0.0.1:4173/api/health` should return:
 
 ```json
-{"status":"ok"}
+{"status":"ok","emailDelivery":"unconfigured"}
 ```
 
-The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification; a best-effort welcome message is sent after the account and session are created. Four-digit password reset/change codes are never returned to the browser or printed as a development fallback.
+The health response reports only whether account email is configured; it never returns provider credentials. The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification; a best-effort welcome message is sent after the account and session are created. Four-digit password reset/change codes are never returned to the browser or printed as a development fallback.
 
 ## Real-player online games
 
@@ -136,6 +136,7 @@ Password recovery uses a random four-digit numeric code. The server stores only 
    EMAIL_PROVIDER_API_KEY=<value stored only in Render>
    EMAIL_FROM_NAME=BoardCall
    EMAIL_FROM_ADDRESS=no-reply@boardcalls.com
+   APP_URL=https://boardcalls.com
    ```
 
 5. Redeploy and perform real inbox tests for a new-account welcome message, forgot-password code, resend, and signed-in password change.
@@ -154,6 +155,7 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `EMAIL_PROVIDER_API_KEY` | Yes for account email | Secret Resend API key |
 | `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCall` |
 | `EMAIL_FROM_ADDRESS` | Yes for account email | Sender on a verified domain, such as `no-reply@boardcalls.com` |
+| `APP_URL` | Yes for branded email links | Public HTTPS URL used by the welcome email, such as `https://boardcalls.com` |
 | `PRIVACY_CONTACT_EMAIL` | No | Public privacy contact shown in the app; defaults to `privacy@boardcalls.com` |
 | `STUN_URLS` | Recommended | Comma-separated STUN URLs; defaults to Google's public STUN endpoint |
 | `TURN_URLS` | Yes for production Call Mode | Comma-separated `turn:`/`turns:` relay URLs |

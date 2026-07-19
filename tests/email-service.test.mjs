@@ -34,7 +34,8 @@ test("configured sender posts welcome and password email payloads to the real Re
     EMAIL_PROVIDER: "resend",
     EMAIL_PROVIDER_API_KEY: "test-provider-key",
     EMAIL_FROM_NAME: "BoardCall",
-    EMAIL_FROM_ADDRESS: "no-reply@boardcalls.com"
+    EMAIL_FROM_ADDRESS: "no-reply@boardcalls.com",
+    APP_URL: "https://boardcalls.com/"
   }, async (url, options) => {
     captured.push({ url, options, payload: JSON.parse(options.body) });
     return { ok: true, status: 200 };
@@ -48,8 +49,27 @@ test("configured sender posts welcome and password email payloads to the real Re
   assert.equal(captured[0].payload.from, "BoardCall <no-reply@boardcalls.com>");
   assert.deepEqual(captured[0].payload.to, ["player@example.com"]);
   assert.equal(captured[0].payload.subject, "Welcome to BoardCall");
+  assert.match(captured[0].payload.html, /href="https:\/\/boardcalls\.com"/);
+  assert.match(captured[0].payload.text, /Open BoardCall: https:\/\/boardcalls\.com/);
   assert.equal(captured[1].payload.subject, "Your BoardCall password reset code");
   assert.match(captured[1].payload.html, /1234/);
+});
+
+test("welcome links use a safe APP_URL and keep BoardCall sender branding", async () => {
+  const captured = [];
+  const sender = createEmailSender({
+    EMAIL_PROVIDER_API_KEY: "test-provider-key",
+    EMAIL_FROM_NAME: "Green Gambit",
+    EMAIL_FROM_ADDRESS: "no-reply@boardcalls.com",
+    APP_URL: "javascript:alert(1)"
+  }, async (_url, options) => {
+    captured.push(JSON.parse(options.body));
+    return { ok: true, status: 200 };
+  });
+  await sender({ to: "player@example.com", purpose: "welcome", username: "player" });
+  assert.equal(captured[0].from, "BoardCall <no-reply@boardcalls.com>");
+  assert.match(captured[0].html, /href="https:\/\/boardcalls\.com"/);
+  assert.doesNotMatch(captured[0].html, /javascript:|Green Gambit/);
 });
 
 test("password reset and change messages use purpose-specific BoardCall subjects", () => {
