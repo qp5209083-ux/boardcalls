@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import vm from "node:vm";
 import {
   BOARD_DRAWING_COLOR,
   BOARD_DRAWING_OPACITY,
@@ -45,27 +46,57 @@ test("SVG drawings use the BoardCall sky blue style and orientation-aware coordi
   assert.match(black, /data-from="6,4" data-to="4,4" x1="3\.500" y1="1\.720"/);
 });
 
-test("the browser wiring keeps drawings private and separate from chess moves", async () => {
-  const [appSource, drawingSource, serverSource] = await Promise.all([
+test("the input guard enables drawing only for a desktop mouse", async () => {
+  const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const guardSource = appSource.slice(
+    appSource.indexOf("function desktopBoardDrawingAvailable"),
+    appSource.indexOf("function renderBoardDrawingLayer")
+  );
+  const context = { window: { matchMedia: () => ({ matches: true }) } };
+  vm.runInNewContext(`${guardSource}\nthis.drawingAvailable = desktopBoardDrawingAvailable;`, context);
+
+  context.window.matchMedia = query => ({ matches: query.includes("min-width") });
+  assert.equal(context.drawingAvailable("mouse"), false, "a coarse/touch input is never allowed to draw");
+
+  context.window.matchMedia = () => ({ matches: true });
+  assert.equal(context.drawingAvailable("touch"), false, "touch pointers are never allowed to draw");
+  assert.equal(context.drawingAvailable("pen"), false, "pen pointers are never allowed to draw");
+  assert.equal(context.drawingAvailable("mouse"), true, "a fine desktop mouse keeps annotation support");
+});
+
+test("the browser wiring keeps drawings desktop-only, private, and separate from chess moves", async () => {
+  const [appSource, drawingSource, serverSource, stylesSource] = await Promise.all([
     readFile(new URL("../app.js", import.meta.url), "utf8"),
     readFile(new URL("../board-drawing.js", import.meta.url), "utf8"),
-    readFile(new URL("../server.mjs", import.meta.url), "utf8")
+    readFile(new URL("../server.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../styles.css", import.meta.url), "utf8")
   ]);
 
   assert.match(appSource, /addEventListener\("contextmenu"/);
-  assert.match(appSource, /BOARD_DRAWING_LONG_PRESS_MS = 340/);
-  assert.match(appSource, /data-action="toggle-draw-mode"/);
-  assert.match(appSource, /data-action="clear-drawings"/);
+  assert.doesNotMatch(appSource, /BOARD_DRAWING_LONG_PRESS_MS|long press a square/);
+  assert.match(appSource, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
+  assert.match(appSource, /event\.pointerType === "mouse" && event\.button === 2/);
+  assert.match(appSource, /desktop-drawing-control" data-action="toggle-draw-mode"/);
+  assert.match(appSource, /desktop-drawing-control" data-action="clear-drawings"/);
+  assert.match(stylesSource, /@media \(max-width: 900px\), \(hover: none\), \(pointer: coarse\)[\s\S]*?\.desktop-drawing-control\s*\{\s*display:\s*none\s*!important/);
   const primaryPointerHandler = appSource.slice(
     appSource.indexOf("function clearBoardDrawingsOnPrimaryPointer"),
     appSource.indexOf("function activateBoardDrawing")
   );
+  const drawingStartHandler = appSource.slice(
+    appSource.indexOf("function beginBoardDrawing"),
+    appSource.indexOf("function moveBoardDrawing")
+  );
   assert.match(primaryPointerHandler, /event\.button !== 0/);
+  assert.match(primaryPointerHandler, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
   assert.match(primaryPointerHandler, /closest\("\.chess-board"\)/);
   assert.match(primaryPointerHandler, /clearBoardDrawings\(\)/);
   assert.doesNotMatch(primaryPointerHandler, /preventDefault|stopPropagation|stopImmediatePropagation/);
+  assert.match(drawingStartHandler, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
+  assert.doesNotMatch(drawingStartHandler, /setTimeout|touch|long/i);
   assert.match(appSource, /addEventListener\("pointerdown", clearBoardDrawingsOnPrimaryPointer\)/);
   assert.match(appSource, /clearBoardDrawings\(\{ disableMode: true \}\)/);
+  assert.match(appSource, /data-action="offer-draw"/);
   assert.doesNotMatch(drawingSource, /fetch\(|WebSocket|sendRealtime|apiRequest/);
   assert.match(serverSource, /"board-drawing\.js"/);
 });

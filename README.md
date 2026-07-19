@@ -81,7 +81,7 @@ The Gameplay settings page stores the Premove On/Off preference on the account, 
 
 ## Private board drawings
 
-Live games, Practice, and Game Review share an orientation-aware SVG drawing layer. Right-click a square for a sky-blue circle, or right-click and drag between squares for an arrow. On touch devices, enable **Draw**, hold a square, and then release on that square for a circle or drag to another square for an arrow. **Clear drawings** and Escape remove the local annotations.
+Live games, Practice, and Game Review share an orientation-aware desktop SVG drawing layer. With a mouse, right-click a square for a sky-blue circle or right-click and drag between squares for an arrow. Left-clicking the board, **Clear drawings**, or Escape removes local annotations. Board annotation controls and touch/long-press drawing are intentionally unavailable on mobile and tablet layouts; the chess **Offer draw** action remains available.
 
 Drawings exist only in browser memory and are never included in match, chat, WebSocket, or API payloads. They do not change chess state, clocks, move history, premoves, ratings, or engine analysis. The current annotations clear when the position changes, a review move changes, the board resets, a game ends, or the player leaves the board. Logical square coordinates keep drawings aligned when the board flips.
 

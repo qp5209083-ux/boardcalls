@@ -35,7 +35,7 @@ function sanitizeSignal(payload) {
     return { kind: "description", description: { type, ...(sdp ? { sdp } : {}) } };
   }
   if (payload.kind === "candidate") {
-    if (payload.candidate === null) return { kind: "candidate", candidate: null };
+    if (payload.candidate === null || payload.candidate?.candidate === "") return { kind: "candidate", candidate: null };
     const candidate = shortText(payload.candidate?.candidate, 8_000);
     if (!candidate) return null;
     return {
@@ -71,6 +71,7 @@ export function createRealtimeService({
 }) {
   const socketsByMatch = new Map();
   const socialSocketsByUser = new Map();
+  const rematchTimers = new Map();
   const websocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
 
   const roomFor = matchId => {
@@ -114,6 +115,32 @@ export function createRealtimeService({
         send(socket, { type: "call-ended", reason: "match-complete" });
       }
     }
+  };
+
+  const broadcastRematch = (request, type) => {
+    if (!request) return;
+    for (const socket of socketsByMatch.get(request.previousMatchId) || []) {
+      const view = matches.rematchRequestView(request, socket.user.id);
+      if (view) send(socket, { type, request: view });
+    }
+  };
+
+  const clearRematchTimer = requestId => {
+    const timer = rematchTimers.get(requestId);
+    if (timer) clearTimeout(timer);
+    rematchTimers.delete(requestId);
+  };
+
+  const scheduleRematchExpiry = request => {
+    clearRematchTimer(request.id);
+    const delay = Math.max(0, request.expiresAt - matches.now()) + 10;
+    const timer = setTimeout(() => {
+      rematchTimers.delete(request.id);
+      const expired = matches.expireRematch(request.id);
+      if (expired) broadcastRematch(expired, "rematch-expired");
+    }, delay);
+    timer.unref?.();
+    rematchTimers.set(request.id, timer);
   };
 
   const isOnline = userId => [...(socialSocketsByUser.get(userId) || [])].some(socket => socket.readyState === WebSocket.OPEN);
@@ -171,6 +198,55 @@ export function createRealtimeService({
         let authoritativeMatch = null;
         try { authoritativeMatch = matches.snapshot(match, socket.user.id).match; } catch {}
         send(socket, { type: "error", ...publicError(error), requestId, match: authoritativeMatch });
+      }
+      return;
+    }
+
+    if (message.type === "rematch-request") {
+      try {
+        await persistCompletedMatch(match);
+        const request = matches.requestRematch(socket.user, match.id);
+        scheduleRematchExpiry(request);
+        broadcastRematch(request, "rematch-request");
+      } catch (error) {
+        send(socket, { type: "rematch-error", ...publicError(error) });
+      }
+      return;
+    }
+
+    if (message.type === "rematch-response") {
+      try {
+        const result = matches.respondRematch(
+          socket.user,
+          match.id,
+          shortText(message.requestId, 100),
+          shortText(message.action, 20)
+        );
+        clearRematchTimer(result.request.id);
+        if (!result.match) {
+          broadcastRematch(result.request, "rematch-declined");
+          return;
+        }
+        for (const participant of socketsByMatch.get(match.id) || []) {
+          send(participant, {
+            type: "rematch-accepted",
+            request: matches.rematchRequestView(result.request, participant.user.id),
+            match: matches.snapshot(result.match, participant.user.id).match
+          });
+        }
+      } catch (error) {
+        send(socket, { type: "rematch-error", ...publicError(error) });
+      }
+      return;
+    }
+
+    if (message.type === "rematch-cancel") {
+      try {
+        const request = matches.cancelRematch(socket.user, match.id, shortText(message.requestId, 100));
+        clearRematchTimer(request.id);
+        broadcastRematch(request, "rematch-cancelled");
+      } catch (error) {
+        send(socket, { type: "rematch-error", ...publicError(error) });
       }
       return;
     }
@@ -265,6 +341,8 @@ export function createRealtimeService({
       rtcConfig: context.match.mode === "call" ? rtcConfigForUser(socket.user.id) : null,
       serverNow: Date.now()
     });
+    const pendingRematch = matches.pendingRematchFor(context.match.id, socket.user.id);
+    if (pendingRematch) send(socket, { type: "rematch-request", request: pendingRematch });
     broadcastPresence(socket.matchId);
 
     socket.on("pong", () => { socket.isAlive = true; });
@@ -340,6 +418,8 @@ export function createRealtimeService({
   const close = () => {
     clearInterval(heartbeat);
     clearInterval(clockTicker);
+    for (const timer of rematchTimers.values()) clearTimeout(timer);
+    rematchTimers.clear();
     for (const socket of websocketServer.clients) socket.close(1001, "Server shutting down.");
     websocketServer.close();
   };

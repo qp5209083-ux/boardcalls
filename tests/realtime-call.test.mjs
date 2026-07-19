@@ -145,6 +145,18 @@ test("authenticated match WebSockets isolate call signaling and push sequenced m
   assert.equal(relayedOffer.signal.description.type, "offer");
   assert.match(relayedOffer.signal.description.sdp, /BoardCall test/);
 
+  black.socket.send(JSON.stringify({ type: "call-state", camera: true, mic: true }));
+  const peerState = await white.next(message => message.type === "call-peer-state");
+  assert.equal(peerState.camera, true);
+  assert.equal(peerState.mic, true);
+
+  black.socket.send(JSON.stringify({
+    type: "signal",
+    signal: { kind: "candidate", candidate: { candidate: "", sdpMid: "0", sdpMLineIndex: 0 } }
+  }));
+  const endOfCandidates = await white.next(message => message.type === "signal" && message.signal.kind === "candidate");
+  assert.equal(endOfCandidates.signal.candidate, null);
+
   const firstMove = {
     type: "move",
     requestId: "white-move-1",
