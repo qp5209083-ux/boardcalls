@@ -22,6 +22,7 @@ const publicFiles = new Set([
   "index.html",
   "styles.css",
   "app.js",
+  "board-drawing.js",
   "chess-engine.js",
   "analysis-worker.js",
   "practice-worker.js"

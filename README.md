@@ -1,6 +1,6 @@
 # BoardCall
 
-BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, real-time friends/challenges, engine-powered Practice games, synced multi-premoves, move sounds, and game review.
+BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, real-time friends/challenges, engine-powered Practice games, synced multi-premoves, private board drawings, move sounds, and game review.
 
 ## Does this need Node hosting?
 
@@ -76,6 +76,12 @@ Practice supports no timer or 1/3/5/10/custom minutes, random/White/Black color,
 ## Premoves
 
 The Gameplay settings page stores the Premove On/Off preference on the account, so it follows the user across refreshes and devices. When enabled, the browser can queue up to five private premoves. Each executes at most once after a new opponent move, is revalidated against the authoritative position, and clears the remaining queue if it becomes illegal. Promotion choice is stored with the queued move. Escape and the visible **Clear premoves** control cancel the queue.
+
+## Private board drawings
+
+Live games, Practice, and Game Review share an orientation-aware SVG drawing layer. Right-click a square for a sky-blue circle, or right-click and drag between squares for an arrow. On touch devices, enable **Draw**, hold a square, and then release on that square for a circle or drag to another square for an arrow. **Clear drawings** and Escape remove the local annotations.
+
+Drawings exist only in browser memory and are never included in match, chat, WebSocket, or API payloads. They do not change chess state, clocks, move history, premoves, ratings, or engine analysis. The current annotations clear when the position changes, a review move changes, the board resets, a game ends, or the player leaves the board. Logical square coordinates keep drawings aligned when the board flips.
 
 ## Public player profiles
 
@@ -194,6 +200,7 @@ Then verify on desktop and mobile:
 - correct, wrong, expired, resent, single-use, and attempt-limited four-digit password reset/change codes;
 - avatar upload in profile, lobby, board, result, friends, chat, and call views;
 - Premove On/Off persistence, a five-move queue, one execution per opponent turn, illegal-queue clearing, promotion, castling, and en passant;
+- private sky-blue arrows/circles, flipped-board coordinates, duplicate toggling, context-menu suppression, Draw mode, and drawing cleanup without affecting moves or premoves;
 - move/capture/check/checkmate/start/end sounds and the sound toggle;
 - two signed-in accounts can match, exchange legal moves and chat, and see the same clocks/result;
 - two independent sessions receive moves over WebSocket immediately, duplicate/stale move IDs are rejected, and reconnect restores the authoritative revision;

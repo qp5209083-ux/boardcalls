@@ -302,6 +302,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .turn-banner { min-height: 36px; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; }
 .turn-banner strong { color: var(--ink); }
 .chess-board { position: relative; width: 100%; aspect-ratio: 1; display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); grid-template-rows: repeat(8,minmax(0,1fr)); overflow: hidden; isolation: isolate; border: 7px solid #17362d; border-radius: 14px; background: #17362d; box-shadow: 0 22px 46px rgba(9,44,32,.2); user-select: none; touch-action: none; }
+.chess-board.draw-mode .square { cursor: crosshair; }
+.board-drawing-layer { position: absolute; z-index: 5; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.board-drawing { filter: drop-shadow(0 .03px .035px rgba(6,53,79,.2)); }
+.board-drawing.preview { opacity: .72; }
 .square { position: relative; min-width: 0; min-height: 0; border: 0; padding: 0; display: grid; place-items: center; background: #ecf7f2; }
 .square.dark { background: #49ab7e; }
 .square.last { box-shadow: inset 0 0 0 999px rgba(255,214,74,.32); }
@@ -325,7 +329,9 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .square.dark .coord { color: rgba(238,253,247,.75); }
 .coord.file { right: 3px; bottom: 2px; }
 .coord.rank { left: 3px; top: 2px; }
-.board-actions { display: flex; justify-content: center; gap: 9px; margin-top: 14px; }
+.board-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin-top: 14px; }
+.draw-mode-toggle[aria-pressed="true"] { box-shadow: 0 8px 20px rgba(56,189,248,.24); }
+.clear-drawings[hidden] { display: none !important; }
 .promotion-backdrop { position: absolute; z-index: 18; inset: 46px 0 51px; display: grid; place-items: center; padding: 18px; border-radius: 14px; background: rgba(5,27,20,.58); backdrop-filter: blur(4px); }
 .promotion-menu { width: min(100%, 410px); padding: 20px; display: grid; gap: 17px; border: 1px solid rgba(255,255,255,.7); border-radius: 19px; background: white; box-shadow: 0 24px 65px rgba(2,26,18,.32); }
 .promotion-menu h3 { margin: 3px 0 3px; font-size: 19px; }
@@ -410,6 +416,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .review-position-head { min-height: 54px; margin-bottom: 12px; padding: 9px 11px 9px 15px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--line); border-radius: 14px; background: white; }
 .review-position-head div { display: grid; gap: 2px; }
 .review-position-head strong { font-size: 13px; }
+.review-board-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
 .review-trial-banner { margin-bottom: 12px; padding: 14px 15px; display: flex; align-items: center; justify-content: space-between; gap: 15px; border: 1px solid #9bdcc3; border-radius: 15px; background: var(--green-3); }
 .review-trial-banner strong { color: var(--green-2); font-size: 13px; }
 .review-trial-banner p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
@@ -712,6 +719,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
   .chess-board { border-width: 4px; border-radius: 8px; }
   .piece { font-size: clamp(31px, 11vw, 53px); }
   .turn-banner { padding-inline: 5px; }
+  .board-actions { gap: 6px; }
+  .board-actions .btn { min-height: 37px; padding-inline: 10px; }
   .game-live-states { gap: 4px; }
   .connection-quality { padding: 3px 5px; }
   .call-view { grid-template-columns: 1fr 1fr; }
@@ -721,6 +730,9 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
   .review-layout { gap: 14px; }
   .review-controls { grid-template-columns: 42px 42px 1fr 42px 42px; }
   .review-trial-banner { align-items: flex-start; flex-direction: column; }
+  .review-position-head { align-items: flex-start; }
+  .review-board-tools { max-width: 62%; }
+  .review-board-tools .btn { min-height: 34px; padding-inline: 9px; font-size: 10px; }
   .game-rating-players { grid-template-columns: 1fr; }
   .review-stat-grid { grid-template-columns: 1fr 1fr; }
   .phase-rating-head,.phase-rating-row { grid-template-columns: 1fr 62px 62px; }
