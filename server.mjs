@@ -14,6 +14,7 @@ import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
 import { MatchService } from "./match-service.mjs";
 import { createRealtimeService } from "./realtime-service.mjs";
+import { SocialService } from "./social-service.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const assetsRoot = join(root, "assets");
@@ -22,7 +23,8 @@ const publicFiles = new Set([
   "styles.css",
   "app.js",
   "chess-engine.js",
-  "analysis-worker.js"
+  "analysis-worker.js",
+  "practice-worker.js"
 ].map(file => join(root, file)));
 const mime = {
   ".html": "text/html; charset=utf-8",
@@ -155,6 +157,13 @@ export async function createBoardCallServer(options = {}) {
   const rtcConfigForUser = userId => createRTCConfig(environment, userId);
   const takeRateLimit = createLimiter();
   let realtime;
+  const social = options.social || new SocialService({
+    store,
+    now: options.now,
+    isOnline: userId => realtime?.isOnline(userId) || false,
+    activeMatchFor: userId => matches.activeMatchFor(userId),
+    createPrivateMatch: (challenger, receiver, settings) => matches.createPrivateMatch(challenger, receiver, settings)
+  });
   const persistCompletedMatch = async match => {
     if (!match || match.game.status === "active" || match.historyRecorded) return;
     match.historyRecorded = true;
@@ -164,6 +173,8 @@ export async function createBoardCallServer(options = {}) {
         players: match.players,
         minutes: match.minutes,
         mode: match.mode,
+        rated: match.rated !== false,
+        source: match.source || "matchmaking",
         status: match.game.status,
         winner: match.game.winner,
         moves: match.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null })),
@@ -279,22 +290,70 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, { success: true });
       }
 
+      if (req.method === "PATCH" && url.pathname === "/api/account/preferences") {
+        const user = await authenticated();
+        return sendJSON(res, 200, await accounts.updatePreferences(user.id, await readJSON(req)));
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/social") {
+        return sendJSON(res, 200, await social.overview((await authenticated()).id));
+      }
+
       if (req.method === "GET" && url.pathname === "/api/friends") {
         const user = await authenticated();
-        return sendJSON(res, 200, await accounts.listFriends(user.id));
+        const overview = await social.overview(user.id);
+        return sendJSON(res, 200, { friends: overview.friends, onlineCount: overview.onlineCount });
       }
 
       if (req.method === "POST" && url.pathname === "/api/friends") {
         takeRateLimit(rateKey, 30, 15 * 60 * 1000);
         const user = await authenticated();
         const { username } = await readJSON(req);
-        return sendJSON(res, 200, await accounts.addFriend(user.id, username));
+        return sendJSON(res, 202, await social.sendFriendRequest(user.id, username));
       }
 
       const friendRoute = /^\/api\/friends\/([0-9a-f-]+)$/.exec(url.pathname);
       if (req.method === "DELETE" && friendRoute) {
         const user = await authenticated();
-        return sendJSON(res, 200, await accounts.removeFriend(user.id, friendRoute[1]));
+        return sendJSON(res, 200, await social.removeFriend(user.id, friendRoute[1]));
+      }
+
+      const friendRequestRoute = /^\/api\/friend-requests\/([0-9a-f-]+)\/(accept|decline|block)$/.exec(url.pathname);
+      if (req.method === "POST" && friendRequestRoute) {
+        const user = await authenticated();
+        return sendJSON(res, 200, await social.respondFriendRequest(user.id, friendRequestRoute[1], friendRequestRoute[2]));
+      }
+
+      const blockRoute = /^\/api\/users\/([0-9a-f-]+)\/block$/.exec(url.pathname);
+      if (req.method === "POST" && blockRoute) {
+        return sendJSON(res, 200, await social.blockUser((await authenticated()).id, blockRoute[1]));
+      }
+
+      const unblockRoute = /^\/api\/blocked-users\/([0-9a-f-]+)$/.exec(url.pathname);
+      if (req.method === "DELETE" && unblockRoute) {
+        return sendJSON(res, 200, await social.unblockUser((await authenticated()).id, unblockRoute[1]));
+      }
+
+      if (req.method === "PATCH" && url.pathname === "/api/notifications/read") {
+        const user = await authenticated();
+        const { id = null } = await readJSON(req);
+        return sendJSON(res, 200, await social.markNotificationsRead(user.id, id));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/challenges") {
+        const user = await authenticated();
+        const { friendId, ...settings } = await readJSON(req);
+        return sendJSON(res, 201, await social.createChallenge(user.id, friendId, settings));
+      }
+
+      const challengeRoute = /^\/api\/challenges\/([0-9a-f-]+)\/(accept|decline|cancel)$/.exec(url.pathname);
+      if (req.method === "POST" && challengeRoute) {
+        const user = await authenticated();
+        const [, challengeId, action] = challengeRoute;
+        const result = action === "cancel"
+          ? await social.cancelChallenge(user.id, challengeId)
+          : await social.respondChallenge(user.id, challengeId, action);
+        return sendJSON(res, 200, result);
       }
 
       if (req.method === "GET" && url.pathname === "/api/games") {
@@ -306,6 +365,21 @@ export async function createBoardCallServer(options = {}) {
       if (req.method === "GET" && savedGameRoute) {
         const user = await authenticated();
         return sendJSON(res, 200, { game: await accounts.getGame(user.id, savedGameRoute[1]) });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/practice-games") {
+        const user = await authenticated();
+        return sendJSON(res, 200, await accounts.listPracticeGames(user.id, url.searchParams.get("limit")));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/practice-games") {
+        const user = await authenticated();
+        return sendJSON(res, 201, await accounts.recordPracticeGame(user.id, await readJSON(req)));
+      }
+
+      const practiceGameRoute = /^\/api\/practice-games\/([0-9a-f-]+)$/.exec(url.pathname);
+      if (req.method === "GET" && practiceGameRoute) {
+        return sendJSON(res, 200, await accounts.getPracticeGame((await authenticated()).id, practiceGameRoute[1]));
       }
 
       if (req.method === "POST" && url.pathname === "/api/matchmaking/join") {
@@ -425,9 +499,15 @@ export async function createBoardCallServer(options = {}) {
     authenticateRequest: async request => accounts.session(parseCookies(request.headers.cookie).bc_session || ""),
     originAllowed: sameOriginRequest,
     persistCompletedMatch,
-    rtcConfigForUser
+    rtcConfigForUser,
+    social
   });
+  social.setPublisher(realtime.publishSocial);
+  const challengeExpiryTimer = setInterval(() => { void social.expireChallenges().catch(error => console.error("Challenge expiry failed", error)); }, 1000);
+  challengeExpiryTimer.unref?.();
+  server.once("close", () => clearInterval(challengeExpiryTimer));
   server.realtime = realtime;
+  server.social = social;
 
   return server;
 }

@@ -1,6 +1,6 @@
 # BoardCall
 
-BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, remembered sessions, password recovery, profile pictures, premoves, move sounds, and game review.
+BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, real-time friends/challenges, engine-powered Practice games, synced multi-premoves, move sounds, and game review.
 
 ## Does this need Node hosting?
 
@@ -63,7 +63,19 @@ The public `/api/rtc-config` response is authentication-protected. TURN session 
 
 ## Friends
 
-Every account starts with zero friends. The browser loads the signed-in user's real friend list from the server, and a player appears only after the user adds that registered account by its exact username. Friend records are stored with the account data under `DATA_DIR`; no demo profiles are inserted. Adding a friend is one-way, so it does not automatically change the other player's list. Users can remove a friend at any time.
+Every account starts with zero friends. Adding a registered username creates a pending request; the friendship becomes mutual only when the receiver accepts it. Requests, acceptance, removal, blocks, saved notifications, real online presence, and 60-second challenges are synchronized through the authenticated account WebSocket and stored under `DATA_DIR`. Blocking removes the friendship and pending interactions; unblocking never recreates a friendship automatically.
+
+Friend challenges support Chat Only or Call Mode, 1/3/5/10/custom time, rated or casual play, and the challenger's random/White/Black color preference. Both users are validated as online friends who are not already in a game. Accepting creates one private server-authoritative match; casual results do not change ratings.
+
+## Practice
+
+`/practice` replaces the old empty Classes page, and `/classes` redirects to it. Six bot profiles use different search depths and engine-evaluated candidate pools in `practice-worker.js`; lower levels select from a wider set of evaluated moves while advanced levels search deeper. Engine calculation runs off the UI thread.
+
+Practice supports no timer or 1/3/5/10/custom minutes, random/White/Black color, legal-move markers, undo, promotion, castling, en passant, resign, rematch, and the existing Game Review. Practice records are stored separately under `practiceGames` and never enter ranked history or change online rating. Ranked matchmaking remains real-account-only.
+
+## Premoves
+
+The Gameplay settings page stores the Premove On/Off preference on the account, so it follows the user across refreshes and devices. When enabled, the browser can queue up to five private premoves. Each executes at most once after a new opponent move, is revalidated against the authoritative position, and clears the remaining queue if it becomes illegal. Promotion choice is stored with the queued move. Escape and the visible **Clear premoves** control cancel the queue.
 
 ## Deploy the GitHub repository on Render
 
@@ -164,7 +176,7 @@ Then verify on desktop and mobile:
 - immediate signup and username setup without email verification;
 - correct, wrong, and expired password reset/change codes;
 - avatar upload in profile, lobby, board, result, friends, chat, and call views;
-- legal and cancelled premoves, including promotion and en passant;
+- Premove On/Off persistence, a five-move queue, one execution per opponent turn, illegal-queue clearing, promotion, castling, and en passant;
 - move/capture/check/checkmate/start/end sounds and the sound toggle;
 - two signed-in accounts can match, exchange legal moves and chat, and see the same clocks/result;
 - two independent sessions receive moves over WebSocket immediately, duplicate/stale move IDs are rejected, and reconnect restores the authoritative revision;
@@ -174,5 +186,7 @@ Then verify on desktop and mobile:
 - production Call Mode works PC-to-PC, iPhone-to-PC, PC-to-iPhone, and mobile-to-mobile across Wi-Fi and mobile data with a TURN relay candidate;
 - a lone signed-in account remains waiting without receiving a bot opponent;
 - a new account displays no recent games, a completed match appears once for both participants with the correct result, and only participants can open its saved moves;
-- a new account displays zero friends, adding an existing username creates one durable entry, and removing it restores the empty state;
+- a new account displays zero friends; request/accept/decline/remove/block/unblock update both accounts, persist offline notifications, and synchronize without refresh;
+- online friends can send, cancel, decline, expire, and accept configured challenges; accepted Call Mode and Chat Only games open the same private match for both players;
+- all six Practice bots return legal engine moves, no-timer and timed games start, undo/rematch/resign work, `/classes` redirects, and Practice history never changes ranked rating;
 - timers, friends, connection-quality status, ratings, username setup, and game review.

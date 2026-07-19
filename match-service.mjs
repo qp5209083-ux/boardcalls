@@ -55,6 +55,37 @@ export class MatchService {
     return id ? this.matches.get(id) || null : null;
   }
 
+  createPrivateMatch(challenger, receiver, input = {}) {
+    if (!challenger?.id || !receiver?.id || challenger.id === receiver.id) {
+      throw matchError(400, "Private match players are invalid.", "INVALID_PRIVATE_MATCH_PLAYERS");
+    }
+    const settings = normalizeSettings(input);
+    if (this.activeMatchFor(challenger.id)?.game?.status === "active" || this.activeMatchFor(receiver.id)?.game?.status === "active") {
+      throw matchError(409, "One of the players is already in a game.", "PLAYER_IN_GAME");
+    }
+    this.waiting.delete(challenger.id);
+    this.waiting.delete(receiver.id);
+    const challengerProfile = playerProfile(challenger);
+    const receiverProfile = playerProfile(receiver);
+    const challengerIsWhite = input.color === "w" ? true : input.color === "b" ? false : this.random() >= .5;
+    const now = this.now();
+    const match = {
+      id: randomUUID(),
+      players: challengerIsWhite ? { w: challengerProfile, b: receiverProfile } : { w: receiverProfile, b: challengerProfile },
+      minutes: settings.minutes,
+      mode: settings.mode,
+      rated: input.rated !== false,
+      source: "challenge",
+      game: createGame(settings.minutes),
+      messages: [], drawOfferBy: null, processedMoveIds: new Map(), revision: 0,
+      createdAt: now, updatedAt: now, turnStartedAt: now
+    };
+    this.matches.set(match.id, match);
+    this.userMatches.set(challenger.id, match.id);
+    this.userMatches.set(receiver.id, match.id);
+    return match;
+  }
+
   join(user, input) {
     if (!user?.id) throw matchError(401, "Please log in to find an opponent.", "AUTH_REQUIRED");
     if (!user.username) throw matchError(409, "Choose your BoardCall username before joining matchmaking.", "USERNAME_REQUIRED");
@@ -92,6 +123,8 @@ export class MatchService {
       players: joiningIsWhite ? { w: joiningPlayer, b: candidate.user } : { w: candidate.user, b: joiningPlayer },
       minutes: settings.minutes,
       mode: settings.mode,
+      rated: true,
+      source: "matchmaking",
       game: createGame(settings.minutes),
       messages: [],
       drawOfferBy: null,
@@ -171,6 +204,8 @@ export class MatchService {
         opponent: publicOpponent(match.players[opponentColor]),
         minutes: match.minutes,
         mode: match.mode,
+        rated: match.rated !== false,
+        source: match.source || "matchmaking",
         revision: match.revision,
         timing: {
           serverNow,

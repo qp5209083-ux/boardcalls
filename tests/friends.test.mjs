@@ -55,7 +55,7 @@ async function createPlayer(app, email, username) {
   return signup.cookie;
 }
 
-test("accounts start with zero friends and only show registered players they add", async t => {
+test("friend requests are mutual, deduplicated, removable, and block-aware", async t => {
   const app = await startTestApp();
   t.after(() => app.close());
 
@@ -76,7 +76,8 @@ test("accounts start with zero friends and only show registered players they add
     body: { username: "NobodyHere" }
   });
   assert.equal(missing.response.status, 404);
-  assert.equal(missing.payload.code, "PLAYER_NOT_FOUND");
+  assert.equal(missing.payload.code, "USER_NOT_FOUND");
+  assert.equal(missing.payload.error, "User not found.");
 
   const self = await request(app, "/api/friends", {
     method: "POST",
@@ -86,31 +87,57 @@ test("accounts start with zero friends and only show registered players they add
   assert.equal(self.response.status, 409);
   assert.equal(self.payload.code, "CANNOT_ADD_SELF");
 
-  const added = await request(app, "/api/friends", {
+  const sent = await request(app, "/api/friends", {
     method: "POST",
     cookie: firstCookie,
     body: { username: "friendtwo" }
   });
-  assert.equal(added.response.status, 200);
-  assert.equal(added.payload.friends.length, 1);
-  assert.equal(added.payload.friends[0].username, "FriendTwo");
-  assert.equal(added.payload.friends[0].online, true);
-  assert.equal(added.payload.onlineCount, 1);
-  assert.equal("email" in added.payload.friends[0], false);
+  assert.equal(sent.response.status, 202);
+  assert.equal(sent.payload.friends.length, 0);
+  assert.equal(sent.payload.outgoingRequests[0].player.username, "FriendTwo");
 
   const duplicate = await request(app, "/api/friends", {
     method: "POST",
     cookie: firstCookie,
     body: { username: "FriendTwo" }
   });
-  assert.equal(duplicate.payload.friends.length, 1);
+  assert.equal(duplicate.response.status, 409);
+  assert.equal(duplicate.payload.code, "FRIEND_REQUEST_EXISTS");
+  assert.equal(duplicate.payload.error, "Friend request already sent.");
 
-  const secondStillEmpty = await request(app, "/api/friends", { cookie: secondCookie });
-  assert.deepEqual(secondStillEmpty.payload, { friends: [], onlineCount: 0 });
+  const secondOverview = await request(app, "/api/social", { cookie: secondCookie });
+  assert.equal(secondOverview.payload.incomingRequests.length, 1);
+  assert.equal(secondOverview.payload.incomingRequests[0].player.username, "FriendOne");
+  assert.equal(secondOverview.payload.notifications[0].type, "friend-request");
 
-  const removed = await request(app, `/api/friends/${added.payload.friend.id}`, {
+  const accepted = await request(app, `/api/friend-requests/${secondOverview.payload.incomingRequests[0].id}/accept`, {
+    method: "POST", cookie: secondCookie, body: {}
+  });
+  assert.equal(accepted.response.status, 200);
+  assert.equal(accepted.payload.friends[0].username, "FriendOne");
+
+  const firstFriends = await request(app, "/api/social", { cookie: firstCookie });
+  assert.equal(firstFriends.payload.friends[0].username, "FriendTwo");
+  assert.equal(firstFriends.payload.notifications.some(entry => entry.type === "friend-accepted"), true);
+  assert.equal("email" in firstFriends.payload.friends[0], false);
+
+  const removed = await request(app, `/api/friends/${firstFriends.payload.friends[0].id}`, {
     method: "DELETE",
     cookie: firstCookie
   });
-  assert.deepEqual(removed.payload, { friends: [], onlineCount: 0 });
+  assert.equal(removed.payload.friends.length, 0);
+  const removedOtherSide = await request(app, "/api/friends", { cookie: secondCookie });
+  assert.equal(removedOtherSide.payload.friends.length, 0);
+
+  await request(app, "/api/friends", { method: "POST", cookie: firstCookie, body: { username: "FriendTwo" } });
+  const requestToBlock = await request(app, "/api/social", { cookie: secondCookie });
+  const blocked = await request(app, `/api/friend-requests/${requestToBlock.payload.incomingRequests[0].id}/block`, { method: "POST", cookie: secondCookie, body: {} });
+  assert.equal(blocked.response.status, 200);
+  assert.equal(blocked.payload.blocked[0].username, "FriendOne");
+  const blockedRequest = await request(app, "/api/friends", { method: "POST", cookie: firstCookie, body: { username: "FriendTwo" } });
+  assert.equal(blockedRequest.response.status, 403);
+  assert.equal(blockedRequest.payload.error, "You cannot add this user.");
+  await request(app, `/api/blocked-users/${blocked.payload.blocked[0].id}`, { method: "DELETE", cookie: secondCookie });
+  const afterUnblock = await request(app, "/api/friends", { method: "POST", cookie: firstCookie, body: { username: "FriendTwo" } });
+  assert.equal(afterUnblock.response.status, 202);
 });

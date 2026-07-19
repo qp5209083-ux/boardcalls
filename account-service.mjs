@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, randomUUID, scrypt as scryptCallbac
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { createGame, playMove } from "./chess-engine.js";
 
 const scrypt = promisify(scryptCallback);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -31,7 +32,19 @@ export class AccountError extends Error {
 }
 
 function emptyDatabase() {
-  return { version: 3, users: [], pending: [], sessions: [], resets: [], passwordChanges: [], friendships: [], games: [] };
+  return {
+    version: 5,
+    users: [], pending: [], sessions: [], resets: [], passwordChanges: [],
+    friendships: [], friendRequests: [], blocks: [], notifications: [], challenges: [],
+    games: [], practiceGames: []
+  };
+}
+
+function userPreferences(user) {
+  return {
+    premove: user.preferences?.premove !== false,
+    maxPremoves: 5
+  };
 }
 
 function normalizeEmail(value) {
@@ -90,20 +103,8 @@ function publicUser(user) {
     rating: user.rating,
     wins: user.wins,
     losses: user.losses,
+    preferences: userPreferences(user),
     createdAt: user.createdAt
-  };
-}
-
-function publicFriend(user, database, now) {
-  const online = database.sessions.some(session =>
-    session.userId === user.id && session.expiresAt > now && session.lastSeenAt > now - 5 * 60 * 1000
-  );
-  return {
-    id: user.id,
-    username: user.username,
-    avatar: user.avatar || null,
-    rating: Number(user.rating) || 1200,
-    online
   };
 }
 
@@ -124,6 +125,8 @@ function gameForUser(record, userId, database, includeMoves = false) {
     },
     minutes: record.minutes,
     mode: record.mode,
+    rated: record.rated !== false,
+    ratingChange: Number(record.ratingChanges?.[playerColor]) || 0,
     status: record.status,
     winner: record.winner,
     result,
@@ -206,13 +209,35 @@ export class AccountStore {
     await mkdir(this.dataDir, { recursive: true });
     try {
       const saved = JSON.parse(await readFile(this.filePath, "utf8"));
+      const legacyFriendships = Array.isArray(saved.friendships) ? saved.friendships : [];
+      const seenFriendships = new Set();
+      const friendships = legacyFriendships.flatMap(friendship => {
+        const userIds = Array.isArray(friendship.userIds)
+          ? friendship.userIds.map(String).sort()
+          : [friendship.userId, friendship.friendId].filter(Boolean).map(String).sort();
+        if (userIds.length !== 2 || userIds[0] === userIds[1]) return [];
+        const key = userIds.join(":");
+        if (seenFriendships.has(key)) return [];
+        seenFriendships.add(key);
+        return [{ id: friendship.id || randomUUID(), userIds, createdAt: friendship.createdAt || Date.now() }];
+      });
       this.data = {
         ...emptyDatabase(),
         ...saved,
-        version: 3,
-        friendships: Array.isArray(saved.friendships) ? saved.friendships : [],
-        games: Array.isArray(saved.games) ? saved.games : []
+        version: 5,
+        friendships,
+        friendRequests: Array.isArray(saved.friendRequests) ? saved.friendRequests : [],
+        blocks: Array.isArray(saved.blocks) ? saved.blocks : [],
+        notifications: Array.isArray(saved.notifications) ? saved.notifications : [],
+        challenges: Array.isArray(saved.challenges) ? saved.challenges : [],
+        games: Array.isArray(saved.games) ? saved.games : [],
+        practiceGames: Array.isArray(saved.practiceGames) ? saved.practiceGames : [],
+        users: (Array.isArray(saved.users) ? saved.users : []).map(user => ({
+          ...user,
+          preferences: userPreferences(user)
+        }))
       };
+      await this.persist(this.data);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       await this.persist(this.data);
@@ -270,6 +295,7 @@ export class AccountService {
         rating: 1200,
         wins: 0,
         losses: 0,
+        preferences: { premove: true, maxPremoves: 5 },
         createdAt: now,
         updatedAt: now
       };
@@ -344,58 +370,16 @@ export class AccountService {
     });
   }
 
-  async listFriends(userId) {
-    const now = this.now();
-    return this.store.read(database => {
-      database.friendships ||= [];
-      const friendIds = database.friendships
-        .filter(friendship => friendship.userId === userId)
-        .map(friendship => friendship.friendId);
-      const friends = friendIds
-        .map(friendId => database.users.find(user => user.id === friendId))
-        .filter(user => user?.username)
-        .map(user => publicFriend(user, database, now))
-        .sort((left, right) => Number(right.online) - Number(left.online) || left.username.localeCompare(right.username));
-      return { friends, onlineCount: friends.filter(friend => friend.online).length };
-    });
-  }
-
-  async addFriend(userId, inputUsername) {
-    const username = validateUsername(inputUsername);
-    const now = this.now();
+  async updatePreferences(userId, input = {}) {
     return this.store.mutate(database => {
-      database.friendships ||= [];
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
-      const friend = database.users.find(candidate => candidate.username?.toLowerCase() === username.toLowerCase());
-      if (!friend) throw new AccountError(404, "No BoardCall player found with that username.", "PLAYER_NOT_FOUND");
-      if (friend.id === userId) throw new AccountError(409, "You cannot add yourself as a friend.", "CANNOT_ADD_SELF");
-      const exists = database.friendships.some(friendship => friendship.userId === userId && friendship.friendId === friend.id);
-      if (!exists) database.friendships.push({ id: randomUUID(), userId, friendId: friend.id, createdAt: now });
-      const friends = database.friendships
-        .filter(friendship => friendship.userId === userId)
-        .map(friendship => database.users.find(candidate => candidate.id === friendship.friendId))
-        .filter(candidate => candidate?.username)
-        .map(candidate => publicFriend(candidate, database, now))
-        .sort((left, right) => Number(right.online) - Number(left.online) || left.username.localeCompare(right.username));
-      return { friend: publicFriend(friend, database, now), friends, onlineCount: friends.filter(candidate => candidate.online).length };
-    });
-  }
-
-  async removeFriend(userId, friendId) {
-    const now = this.now();
-    return this.store.mutate(database => {
-      database.friendships ||= [];
-      const before = database.friendships.length;
-      database.friendships = database.friendships.filter(friendship => !(friendship.userId === userId && friendship.friendId === friendId));
-      if (database.friendships.length === before) throw new AccountError(404, "Friend not found.", "FRIEND_NOT_FOUND");
-      const friends = database.friendships
-        .filter(friendship => friendship.userId === userId)
-        .map(friendship => database.users.find(candidate => candidate.id === friendship.friendId))
-        .filter(candidate => candidate?.username)
-        .map(candidate => publicFriend(candidate, database, now))
-        .sort((left, right) => Number(right.online) - Number(left.online) || left.username.localeCompare(right.username));
-      return { friends, onlineCount: friends.filter(friend => friend.online).length };
+      user.preferences = {
+        ...userPreferences(user),
+        ...(typeof input.premove === "boolean" ? { premove: input.premove } : {})
+      };
+      user.updatedAt = this.now();
+      return { user: publicUser(user) };
     });
   }
 
@@ -423,6 +407,8 @@ export class AccountService {
         },
         minutes: Number(input.minutes) || 5,
         mode: input.mode === "call" ? "call" : "chat",
+        rated: input.rated !== false,
+        source: input.source === "challenge" ? "challenge" : "matchmaking",
         status: String(input.status),
         winner: input.winner === "w" || input.winner === "b" ? input.winner : null,
         moves,
@@ -433,6 +419,17 @@ export class AccountService {
         createdAt: Number(input.createdAt) || now,
         completedAt: Number(input.completedAt) || now
       };
+      record.ratingChanges = { w: 0, b: 0 };
+      if (record.rated) {
+        const whiteRating = Number(white.rating) || 1200;
+        const blackRating = Number(black.rating) || 1200;
+        const whiteScore = record.winner === "w" ? 1 : record.winner === "b" ? 0 : .5;
+        const expectedWhite = 1 / (1 + 10 ** ((blackRating - whiteRating) / 400));
+        const whiteChange = Math.round(24 * (whiteScore - expectedWhite));
+        record.ratingChanges = { w: whiteChange, b: -whiteChange };
+        white.rating = Math.max(100, whiteRating + whiteChange);
+        black.rating = Math.max(100, blackRating - whiteChange);
+      }
       database.games.push(record);
       database.games.sort((left, right) => right.completedAt - left.completedAt);
       database.games = database.games.slice(0, 1000);
@@ -445,6 +442,72 @@ export class AccountService {
         loser.updatedAt = record.completedAt;
       }
       return { recorded: true };
+    });
+  }
+
+  async recordPracticeGame(userId, input = {}) {
+    const bot = input.bot || {};
+    const color = input.playerColor === "b" ? "b" : "w";
+    const moves = Array.isArray(input.moves) ? input.moves.slice(0, 1000) : [];
+    const minutes = input.noTimer ? 60 : Math.max(1, Math.min(60, Number(input.minutes) || 5));
+    const replay = createGame(minutes);
+    for (const move of moves) {
+      if (!playMove(replay, move)) throw new AccountError(400, "Practice game contains an illegal move.", "INVALID_PRACTICE_GAME");
+    }
+    replay.status = ["active", "checkmate", "stalemate", "draw", "resigned", "timeout"].includes(input.status)
+      ? input.status : replay.status;
+    replay.winner = input.winner === "w" || input.winner === "b" ? input.winner : null;
+    const now = this.now();
+    return this.store.mutate(database => {
+      const user = database.users.find(candidate => candidate.id === userId);
+      if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+      database.practiceGames ||= [];
+      const existing = input.id && database.practiceGames.find(game => game.id === input.id && game.userId === userId);
+      if (existing) return { game: existing };
+      const record = {
+        id: input.id || randomUUID(), userId, playerColor: color,
+        bot: {
+          id: String(bot.id || "club"), name: String(bot.name || "Club Bot").slice(0, 40),
+          level: String(bot.level || "Intermediate").slice(0, 30), elo: String(bot.elo || "1200").slice(0, 12)
+        },
+        minutes: input.noTimer ? null : minutes,
+        noTimer: Boolean(input.noTimer),
+        assistance: {
+          showLegal: input.assistance?.showLegal !== false,
+          allowUndo: input.assistance?.allowUndo !== false,
+          coachHints: Boolean(input.assistance?.coachHints)
+        },
+        status: replay.status,
+        winner: replay.winner,
+        moves: replay.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null })),
+        clocks: structuredClone(input.clocks || replay.clocks),
+        createdAt: Number(input.createdAt) || now,
+        completedAt: Number(input.completedAt) || now
+      };
+      database.practiceGames.unshift(record);
+      database.practiceGames = database.practiceGames.slice(0, 500);
+      return { game: structuredClone(record) };
+    });
+  }
+
+  async listPracticeGames(userId, limit = 20) {
+    return this.store.read(database => ({
+      games: (database.practiceGames || []).filter(game => game.userId === userId)
+        .slice(0, Math.max(1, Math.min(100, Number(limit) || 20)))
+        .map(game => ({
+          id: game.id, bot: game.bot, playerColor: game.playerColor, minutes: game.minutes,
+          noTimer: game.noTimer, status: game.status, winner: game.winner,
+          result: game.winner == null ? "draw" : game.winner === game.playerColor ? "win" : "loss",
+          moveCount: Math.ceil(game.moves.length / 2), completedAt: game.completedAt
+        }))
+    }));
+  }
+
+  async getPracticeGame(userId, gameId) {
+    return this.store.read(database => {
+      const game = (database.practiceGames || []).find(candidate => candidate.id === gameId && candidate.userId === userId);
+      if (!game) throw new AccountError(404, "Practice game not found.", "PRACTICE_GAME_NOT_FOUND");
+      return { game: structuredClone(game) };
     });
   }
 

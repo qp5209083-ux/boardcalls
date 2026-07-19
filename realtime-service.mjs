@@ -66,9 +66,11 @@ export function createRealtimeService({
   authenticateRequest,
   originAllowed,
   persistCompletedMatch,
-  rtcConfigForUser
+  rtcConfigForUser,
+  social = null
 }) {
   const socketsByMatch = new Map();
+  const socialSocketsByUser = new Map();
   const websocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
 
   const roomFor = matchId => {
@@ -110,6 +112,24 @@ export function createRealtimeService({
     if (match.game.status !== "active") {
       for (const socket of socketsByMatch.get(match.id) || []) {
         send(socket, { type: "call-ended", reason: "match-complete" });
+      }
+    }
+  };
+
+  const isOnline = userId => [...(socialSocketsByUser.get(userId) || [])].some(socket => socket.readyState === WebSocket.OPEN);
+
+  const broadcastSocialPresence = userId => {
+    for (const sockets of socialSocketsByUser.values()) {
+      for (const socket of sockets) send(socket, { type: "presence", userId, online: isOnline(userId) });
+    }
+  };
+
+  const publishSocial = async (userIds, event = { type: "social-updated" }) => {
+    for (const userId of new Set((userIds || []).filter(Boolean))) {
+      let overview = null;
+      try { overview = social ? await social.overview(userId) : null; } catch {}
+      for (const socket of socialSocketsByUser.get(userId) || []) {
+        send(socket, { type: "social-update", event, overview });
       }
     }
   };
@@ -194,7 +214,36 @@ export function createRealtimeService({
     }
   };
 
-  websocketServer.on("connection", (socket, request, context) => {
+  websocketServer.on("connection", async (socket, request, context) => {
+    if (context.kind === "social") {
+      socket.user = context.user;
+      socket.channel = "social";
+      socket.isAlive = true;
+      let sockets = socialSocketsByUser.get(socket.user.id);
+      if (!sockets) {
+        sockets = new Set();
+        socialSocketsByUser.set(socket.user.id, sockets);
+      }
+      sockets.add(socket);
+      let overview = null;
+      try { overview = social ? await social.overview(socket.user.id) : null; } catch {}
+      send(socket, { type: "social-ready", overview, serverNow: Date.now() });
+      broadcastSocialPresence(socket.user.id);
+      socket.on("pong", () => { socket.isAlive = true; });
+      socket.on("message", raw => {
+        let message;
+        try { message = JSON.parse(raw.toString()); } catch { return; }
+        socket.isAlive = true;
+        if (message?.type === "ping") send(socket, { type: "pong", sentAt: Number(message.sentAt) || 0, serverNow: Date.now() });
+      });
+      socket.on("close", () => {
+        const current = socialSocketsByUser.get(socket.user.id);
+        current?.delete(socket);
+        if (!current?.size) socialSocketsByUser.delete(socket.user.id);
+        broadcastSocialPresence(socket.user.id);
+      });
+      return;
+    }
     socket.user = context.user;
     socket.matchId = context.match.id;
     socket.isAlive = true;
@@ -236,15 +285,21 @@ export function createRealtimeService({
   const upgradeHandler = async (request, socket, head) => {
     let url;
     try { url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`); } catch { return closeUpgrade(socket, 403, "Invalid WebSocket URL."); }
-    if (url.pathname !== "/api/realtime") return closeUpgrade(socket, 403, "Unknown WebSocket endpoint.");
+    if (!["/api/realtime", "/api/social-realtime"].includes(url.pathname)) return closeUpgrade(socket, 403, "Unknown WebSocket endpoint.");
     if (!originAllowed(request)) return closeUpgrade(socket, 403, "Cross-origin WebSocket blocked.");
 
     try {
       const user = await authenticateRequest(request);
       if (!user) return closeUpgrade(socket, 401, "Please log in to continue.");
+      if (url.pathname === "/api/social-realtime") {
+        websocketServer.handleUpgrade(request, socket, head, upgraded => {
+          websocketServer.emit("connection", upgraded, request, { kind: "social", user });
+        });
+        return;
+      }
       const match = matches.getForUser(url.searchParams.get("matchId"), user.id);
       websocketServer.handleUpgrade(request, socket, head, upgraded => {
-        websocketServer.emit("connection", upgraded, request, { user, match });
+        websocketServer.emit("connection", upgraded, request, { kind: "match", user, match });
       });
     } catch (error) {
       closeUpgrade(socket, error?.status === 401 ? 401 : 403, error?.message || "Match access denied.");
@@ -290,5 +345,5 @@ export function createRealtimeService({
   };
   server.once("close", close);
 
-  return { broadcastMatch, close, websocketServer };
+  return { broadcastMatch, publishSocial, isOnline, close, websocketServer };
 }

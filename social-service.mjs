@@ -1,0 +1,333 @@
+import { randomUUID } from "node:crypto";
+import { AccountError } from "./account-service.mjs";
+
+const CHALLENGE_TTL_MS = 60_000;
+
+function ensure(database) {
+  database.friendships ||= [];
+  database.friendRequests ||= [];
+  database.blocks ||= [];
+  database.notifications ||= [];
+  database.challenges ||= [];
+}
+
+function pair(left, right) {
+  return [String(left), String(right)].sort();
+}
+
+function hasPair(record, left, right) {
+  const expected = pair(left, right);
+  const actual = Array.isArray(record.userIds) ? [...record.userIds].sort() : [];
+  return actual[0] === expected[0] && actual[1] === expected[1];
+}
+
+function isBlocked(database, left, right) {
+  return database.blocks.some(block =>
+    (block.blockerId === left && block.blockedId === right)
+    || (block.blockerId === right && block.blockedId === left)
+  );
+}
+
+function publicPlayer(user, isOnline, inGame = false) {
+  return {
+    id: user.id,
+    username: user.username,
+    avatar: user.avatar || null,
+    rating: Number(user.rating) || 1200,
+    online: Boolean(isOnline(user.id)),
+    inGame: Boolean(inGame)
+  };
+}
+
+function notification(database, userId, type, message, actor = null, entityId = null, data = {}) {
+  const entry = {
+    id: randomUUID(), userId, type, message, actorId: actor?.id || null,
+    actor: actor ? { id: actor.id, username: actor.username, avatar: actor.avatar || null, rating: Number(actor.rating) || 1200 } : null,
+    entityId, data, read: false, createdAt: Date.now()
+  };
+  database.notifications.unshift(entry);
+  database.notifications = database.notifications.slice(0, 2000);
+  return entry;
+}
+
+function normalizeChallengeSettings(input = {}) {
+  const minutes = Number(input.minutes);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) {
+    throw new AccountError(400, "Choose a time control between 1 and 60 minutes.", "INVALID_TIME_CONTROL");
+  }
+  return {
+    minutes,
+    mode: input.mode === "call" ? "call" : "chat",
+    rated: input.rated !== false,
+    color: ["w", "b"].includes(input.color) ? input.color : "random"
+  };
+}
+
+export class SocialService {
+  constructor({ store, isOnline = () => false, activeMatchFor = () => null, createPrivateMatch = null, now = () => Date.now(), publish = async () => {} }) {
+    this.store = store;
+    this.isOnline = isOnline;
+    this.activeMatchFor = activeMatchFor;
+    this.createPrivateMatch = createPrivateMatch;
+    this.now = now;
+    this.publish = publish;
+  }
+
+  setPublisher(publish) {
+    this.publish = publish || (async () => {});
+  }
+
+  async overview(userId) {
+    return this.store.read(database => {
+      ensure(database);
+      const user = database.users.find(candidate => candidate.id === userId);
+      if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+      const friendIds = database.friendships.filter(friendship => friendship.userIds?.includes(userId))
+        .map(friendship => friendship.userIds.find(id => id !== userId));
+      const friends = friendIds.map(id => database.users.find(candidate => candidate.id === id)).filter(candidate => candidate?.username)
+        .map(candidate => publicPlayer(candidate, this.isOnline, this.activeMatchFor(candidate.id)?.game?.status === "active"))
+        .sort((left, right) => Number(right.online) - Number(left.online) || left.username.localeCompare(right.username));
+      const requestView = request => {
+        const otherId = request.fromUserId === userId ? request.toUserId : request.fromUserId;
+        const other = database.users.find(candidate => candidate.id === otherId);
+        return other ? { id: request.id, createdAt: request.createdAt, player: publicPlayer(other, this.isOnline) } : null;
+      };
+      const incomingRequests = database.friendRequests.filter(request => request.toUserId === userId && request.status === "pending").map(requestView).filter(Boolean);
+      const outgoingRequests = database.friendRequests.filter(request => request.fromUserId === userId && request.status === "pending").map(requestView).filter(Boolean);
+      const blocked = database.blocks.filter(block => block.blockerId === userId).map(block => {
+        const player = database.users.find(candidate => candidate.id === block.blockedId);
+        return player ? { ...publicPlayer(player, () => false), blockedAt: block.createdAt } : null;
+      }).filter(Boolean);
+      const challenges = database.challenges.filter(challenge =>
+        challenge.status === "pending" && (challenge.fromUserId === userId || challenge.toUserId === userId)
+      ).map(challenge => {
+        const otherId = challenge.fromUserId === userId ? challenge.toUserId : challenge.fromUserId;
+        const other = database.users.find(candidate => candidate.id === otherId);
+        return {
+          id: challenge.id, direction: challenge.fromUserId === userId ? "outgoing" : "incoming",
+          player: other ? publicPlayer(other, this.isOnline) : null,
+          settings: structuredClone(challenge.settings), status: challenge.status,
+          createdAt: challenge.createdAt, expiresAt: challenge.expiresAt
+        };
+      });
+      const notifications = database.notifications.filter(entry => entry.userId === userId).slice(0, 50);
+      return {
+        friends, onlineCount: friends.filter(friend => friend.online).length,
+        incomingRequests, outgoingRequests, blocked, challenges,
+        notifications, unreadCount: notifications.filter(entry => !entry.read).length
+      };
+    });
+  }
+
+  async sendFriendRequest(userId, inputUsername) {
+    const username = String(inputUsername || "").trim().toLowerCase();
+    const now = this.now();
+    const result = await this.store.mutate(database => {
+      ensure(database);
+      const sender = database.users.find(candidate => candidate.id === userId);
+      const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);
+      if (!target) throw new AccountError(404, "User not found.", "USER_NOT_FOUND");
+      if (target.id === userId) throw new AccountError(409, "You cannot add yourself.", "CANNOT_ADD_SELF");
+      if (isBlocked(database, userId, target.id)) throw new AccountError(403, "You cannot add this user.", "FRIEND_INTERACTION_BLOCKED");
+      if (database.friendships.some(friendship => hasPair(friendship, userId, target.id))) {
+        throw new AccountError(409, "You are already friends.", "ALREADY_FRIENDS");
+      }
+      if (database.friendRequests.some(request => request.fromUserId === userId && request.toUserId === target.id && request.status === "pending")) {
+        throw new AccountError(409, "Friend request already sent.", "FRIEND_REQUEST_EXISTS");
+      }
+      if (database.friendRequests.some(request => request.fromUserId === target.id && request.toUserId === userId && request.status === "pending")) {
+        throw new AccountError(409, "This player already sent you a friend request.", "INCOMING_FRIEND_REQUEST_EXISTS");
+      }
+      const request = { id: randomUUID(), fromUserId: userId, toUserId: target.id, status: "pending", createdAt: now, updatedAt: now };
+      database.friendRequests.push(request);
+      notification(database, target.id, "friend-request", `${sender.username} sent you a friend request.`, sender, request.id);
+      return { request, targetId: target.id };
+    });
+    await this.publish([userId, result.targetId], { type: "friend-request", requestId: result.request.id });
+    return this.overview(userId);
+  }
+
+  async respondFriendRequest(userId, requestId, action) {
+    if (!['accept', 'decline', 'block'].includes(action)) throw new AccountError(400, "Choose a valid friend request action.", "INVALID_FRIEND_ACTION");
+    if (action === "block") {
+      const request = await this.store.read(database => (database.friendRequests || []).find(candidate => candidate.id === requestId && candidate.toUserId === userId));
+      if (!request) throw new AccountError(404, "Friend request not found.", "FRIEND_REQUEST_NOT_FOUND");
+      return this.blockUser(userId, request.fromUserId);
+    }
+    const now = this.now();
+    const result = await this.store.mutate(database => {
+      ensure(database);
+      const request = database.friendRequests.find(candidate => candidate.id === requestId && candidate.toUserId === userId && candidate.status === "pending");
+      if (!request) throw new AccountError(404, "Friend request not found.", "FRIEND_REQUEST_NOT_FOUND");
+      const sender = database.users.find(candidate => candidate.id === request.fromUserId);
+      const receiver = database.users.find(candidate => candidate.id === userId);
+      if (isBlocked(database, userId, request.fromUserId)) throw new AccountError(403, "You cannot interact with this user.", "INTERACTION_BLOCKED");
+      request.status = action === "accept" ? "accepted" : "declined";
+      request.updatedAt = now;
+      if (action === "accept" && !database.friendships.some(friendship => hasPair(friendship, userId, request.fromUserId))) {
+        database.friendships.push({ id: randomUUID(), userIds: pair(userId, request.fromUserId), createdAt: now });
+        notification(database, request.fromUserId, "friend-accepted", `${receiver.username} accepted your friend request.`, receiver, request.id);
+      } else if (action === "decline") {
+        notification(database, request.fromUserId, "friend-declined", `${receiver.username} declined your friend request.`, receiver, request.id);
+      }
+      return { otherId: sender.id };
+    });
+    await this.publish([userId, result.otherId], { type: `friend-request-${action}`, requestId });
+    return this.overview(userId);
+  }
+
+  async removeFriend(userId, friendId) {
+    const result = await this.store.mutate(database => {
+      ensure(database);
+      const before = database.friendships.length;
+      database.friendships = database.friendships.filter(friendship => !hasPair(friendship, userId, friendId));
+      if (database.friendships.length === before) throw new AccountError(404, "Friend not found.", "FRIEND_NOT_FOUND");
+      return { otherId: friendId };
+    });
+    await this.publish([userId, result.otherId], { type: "friend-removed" });
+    return this.overview(userId);
+  }
+
+  async blockUser(userId, blockedId) {
+    const now = this.now();
+    const result = await this.store.mutate(database => {
+      ensure(database);
+      const target = database.users.find(candidate => candidate.id === blockedId);
+      if (!target || blockedId === userId) throw new AccountError(404, "User not found.", "USER_NOT_FOUND");
+      if (!database.blocks.some(block => block.blockerId === userId && block.blockedId === blockedId)) {
+        database.blocks.push({ id: randomUUID(), blockerId: userId, blockedId, createdAt: now });
+      }
+      database.friendships = database.friendships.filter(friendship => !hasPair(friendship, userId, blockedId));
+      database.friendRequests = database.friendRequests.map(request =>
+        [request.fromUserId, request.toUserId].includes(userId) && [request.fromUserId, request.toUserId].includes(blockedId) && request.status === "pending"
+          ? { ...request, status: "cancelled", updatedAt: now } : request
+      );
+      database.challenges = database.challenges.map(challenge =>
+        [challenge.fromUserId, challenge.toUserId].includes(userId) && [challenge.fromUserId, challenge.toUserId].includes(blockedId) && challenge.status === "pending"
+          ? { ...challenge, status: "cancelled", updatedAt: now } : challenge
+      );
+      return { otherId: blockedId };
+    });
+    await this.publish([userId, result.otherId], { type: "user-blocked" });
+    return this.overview(userId);
+  }
+
+  async unblockUser(userId, blockedId) {
+    await this.store.mutate(database => {
+      ensure(database);
+      const before = database.blocks.length;
+      database.blocks = database.blocks.filter(block => !(block.blockerId === userId && block.blockedId === blockedId));
+      if (before === database.blocks.length) throw new AccountError(404, "Blocked user not found.", "BLOCK_NOT_FOUND");
+    });
+    await this.publish([userId], { type: "user-unblocked" });
+    return this.overview(userId);
+  }
+
+  async markNotificationsRead(userId, notificationId = null) {
+    await this.store.mutate(database => {
+      ensure(database);
+      for (const entry of database.notifications) {
+        if (entry.userId === userId && (!notificationId || entry.id === notificationId)) entry.read = true;
+      }
+    });
+    await this.publish([userId], { type: "notifications-read" });
+    return this.overview(userId);
+  }
+
+  async createChallenge(userId, friendId, inputSettings) {
+    const settings = normalizeChallengeSettings(inputSettings);
+    const now = this.now();
+    const result = await this.store.mutate(database => {
+      ensure(database);
+      const challenger = database.users.find(candidate => candidate.id === userId);
+      const target = database.users.find(candidate => candidate.id === friendId);
+      if (!target || !database.friendships.some(friendship => hasPair(friendship, userId, friendId))) {
+        throw new AccountError(403, "You can only challenge a friend.", "CHALLENGE_FRIEND_REQUIRED");
+      }
+      if (isBlocked(database, userId, friendId)) throw new AccountError(403, "You cannot interact with this user.", "INTERACTION_BLOCKED");
+      if (!this.isOnline(friendId)) throw new AccountError(409, "This friend is offline.", "FRIEND_OFFLINE");
+      if (this.activeMatchFor(userId)?.game?.status === "active") throw new AccountError(409, "You are already in a game.", "CHALLENGER_IN_GAME");
+      if (this.activeMatchFor(friendId)?.game?.status === "active") throw new AccountError(409, "This friend is already in a game.", "FRIEND_IN_GAME");
+      if (database.challenges.some(challenge => challenge.fromUserId === userId && challenge.toUserId === friendId && challenge.status === "pending" && challenge.expiresAt > now)) {
+        throw new AccountError(409, "A challenge is already pending.", "CHALLENGE_PENDING");
+      }
+      const challenge = { id: randomUUID(), fromUserId: userId, toUserId: friendId, settings, status: "pending", createdAt: now, updatedAt: now, expiresAt: now + CHALLENGE_TTL_MS, matchId: null };
+      database.challenges.push(challenge);
+      notification(database, friendId, "challenge", `${challenger.username} challenged you to a game.`, challenger, challenge.id, settings);
+      return { challenge, otherId: friendId };
+    });
+    await this.publish([userId, result.otherId], { type: "challenge-created", challengeId: result.challenge.id });
+    return this.overview(userId);
+  }
+
+  async respondChallenge(userId, challengeId, action) {
+    if (!['accept', 'decline'].includes(action)) throw new AccountError(400, "Choose a valid challenge response.", "INVALID_CHALLENGE_ACTION");
+    const now = this.now();
+    const result = await this.store.mutate(database => {
+      ensure(database);
+      const challenge = database.challenges.find(candidate => candidate.id === challengeId && candidate.toUserId === userId && candidate.status === "pending");
+      if (!challenge) throw new AccountError(404, "Challenge not found.", "CHALLENGE_NOT_FOUND");
+      const challenger = database.users.find(candidate => candidate.id === challenge.fromUserId);
+      const receiver = database.users.find(candidate => candidate.id === userId);
+      if (challenge.expiresAt <= now) {
+        challenge.status = "expired";
+        throw new AccountError(410, "This challenge expired.", "CHALLENGE_EXPIRED");
+      }
+      if (isBlocked(database, userId, challenger.id) || !database.friendships.some(friendship => hasPair(friendship, userId, challenger.id))) {
+        challenge.status = "cancelled";
+        throw new AccountError(403, "You cannot interact with this user.", "INTERACTION_BLOCKED");
+      }
+      if (action === "decline") {
+        challenge.status = "declined";
+        challenge.updatedAt = now;
+        notification(database, challenger.id, "challenge-declined", `${receiver.username} declined your challenge.`, receiver, challenge.id);
+        return { otherId: challenger.id, match: null };
+      }
+      if (this.activeMatchFor(userId)?.game?.status === "active" || this.activeMatchFor(challenger.id)?.game?.status === "active") {
+        throw new AccountError(409, "One of the players is already in a game.", "PLAYER_IN_GAME");
+      }
+      if (typeof this.createPrivateMatch !== "function") throw new AccountError(503, "Private games are temporarily unavailable.", "PRIVATE_MATCH_UNAVAILABLE");
+      const match = this.createPrivateMatch(challenger, receiver, challenge.settings);
+      challenge.status = "accepted";
+      challenge.updatedAt = now;
+      challenge.matchId = match.id;
+      notification(database, challenger.id, "challenge-accepted", `${receiver.username} accepted your challenge.`, receiver, challenge.id, { matchId: match.id });
+      return { otherId: challenger.id, match };
+    });
+    await this.publish([userId, result.otherId], { type: action === "accept" ? "challenge-accepted" : "challenge-declined", challengeId, matchId: result.match?.id || null });
+    return { social: await this.overview(userId), match: result.match ? result.match.id : null };
+  }
+
+  async cancelChallenge(userId, challengeId) {
+    const now = this.now();
+    const result = await this.store.mutate(database => {
+      ensure(database);
+      const challenge = database.challenges.find(candidate => candidate.id === challengeId && candidate.fromUserId === userId && candidate.status === "pending");
+      if (!challenge) throw new AccountError(404, "Challenge not found.", "CHALLENGE_NOT_FOUND");
+      challenge.status = "cancelled";
+      challenge.updatedAt = now;
+      return { otherId: challenge.toUserId };
+    });
+    await this.publish([userId, result.otherId], { type: "challenge-cancelled", challengeId });
+    return this.overview(userId);
+  }
+
+  async expireChallenges() {
+    const now = this.now();
+    const affected = await this.store.mutate(database => {
+      ensure(database);
+      const userIds = new Set();
+      for (const challenge of database.challenges) {
+        if (challenge.status !== "pending" || challenge.expiresAt > now) continue;
+        challenge.status = "expired";
+        challenge.updatedAt = now;
+        userIds.add(challenge.fromUserId);
+        userIds.add(challenge.toUserId);
+        notification(database, challenge.fromUserId, "challenge-expired", "Your challenge expired.", null, challenge.id);
+      }
+      return [...userIds];
+    });
+    if (affected.length) await this.publish(affected, { type: "challenge-expired" });
+    return affected.length;
+  }
+}
