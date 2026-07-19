@@ -17,9 +17,7 @@ const MAX_AVATAR_BYTES = 350_000;
 export const ACCOUNT_ERRORS = {
   accountExists: "An account with this email already exists. Please log in instead.",
   accountMissing: "No account found with this email. Please create an account first.",
-  passwordLength: "Password must be at least 8 characters.",
-  verificationEmailFailed: "Verification email could not be sent. Please check your email address or try again later.",
-  verificationResendFailed: "Could not send verification email. Please try again."
+  passwordLength: "Password must be at least 8 characters."
 };
 
 export class AccountError extends Error {
@@ -96,11 +94,8 @@ function publicUser(user) {
   };
 }
 
-function newCodeChallenge(email, now, previous = null) {
-  let code;
-  do {
-    code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-  } while (previous && safeHexEqual(hashToken(`${previous.codeSalt}:${code}`), previous.codeHash));
+function newCodeChallenge(email, now) {
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const salt = randomBytes(12).toString("hex");
   return {
     code,
@@ -212,77 +207,26 @@ export class AccountService {
     validatePassword(password);
     const passwordHash = await hashPassword(password);
     const now = this.now();
-    return this.store.mutate(async database => {
+    return this.store.mutate(database => {
       if (database.users.some(user => user.email === email)) throw new AccountError(409, ACCOUNT_ERRORS.accountExists, "ACCOUNT_EXISTS");
-      const existing = database.pending.find(record => record.email === email && record.expiresAt > now);
-      if (existing && now - existing.lastSentAt < CODE_COOLDOWN_MS) {
-        return { pendingId: existing.id, email, retryAfter: Math.ceil((CODE_COOLDOWN_MS - (now - existing.lastSentAt)) / 1000) };
-      }
-      const challenge = newCodeChallenge(email, now);
-      const pending = { ...challenge.record, passwordHash };
       database.pending = database.pending.filter(record => record.email !== email);
-      try {
-        await this.sendEmail({ to: email, code: challenge.code, purpose: "verify-account" });
-      } catch {
-        throw new AccountError(503, ACCOUNT_ERRORS.verificationEmailFailed, "VERIFICATION_EMAIL_FAILED");
-      }
-      database.pending.push(pending);
-      return { pendingId: pending.id, email, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
-    });
-  }
-
-  async resendSignup(pendingId) {
-    const now = this.now();
-    return this.store.mutate(async database => {
-      const index = database.pending.findIndex(record => record.id === pendingId);
-      const pending = database.pending[index];
-      if (!pending) throw new AccountError(404, "Account verification request was not found.", "PENDING_NOT_FOUND");
-      const elapsed = now - pending.lastSentAt;
-      if (elapsed < CODE_COOLDOWN_MS) throw new AccountError(429, "Please wait before requesting another code.", "CODE_COOLDOWN", { retryAfter: Math.ceil((CODE_COOLDOWN_MS - elapsed) / 1000) });
-      const challenge = newCodeChallenge(pending.email, now, pending);
-      const next = { ...challenge.record, id: pending.id, passwordHash: pending.passwordHash };
-      try {
-        await this.sendEmail({ to: pending.email, code: challenge.code, purpose: "verify-account" });
-      } catch {
-        throw new AccountError(503, ACCOUNT_ERRORS.verificationResendFailed, "VERIFICATION_EMAIL_FAILED");
-      }
-      database.pending[index] = next;
-      return { pendingId: pending.id, email: pending.email, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000), message: "A new verification code has been sent." };
-    });
-  }
-
-  async verifySignup({ pendingId, code }) {
-    const now = this.now();
-    const result = await this.store.mutate(database => {
-      const index = database.pending.findIndex(record => record.id === pendingId);
-      const pending = database.pending[index];
-      const problem = verifyCodeRecord(pending, code, now);
-      if (problem) {
-        if (pending && problem.code === "INVALID_CODE") pending.attempts += 1;
-        return { problem };
-      }
-      if (database.users.some(user => user.email === pending.email)) return { problem: { status: 409, message: ACCOUNT_ERRORS.accountExists, code: "ACCOUNT_EXISTS" } };
       const user = {
         id: randomUUID(),
-        email: pending.email,
-        passwordHash: pending.passwordHash,
+        email,
+        passwordHash,
         username: null,
         avatar: null,
         rating: 1200,
         wins: 0,
         losses: 0,
-        verifiedAt: now,
         createdAt: now,
         updatedAt: now
       };
       const session = createSessionRecord(user.id, false, now);
       database.users.push(user);
       database.sessions.push(session.record);
-      database.pending.splice(index, 1);
       return { user: publicUser(user), session };
     });
-    if (result.problem) throw new AccountError(result.problem.status, result.problem.message, result.problem.code);
-    return result;
   }
 
   async login({ email: inputEmail, password, remember = false }) {

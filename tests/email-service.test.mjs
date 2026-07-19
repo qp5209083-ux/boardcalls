@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildBoardCallEmail, createEmailSender, EmailDeliveryError } from "../email-service.mjs";
 
-test("BoardCall verification email is branded, responsive, and complete", () => {
-  const email = buildBoardCallEmail({ code: "855944", purpose: "verify-account" });
+test("BoardCall password email is branded, responsive, and complete", () => {
+  const email = buildBoardCallEmail({ code: "855944", purpose: "reset-password" });
 
-  assert.equal(email.subject, "Your BoardCall verification code");
+  assert.equal(email.subject, "Your BoardCall password reset code");
   assert.match(email.text, /BoardCall/);
   assert.match(email.text, /855944/);
   assert.match(email.text, /expires in 10 minutes/);
   assert.match(email.text, /do not share this code with anyone/);
   assert.match(email.html, /<meta name="viewport"/);
   assert.match(email.html, />BoardCall</);
-  assert.match(email.html, />Verification code</);
+  assert.match(email.html, />Password reset code</);
   assert.match(email.html, />855944</);
   assert.match(email.html, /© BoardCall/);
   assert.doesNotMatch(email.html, /Green Gambit|Chess App|Test App|Demo App/);
@@ -30,14 +30,14 @@ test("configured sender posts the real email to Resend", async () => {
     return { ok: true, status: 200 };
   });
 
-  await sender({ to: "player@example.com", code: "123456", purpose: "verify-account" });
+  await sender({ to: "player@example.com", code: "123456", purpose: "reset-password" });
   const payload = JSON.parse(captured.options.body);
   assert.equal(captured.url, "https://api.resend.com/emails");
   assert.equal(captured.options.method, "POST");
   assert.equal(captured.options.headers.Authorization, "Bearer test-provider-key");
   assert.equal(payload.from, "BoardCall <no-reply@boardcalls.com>");
   assert.deepEqual(payload.to, ["player@example.com"]);
-  assert.equal(payload.subject, "Your BoardCall verification code");
+  assert.equal(payload.subject, "Your BoardCall password reset code");
   assert.match(payload.html, /123456/);
 });
 
@@ -53,7 +53,7 @@ test("password messages use the BoardCall reset subject", () => {
 test("missing configuration fails instead of logging or mocking a code", async () => {
   const sender = createEmailSender({ NODE_ENV: "development" }, async () => ({ ok: true, status: 200 }));
   await assert.rejects(
-    sender({ to: "player@example.com", code: "123456", purpose: "verify-account" }),
+    sender({ to: "player@example.com", code: "123456", purpose: "reset-password" }),
     error => error instanceof EmailDeliveryError && error.code === "EMAIL_NOT_CONFIGURED"
   );
 });
@@ -65,7 +65,7 @@ test("provider rejection is returned as an email delivery error", async () => {
   }, async () => ({ ok: false, status: 422 }));
 
   await assert.rejects(
-    sender({ to: "player@example.com", code: "123456", purpose: "verify-account" }),
+    sender({ to: "player@example.com", code: "123456", purpose: "reset-password" }),
     error => error instanceof EmailDeliveryError && error.code === "EMAIL_PROVIDER_REJECTED"
   );
 });
@@ -80,7 +80,7 @@ test("legacy sender configuration cannot reintroduce old branding", async () => 
     return { ok: true, status: 200 };
   });
 
-  await sender({ to: "player@example.com", code: "123456", purpose: "verify-account" });
+  await sender({ to: "player@example.com", code: "123456", purpose: "reset-password" });
   assert.equal(payload.from, "BoardCall <verify@boardcalls.com>");
   assert.doesNotMatch(payload.subject + payload.html, /Green Gambit/);
 });

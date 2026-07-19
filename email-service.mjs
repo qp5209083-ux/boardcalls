@@ -1,9 +1,4 @@
 const EMAIL_CONTENT = {
-  "verify-account": {
-    subject: "Your BoardCall verification code",
-    title: "Verification code",
-    intro: "Enter this code in BoardCall to verify your account."
-  },
   "reset-password": {
     subject: "Your BoardCall password reset code",
     title: "Password reset code",
@@ -47,7 +42,7 @@ export class EmailDeliveryError extends Error {
 }
 
 export function buildBoardCallEmail({ code, purpose }) {
-  const content = EMAIL_CONTENT[purpose] || EMAIL_CONTENT["verify-account"];
+  const content = EMAIL_CONTENT[purpose] || EMAIL_CONTENT["reset-password"];
   const safeCode = escapeHTML(String(code || ""));
   const safeTitle = escapeHTML(content.title);
   const safeIntro = escapeHTML(content.intro);

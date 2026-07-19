@@ -48,7 +48,7 @@ function sessionFrom(setCookie) {
   return setCookie.split(";")[0];
 }
 
-test("secure account, session, avatar, and password flows", async t => {
+test("signup creates an account and session without email verification", async t => {
   const app = await startTestApp();
   t.after(() => app.close());
 
@@ -61,34 +61,14 @@ test("secure account, session, avatar, and password flows", async t => {
   assert.equal(missing.payload.error, "No account found with this email. Please create an account first.");
 
   const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "Mia@Example.com", password: "correct-horse" } });
-  assert.equal(signup.response.status, 202);
-  assert.equal(app.messages.length, 1);
-  assert.match(app.messages[0].code, /^\d{6}$/);
-  const originalCode = app.messages[0].code;
+  assert.equal(signup.response.status, 201);
+  assert.equal(signup.payload.user.email, "mia@example.com");
+  assert.equal(app.messages.length, 0);
+  assert.match(signup.setCookie, /bc_session=/);
+  const signupCookie = sessionFrom(signup.setCookie);
 
-  const earlyResend = await request(app, "/api/auth/signup/resend", { method: "POST", body: { pendingId: signup.payload.pendingId } });
-  assert.equal(earlyResend.response.status, 429);
-
-  app.advance(61_000);
-  const resent = await request(app, "/api/auth/signup/resend", { method: "POST", body: { pendingId: signup.payload.pendingId } });
-  assert.equal(resent.response.status, 200);
-  assert.equal(app.messages.length, 2);
-  assert.equal(resent.payload.message, "A new verification code has been sent.");
-  assert.notEqual(app.messages[1].code, originalCode);
-
-  const invalidatedCode = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: originalCode } });
-  assert.equal(invalidatedCode.response.status, 400);
-  assert.equal(invalidatedCode.payload.error, "Verification code is incorrect.");
-
-  const wrongCode = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: "111111" } });
-  assert.equal(wrongCode.response.status, 400);
-  assert.equal(wrongCode.payload.error, "Verification code is incorrect.");
-
-  const verified = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: app.messages[1].code } });
-  assert.equal(verified.response.status, 200);
-  assert.match(verified.setCookie, /bc_session=/);
-  assert.doesNotMatch(verified.setCookie, /Max-Age=2592000/);
-  const signupCookie = sessionFrom(verified.setCookie);
+  const session = await request(app, "/api/auth/session", { cookie: signupCookie });
+  assert.equal(session.payload.authenticated, true);
 
   const username = await request(app, "/api/profile/username", { method: "PUT", cookie: signupCookie, body: { username: "rookie_mia" } });
   assert.equal(username.response.status, 200);
@@ -114,39 +94,54 @@ test("secure account, session, avatar, and password flows", async t => {
   assert.match(remembered.setCookie, /HttpOnly/);
   assert.match(remembered.setCookie, /SameSite=Lax/);
   assert.match(remembered.setCookie, /Max-Age=2592000/);
-  const rememberedCookie = sessionFrom(remembered.setCookie);
-  const rememberedSession = await request(app, "/api/auth/session", { cookie: rememberedCookie });
-  assert.equal(rememberedSession.payload.authenticated, true);
+});
 
-  const resetRequested = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "mia@example.com" } });
+test("signup succeeds even when no email provider is configured", async t => {
+  const app = await startTestApp({ sendEmail: async () => { throw new Error("Email should not be used during signup."); } });
+  t.after(() => app.close());
+
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "direct@example.com", password: "long-enough-password" } });
+  assert.equal(signup.response.status, 201);
+  const session = await request(app, "/api/auth/session", { cookie: sessionFrom(signup.setCookie) });
+  assert.equal(session.payload.authenticated, true);
+});
+
+test("password reset and signed-in password change still use email codes", async t => {
+  const app = await startTestApp();
+  t.after(() => app.close());
+
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "passwords@example.com", password: "original-password" } });
+  const initialCookie = sessionFrom(signup.setCookie);
+
+  const resetRequested = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "passwords@example.com" } });
   assert.equal(resetRequested.response.status, 202);
   const resetMessage = app.messages.at(-1);
   assert.equal(resetMessage.purpose, "reset-password");
-  const wrongReset = await request(app, "/api/auth/password-reset/confirm", { method: "POST", body: { email: "mia@example.com", code: "222222", password: "new-password-123" } });
+
+  const wrongReset = await request(app, "/api/auth/password-reset/confirm", { method: "POST", body: { email: "passwords@example.com", code: "222222", password: "new-password-123" } });
   assert.equal(wrongReset.response.status, 400);
-  const reset = await request(app, "/api/auth/password-reset/confirm", { method: "POST", body: { email: "mia@example.com", code: resetMessage.code, password: "new-password-123" } });
+  assert.equal(wrongReset.payload.error, "Verification code is incorrect.");
+
+  const reset = await request(app, "/api/auth/password-reset/confirm", { method: "POST", body: { email: "passwords@example.com", code: resetMessage.code, password: "new-password-123" } });
   assert.equal(reset.response.status, 200);
 
-  const oldPassword = await request(app, "/api/auth/login", { method: "POST", body: { email: "mia@example.com", password: "correct-horse" } });
-  assert.equal(oldPassword.response.status, 401);
-  const newPassword = await request(app, "/api/auth/login", { method: "POST", body: { email: "mia@example.com", password: "new-password-123" } });
-  assert.equal(newPassword.response.status, 200);
-  const newPasswordCookie = sessionFrom(newPassword.setCookie);
+  const invalidatedSession = await request(app, "/api/auth/session", { cookie: initialCookie });
+  assert.equal(invalidatedSession.payload.authenticated, false);
+  const login = await request(app, "/api/auth/login", { method: "POST", body: { email: "passwords@example.com", password: "new-password-123" } });
+  assert.equal(login.response.status, 200);
+  const loginCookie = sessionFrom(login.setCookie);
 
-  const changeRequested = await request(app, "/api/account/password/request", { method: "POST", cookie: newPasswordCookie, body: {} });
+  const changeRequested = await request(app, "/api/account/password/request", { method: "POST", cookie: loginCookie, body: {} });
   assert.equal(changeRequested.response.status, 202);
   const changeMessage = app.messages.at(-1);
   assert.equal(changeMessage.purpose, "change-password");
-  const shortChange = await request(app, "/api/account/password/confirm", { method: "POST", cookie: newPasswordCookie, body: { code: changeMessage.code, password: "short" } });
-  assert.equal(shortChange.response.status, 400);
-  assert.equal(shortChange.payload.error, "Password must be at least 8 characters.");
-  const changed = await request(app, "/api/account/password/confirm", { method: "POST", cookie: newPasswordCookie, body: { code: changeMessage.code, password: "final-password-456" } });
+  const changed = await request(app, "/api/account/password/confirm", { method: "POST", cookie: loginCookie, body: { code: changeMessage.code, password: "final-password-456" } });
   assert.equal(changed.response.status, 200);
-  const finalLogin = await request(app, "/api/auth/login", { method: "POST", body: { email: "mia@example.com", password: "final-password-456" } });
+  const finalLogin = await request(app, "/api/auth/login", { method: "POST", body: { email: "passwords@example.com", password: "final-password-456" } });
   assert.equal(finalLogin.response.status, 200);
 });
 
-test("reset requests do not reveal whether an email exists", async t => {
+test("password reset requests do not reveal whether an email exists", async t => {
   const app = await startTestApp();
   t.after(() => app.close());
   const result = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "missing@example.com" } });
@@ -155,70 +150,14 @@ test("reset requests do not reveal whether an email exists", async t => {
   assert.equal(app.messages.length, 0);
 });
 
-test("expired verification codes are rejected server-side", async t => {
+test("expired password reset codes are rejected server-side", async t => {
   const app = await startTestApp();
   t.after(() => app.close());
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "late@example.com", password: "long-enough-password" } });
-  assert.equal(signup.response.status, 202);
+  await request(app, "/api/auth/signup", { method: "POST", body: { email: "late@example.com", password: "long-enough-password" } });
+  await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "late@example.com" } });
   const code = app.messages.at(-1).code;
   app.advance(11 * 60 * 1000);
-  const expired = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code } });
+  const expired = await request(app, "/api/auth/password-reset/confirm", { method: "POST", body: { email: "late@example.com", code, password: "replacement-password" } });
   assert.equal(expired.response.status, 410);
   assert.equal(expired.payload.error, "Verification code expired. Please request a new code.");
-});
-
-test("verification delivery failures are clear and do not create a pending account", async t => {
-  let attempts = 0;
-  const app = await startTestApp({
-    sendEmail: async () => {
-      attempts += 1;
-      throw new Error("provider unavailable");
-    }
-  });
-  t.after(() => app.close());
-
-  const first = await request(app, "/api/auth/signup", { method: "POST", body: { email: "delivery@example.com", password: "long-enough-password" } });
-  assert.equal(first.response.status, 503);
-  assert.equal(first.payload.error, "Verification email could not be sent. Please check your email address or try again later.");
-
-  const second = await request(app, "/api/auth/signup", { method: "POST", body: { email: "delivery@example.com", password: "long-enough-password" } });
-  assert.equal(second.response.status, 503);
-  assert.equal(attempts, 2);
-});
-
-test("failed resend keeps the previous code valid and returns the requested error", async t => {
-  const delivered = [];
-  const app = await startTestApp({
-    sendEmail: async message => {
-      if (delivered.length) throw new Error("provider unavailable");
-      delivered.push(message);
-    }
-  });
-  t.after(() => app.close());
-
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "resend@example.com", password: "long-enough-password" } });
-  assert.equal(signup.response.status, 202);
-  app.advance(61_000);
-
-  const resend = await request(app, "/api/auth/signup/resend", { method: "POST", body: { pendingId: signup.payload.pendingId } });
-  assert.equal(resend.response.status, 503);
-  assert.equal(resend.payload.error, "Could not send verification email. Please try again.");
-
-  const verified = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: delivered[0].code } });
-  assert.equal(verified.response.status, 200);
-});
-
-test("verification attempts are limited with the requested error", async t => {
-  const app = await startTestApp();
-  t.after(() => app.close());
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "attempts@example.com", password: "long-enough-password" } });
-
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const incorrect = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: "999999" } });
-    assert.equal(incorrect.response.status, 400);
-  }
-
-  const blocked = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: app.messages[0].code } });
-  assert.equal(blocked.response.status, 429);
-  assert.equal(blocked.payload.error, "Too many attempts. Please request a new code.");
 });

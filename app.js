@@ -59,11 +59,9 @@ const state = {
   favorites: new Set([2]),
   completed: new Set([1, 4]),
   usernameDraft: "",
-  authEmail: "",
   authError: "",
   authInfo: "",
   authBusy: false,
-  pendingSignup: null,
   passwordResetEmail: "",
   soundsEnabled: initialSoundEnabled,
   audioContext: null,
@@ -345,21 +343,6 @@ function loginView() {
       <label class="check-row"><input name="remember" type="checkbox"> Remember me on this device</label>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Logging in…" : `Log in ${icon("arrow",18)}`}</button>
       <p class="auth-foot">New to BoardCall? <button class="link-button" type="button" data-view="signup">Create an account</button></p>
-    </form>
-  </section></main>`;
-}
-
-function verificationView() {
-  const email = state.pendingSignup?.email || state.authEmail;
-  return `<main class="auth-page">${authVisual()}<section class="auth-side">
-    <button class="btn btn-ghost btn-sm back-button" data-view="signup">${icon("chevronLeft",16)} Back</button>
-    <form class="auth-card stack" id="verification-form">
-      <div><div class="eyebrow">Check your inbox</div><h2>Verify your email</h2><p class="lead">Enter the 6-digit code sent to ${escapeHTML(email)}. It expires in 10 minutes.</p></div>
-      ${authFeedback()}
-      <div class="field"><label for="verification-code">Verification code</label><input id="verification-code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required></div>
-      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Checking code…" : "Verify account"}</button>
-      <button class="btn btn-light wide" type="button" data-action="resend-verification" ${state.authBusy ? "disabled" : ""}>Resend code</button>
-      <p class="terms">Codes are checked securely by the BoardCall server. Five incorrect attempts require a new code.</p>
     </form>
   </section></main>`;
 }
@@ -1102,7 +1085,7 @@ function modalView() {
 
 function render() {
   const views = {
-    welcome: welcomeView, signup: signupView, login: loginView, verify: verificationView,
+    welcome: welcomeView, signup: signupView, login: loginView,
     forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
     home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
     friends: friendsView, classes: classesView, profile: profileView, settings: settingsView
@@ -1443,22 +1426,6 @@ app.addEventListener("click", async event => {
   if (action === "cancel-premove") { clearPremove(); render(); toast("Premove cancelled"); return; }
   if (action === "toggle-sounds") { updateSoundPreference(!state.soundsEnabled); render(); toast(state.soundsEnabled ? "Chess sounds on" : "Chess sounds off"); return; }
   if (action === "forgot") { setView("forgot"); return; }
-  if (action === "resend-verification") {
-    if (!state.pendingSignup?.pendingId || state.authBusy) return;
-    state.authBusy = true;
-    state.authError = "";
-    render();
-    try {
-      const result = await apiRequest("/api/auth/signup/resend", { method: "POST", body: { pendingId: state.pendingSignup.pendingId } });
-      state.authInfo = result.message || "A new verification code has been sent.";
-    } catch (error) {
-      state.authError = error.message;
-    } finally {
-      state.authBusy = false;
-      render();
-    }
-    return;
-  }
   if (action === "quick-match") { state.setup.type = "online"; setView("gameSetup"); }
   if (action === "friend-setup") { state.setup.type = "friend"; setView("gameSetup"); }
   if (action === "start-match") beginMatchmaking();
@@ -1552,13 +1519,10 @@ app.addEventListener("submit", async event => {
     state.authError = "";
     render();
     try {
-      const pending = await apiRequest("/api/auth/signup", { method: "POST", body: { email, password } });
-      state.authEmail = pending.email;
-      state.pendingSignup = pending;
+      const result = await apiRequest("/api/auth/signup", { method: "POST", body: { email, password } });
+      applyUser(result.user);
       state.usernameDraft = "";
-      try { sessionStorage.setItem("boardcall:pending-signup", JSON.stringify(pending)); } catch {}
-      state.view = "verify";
-      state.authInfo = "Verification code sent. Check your inbox.";
+      state.view = "username";
     } catch (error) {
       state.authError = error.message;
     } finally {
@@ -1579,26 +1543,6 @@ app.addEventListener("submit", async event => {
       applyUser(result.user);
       state.view = result.user.username ? "home" : "username";
       toast("Welcome back to BoardCall");
-    } catch (error) {
-      state.authError = error.message;
-    } finally {
-      state.authBusy = false;
-      render();
-    }
-    return;
-  }
-  if (form.id === "verification-form") {
-    if (!state.pendingSignup?.pendingId) { state.authError = "Start account creation again to request a new code."; render(); return; }
-    state.authBusy = true;
-    state.authError = "";
-    render();
-    try {
-      const result = await apiRequest("/api/auth/signup/verify", { method: "POST", body: { pendingId: state.pendingSignup.pendingId, code: String(data.get("code") || "") } });
-      applyUser(result.user);
-      state.pendingSignup = null;
-      try { sessionStorage.removeItem("boardcall:pending-signup"); } catch {}
-      state.usernameDraft = "";
-      state.view = "username";
     } catch (error) {
       state.authError = error.message;
     } finally {
@@ -1771,15 +1715,6 @@ async function initializeApp() {
     if (result.authenticated && result.user) {
       applyUser(result.user);
       state.view = result.user.username ? "home" : "username";
-    } else {
-      try {
-        const pending = JSON.parse(sessionStorage.getItem("boardcall:pending-signup") || "null");
-        if (pending?.pendingId && pending?.email) {
-          state.pendingSignup = pending;
-          state.authEmail = pending.email;
-          state.view = "verify";
-        }
-      } catch {}
     }
   } catch {
     state.view = "welcome";

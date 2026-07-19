@@ -151,19 +151,7 @@ export async function createBoardCallServer(options = {}) {
       if (req.method === "POST" && url.pathname === "/api/auth/signup") {
         takeRateLimit(rateKey, 8, 15 * 60 * 1000);
         const result = await accounts.signup(await readJSON(req));
-        return sendJSON(res, 202, result);
-      }
-
-      if (req.method === "POST" && url.pathname === "/api/auth/signup/resend") {
-        takeRateLimit(rateKey, 8, 15 * 60 * 1000);
-        const { pendingId } = await readJSON(req);
-        return sendJSON(res, 200, await accounts.resendSignup(String(pendingId || "")));
-      }
-
-      if (req.method === "POST" && url.pathname === "/api/auth/signup/verify") {
-        takeRateLimit(rateKey, 12, 15 * 60 * 1000);
-        const result = await accounts.verifySignup(await readJSON(req));
-        return sendJSON(res, 200, { user: result.user }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+        return sendJSON(res, 201, { user: result.user }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/login") {
