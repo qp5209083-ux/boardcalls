@@ -63,7 +63,11 @@ export class MatchService {
     this.cleanupWaiting(now);
 
     const previous = this.activeMatchFor(user.id);
-    if (previous?.game.status === "active") return this.snapshot(previous, user.id);
+    if (previous?.game.status === "active") {
+      const result = this.snapshot(previous, user.id);
+      if (previous.game.status !== "active") this.userMatches.delete(user.id);
+      return result;
+    }
     if (previous) this.userMatches.delete(user.id);
 
     const existing = this.waiting.get(user.id);
@@ -105,7 +109,15 @@ export class MatchService {
   status(user) {
     if (!user?.id) throw matchError(401, "Please log in to continue.", "AUTH_REQUIRED");
     const match = this.activeMatchFor(user.id);
-    if (match) return this.snapshot(match, user.id);
+    if (match) {
+      if (match.game.status !== "active") {
+        this.userMatches.delete(user.id);
+        return { status: "idle" };
+      }
+      const result = this.snapshot(match, user.id);
+      if (match.game.status !== "active") this.userMatches.delete(user.id);
+      return result;
+    }
     const waiting = this.waiting.get(user.id);
     if (!waiting) return { status: "idle" };
     waiting.lastSeenAt = this.now();

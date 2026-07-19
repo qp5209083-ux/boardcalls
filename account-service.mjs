@@ -31,7 +31,7 @@ export class AccountError extends Error {
 }
 
 function emptyDatabase() {
-  return { version: 2, users: [], pending: [], sessions: [], resets: [], passwordChanges: [], friendships: [] };
+  return { version: 3, users: [], pending: [], sessions: [], resets: [], passwordChanges: [], friendships: [], games: [] };
 }
 
 function normalizeEmail(value) {
@@ -104,6 +104,33 @@ function publicFriend(user, database, now) {
     avatar: user.avatar || null,
     rating: Number(user.rating) || 1200,
     online
+  };
+}
+
+function gameForUser(record, userId, database, includeMoves = false) {
+  const playerColor = record.players.w.id === userId ? "w" : record.players.b.id === userId ? "b" : null;
+  if (!playerColor) return null;
+  const opponentColor = playerColor === "w" ? "b" : "w";
+  const savedOpponent = record.players[opponentColor];
+  const currentOpponent = database.users.find(user => user.id === savedOpponent.id);
+  const result = record.winner == null ? "draw" : record.winner === playerColor ? "win" : "loss";
+  return {
+    id: record.id,
+    playerColor,
+    opponent: {
+      username: currentOpponent?.username || savedOpponent.username || "Former player",
+      avatar: currentOpponent?.avatar || null,
+      rating: Number(savedOpponent.rating) || Number(currentOpponent?.rating) || 1200
+    },
+    minutes: record.minutes,
+    mode: record.mode,
+    status: record.status,
+    winner: record.winner,
+    result,
+    moveCount: Math.ceil(record.moves.length / 2),
+    plies: record.moves.length,
+    completedAt: record.completedAt,
+    ...(includeMoves ? { moves: structuredClone(record.moves), clocks: structuredClone(record.clocks) } : {})
   };
 }
 
@@ -182,8 +209,9 @@ export class AccountStore {
       this.data = {
         ...emptyDatabase(),
         ...saved,
-        version: 2,
-        friendships: Array.isArray(saved.friendships) ? saved.friendships : []
+        version: 3,
+        friendships: Array.isArray(saved.friendships) ? saved.friendships : [],
+        games: Array.isArray(saved.games) ? saved.games : []
       };
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
@@ -368,6 +396,80 @@ export class AccountService {
         .map(candidate => publicFriend(candidate, database, now))
         .sort((left, right) => Number(right.online) - Number(left.online) || left.username.localeCompare(right.username));
       return { friends, onlineCount: friends.filter(friend => friend.online).length };
+    });
+  }
+
+  async recordGame(input) {
+    if (!input?.id || !input.players?.w?.id || !input.players?.b?.id || input.status === "active") {
+      throw new AccountError(400, "Completed game data is invalid.", "INVALID_GAME_RECORD");
+    }
+    const now = this.now();
+    return this.store.mutate(database => {
+      database.games ||= [];
+      if (database.games.some(game => game.id === input.id)) return { recorded: false };
+      const white = database.users.find(user => user.id === input.players.w.id);
+      const black = database.users.find(user => user.id === input.players.b.id);
+      if (!white || !black) throw new AccountError(404, "A game participant account was not found.", "GAME_PLAYER_NOT_FOUND");
+      const moves = (Array.isArray(input.moves) ? input.moves : []).map(move => ({
+        from: { row: Number(move.from?.row), col: Number(move.from?.col) },
+        to: { row: Number(move.to?.row), col: Number(move.to?.col) },
+        promotion: move.promotion || null
+      }));
+      const record = {
+        id: input.id,
+        players: {
+          w: { id: white.id, username: white.username, rating: Number(input.players.w.rating) || white.rating },
+          b: { id: black.id, username: black.username, rating: Number(input.players.b.rating) || black.rating }
+        },
+        minutes: Number(input.minutes) || 5,
+        mode: input.mode === "call" ? "call" : "chat",
+        status: String(input.status),
+        winner: input.winner === "w" || input.winner === "b" ? input.winner : null,
+        moves,
+        clocks: {
+          w: Math.max(0, Number(input.clocks?.w) || 0),
+          b: Math.max(0, Number(input.clocks?.b) || 0)
+        },
+        createdAt: Number(input.createdAt) || now,
+        completedAt: Number(input.completedAt) || now
+      };
+      database.games.push(record);
+      database.games.sort((left, right) => right.completedAt - left.completedAt);
+      database.games = database.games.slice(0, 1000);
+      if (record.winner) {
+        const winner = record.winner === "w" ? white : black;
+        const loser = record.winner === "w" ? black : white;
+        winner.wins = (Number(winner.wins) || 0) + 1;
+        loser.losses = (Number(loser.losses) || 0) + 1;
+        winner.updatedAt = record.completedAt;
+        loser.updatedAt = record.completedAt;
+      }
+      return { recorded: true };
+    });
+  }
+
+  async listGames(userId, limit = 30) {
+    return this.store.read(database => {
+      database.games ||= [];
+      const user = database.users.find(candidate => candidate.id === userId);
+      if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+      const safeLimit = Math.max(1, Math.min(100, Number(limit) || 30));
+      const games = database.games
+        .map(record => gameForUser(record, userId, database))
+        .filter(Boolean)
+        .sort((left, right) => right.completedAt - left.completedAt)
+        .slice(0, safeLimit);
+      return { games, stats: { wins: Number(user.wins) || 0, losses: Number(user.losses) || 0 } };
+    });
+  }
+
+  async getGame(userId, gameId) {
+    return this.store.read(database => {
+      database.games ||= [];
+      const record = database.games.find(candidate => candidate.id === gameId);
+      const game = record ? gameForUser(record, userId, database, true) : null;
+      if (!game) throw new AccountError(404, "Saved game not found.", "GAME_NOT_FOUND");
+      return game;
     });
   }
 

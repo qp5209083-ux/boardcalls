@@ -22,7 +22,7 @@ const initialSoundEnabled = (() => {
 
 const state = {
   view: "welcome",
-  user: { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0 },
+  user: { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0, createdAt: null },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
   playerColor: "w",
@@ -69,6 +69,8 @@ const state = {
   privacyContactEmail: "privacy@boardcalls.com",
   friends: [],
   friendsOnline: 0,
+  recentGames: [],
+  historySyncedGameId: null,
   soundsEnabled: initialSoundEnabled,
   audioContext: null,
   endSoundForGame: null
@@ -198,6 +200,32 @@ async function refreshFriends({ rerender = true } = {}) {
   if (rerender && ["home", "friends"].includes(state.view)) render();
 }
 
+function applyGameHistory(result) {
+  state.recentGames = Array.isArray(result?.games) ? result.games : [];
+  if (result?.stats) {
+    state.user.wins = Number(result.stats.wins) || 0;
+    state.user.losses = Number(result.stats.losses) || 0;
+  }
+}
+
+async function refreshGameHistory({ rerender = true } = {}) {
+  if (!state.user.id) {
+    applyGameHistory({ games: [], stats: { wins: 0, losses: 0 } });
+    return;
+  }
+  try {
+    applyGameHistory(await apiRequest("/api/games?limit=30"));
+  } catch (error) {
+    if (error.code === "AUTH_REQUIRED") applyGameHistory({ games: [], stats: { wins: 0, losses: 0 } });
+  }
+  if (rerender && ["home", "profile"].includes(state.view)) render();
+}
+
+async function refreshAccountData({ rerender = true } = {}) {
+  await Promise.all([refreshFriends({ rerender: false }), refreshGameHistory({ rerender: false })]);
+  if (rerender && ["home", "friends", "profile"].includes(state.view)) render();
+}
+
 function applyUser(user) {
   if (!user) return;
   state.user = {
@@ -207,7 +235,8 @@ function applyUser(user) {
     avatar: user.avatar || null,
     rating: Number(user.rating) || 1200,
     wins: Number(user.wins) || 0,
-    losses: Number(user.losses) || 0
+    losses: Number(user.losses) || 0,
+    createdAt: Number(user.createdAt) || null
   };
 }
 
@@ -275,7 +304,7 @@ function setView(view) {
   state.authInfo = "";
   window.scrollTo({ top: 0, behavior: "smooth" });
   render();
-  if (state.user.id && ["home", "friends"].includes(view)) void refreshFriends();
+  if (state.user.id && ["home", "friends", "profile"].includes(view)) void refreshAccountData();
 }
 
 function authVisual() {
@@ -529,6 +558,8 @@ function shell(content) {
 
 function homeView() {
   const onlineFriends = state.friends.filter(friend => friend.online);
+  const finishedGames = state.user.wins + state.user.losses;
+  const winRate = finishedGames ? Math.round((state.user.wins / finishedGames) * 100) : 0;
   const friendSummary = state.friends.length
     ? `${state.friends.length} added · ${onlineFriends.length} online`
     : "0 friends added";
@@ -544,14 +575,12 @@ function homeView() {
         <button class="play-mode" data-action="quick-match"><span class="play-mode-icon">${icon("globe",22)}</span><h3>Play online</h3><p>Ranked matchmaking near your level</p></button>
         <button class="play-mode" data-action="friend-setup"><span class="play-mode-icon">${icon("users",22)}</span><h3>Play with a friend</h3><p>Send an invite or private link</p></button>
       </div></section>
-      <section class="card card-pad"><div class="section-head"><div><h3>Recent games</h3><p class="muted">Your latest rated matches</p></div><button class="link-button" data-view="profile">See all</button></div>
-        ${[
-          ["TheoB", "Won", "+11", "24 moves · 8m ago"], ["endgame_em", "Lost", "−8", "41 moves · Yesterday"], ["AvaCastle", "Won", "+9", "32 moves · 2d ago"]
-        ].map(([name,result,change,note]) => `<div class="match-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:11px">${note}</div></div><span class="badge ${result === "Lost" ? "red" : ""}">${result}</span><strong class="${result === "Lost" ? "negative" : "positive"}" style="font-size:12px">${change}</strong><button class="btn btn-ghost btn-icon" data-action="demo-review" aria-label="Review game">${icon("barChart",17)}</button></div>`).join("")}
+      <section class="card card-pad"><div class="section-head"><div><h3>Recent games</h3><p class="muted">Games completed on your account</p></div><button class="link-button" data-view="profile">See all</button></div>
+        ${gameHistoryRows(state.recentGames.slice(0, 3), { compact: true })}
       </section>
     </div>
     <aside class="stack">
-      <section class="card card-pad"><div class="section-head"><div><h3>Your week</h3><p class="muted">Up 46 rating points</p></div><span class="badge">On form</span></div><div class="stats-row"><div class="stat"><small>Rating</small><strong>${state.user.rating}</strong></div><div class="stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="stat"><small>Win rate</small><strong>61%</strong></div></div></section>
+      <section class="card card-pad"><div class="section-head"><div><h3>Your record</h3><p class="muted">Based on saved completed games</p></div><span class="badge">${state.recentGames.length} saved</span></div><div class="stats-row"><div class="stat"><small>Rating</small><strong>${state.user.rating}</strong></div><div class="stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="stat"><small>Win rate</small><strong>${winRate}%</strong></div></div></section>
       <section class="card daily-lesson"><div class="lesson-art">${icon("play",32)}</div><div class="card-pad"><span class="badge orange">6 min lesson</span><h3 style="margin:12px 0 5px">Spot the fork</h3><p class="muted" style="font-size:12px">Learn how knights create two threats at once.</p><button class="btn btn-dark wide btn-sm" data-view="classes">Start lesson</button></div></section>
       <section class="card card-pad"><div class="section-head"><div><h3>Friends</h3><p class="muted">${friendSummary}</p></div><button class="link-button" data-view="friends">View all</button></div>${friendRows}</section>
     </aside>
@@ -1043,7 +1072,7 @@ function engineRecommendationHTML(record) {
 }
 
 function reviewView() {
-  ensureDemoGame();
+  if (!state.game?.history?.length) return shell(`<section class="card card-pad empty-state">${icon("barChart",36)}<h2 style="margin:12px 0 5px;color:var(--ink)">No saved moves to review</h2><p>Finish a game with at least one move and it will be available here.</p><button class="btn btn-primary btn-sm" data-view="home">Back home</button></section>`);
   const index = Math.min(state.reviewIndex, state.game.snapshots.length - 1);
   const board = state.game.snapshots[index];
   if (state.reviewStatus === "idle") queueMicrotask(() => startReviewAnalysis());
@@ -1127,12 +1156,40 @@ function classesView() {
   return shell(`<section class="card card-pad" style="margin-bottom:20px"><div class="section-head"><div><div class="eyebrow">BoardCall academy</div><h2>Small lessons. Stronger games.</h2><p class="muted">Beginner-friendly videos, practical positions, and progress you can see.</p></div><div class="desktop-only"><span class="badge">${state.completed.size} completed</span></div></div><div class="course-tabs">${["All lessons","Beginner","Intermediate","Advanced"].map(level => `<button class="course-tab ${state.lessonLevel === level ? "active" : ""}" data-lesson-level="${level}">${level}</button>`).join("")}</div><div class="course-grid">${filtered.map(lesson => `<article class="card course-card"><div class="course-cover ${lesson.color}"><span class="badge" style="background:rgba(255,255,255,.15);color:white">${lesson.level}</span><div class="play-button" style="margin-top:22px">${icon("play",16)}</div><span class="course-piece">${lesson.piece}</span></div><div class="course-body"><div class="row between"><small class="muted">${lesson.minutes} min · Video lesson</small><button class="link-button" data-action="favorite-lesson" data-id="${lesson.id}" aria-label="Save lesson" style="color:${state.favorites.has(lesson.id) ? "#e1514b" : "#87958f"}">${icon("heart",15)}</button></div><h3>${lesson.title}</h3><p>${lesson.desc}</p><div class="row between"><div class="progress-track grow"><span style="width:${lesson.progress}%"></span></div><small class="muted">${lesson.progress}%</small></div><button class="btn ${lesson.progress ? "btn-light" : "btn-primary"} wide btn-sm" style="margin-top:14px" data-action="start-lesson" data-id="${lesson.id}">${lesson.progress === 100 ? "Review lesson" : lesson.progress ? "Continue" : "Start lesson"}</button></div></article>`).join("")}</div></section>`);
 }
 
-function matchRows() {
-  return [["TheoB","Win","+11","Today"],["endgame_em","Loss","−8","Yesterday"],["AvaCastle","Win","+9","Jul 15"],["KaiCheck","Win","+10","Jul 14"]].map(([name,result,change,date]) => `<div class="match-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:10px">5 min · ${date}</div></div><span class="badge ${result === "Loss" ? "red" : ""}">${result}</span><strong class="${result === "Loss" ? "negative" : "positive"}" style="font-size:11px">${change}</strong></div>`).join("");
+function gameWhen(value) {
+  const timestamp = Number(value);
+  if (!Number.isFinite(timestamp)) return "Completed";
+  const elapsed = Math.max(0, Date.now() - timestamp);
+  if (elapsed < 60_000) return "Just now";
+  if (elapsed < 60 * 60_000) return `${Math.floor(elapsed / 60_000)}m ago`;
+  if (elapsed < 24 * 60 * 60_000) return `${Math.floor(elapsed / (60 * 60_000))}h ago`;
+  if (elapsed < 7 * 24 * 60 * 60_000) return `${Math.floor(elapsed / (24 * 60 * 60_000))}d ago`;
+  return new Date(timestamp).toLocaleDateString([], { month: "short", day: "numeric", year: new Date(timestamp).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+}
+
+function gameHistoryRows(games, { compact = false } = {}) {
+  if (!games.length) return `<div class="empty-state" style="padding:${compact ? "26px 10px" : "34px 12px"}">${icon("barChart",30)}<h3 style="margin:10px 0 4px;color:var(--ink)">No completed games yet</h3><p>Your real matches will appear here after they finish.</p><button class="btn btn-primary btn-sm" data-action="quick-match">Play your first game</button></div>`;
+  return games.map(game => {
+    const label = game.result === "win" ? "Won" : game.result === "loss" ? "Lost" : "Draw";
+    return `<div class="match-row">${avatar(game.opponent.username, "", game.opponent.avatar)}<div class="grow"><strong>${escapeHTML(game.opponent.username)}</strong><div class="muted" style="font-size:11px">${game.minutes} min · ${game.moveCount} ${game.moveCount === 1 ? "move" : "moves"} · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${label}</span>${game.plies ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="Review game against ${escapeHTML(game.opponent.username)}">${icon("barChart",17)}</button>` : ""}</div>`;
+  }).join("");
+}
+
+function memberSince() {
+  if (!state.user.createdAt) return "BoardCall member";
+  return `Member since ${new Date(state.user.createdAt).toLocaleDateString([], { month: "long", year: "numeric" })}`;
 }
 
 function profileView() {
-  return shell(`<div class="page-grid"><div class="stack"><section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${escapeHTML(state.user.username)}</h2><p>${escapeHTML(state.user.email)} · Member since April 2026</p><div class="row" style="margin-top:9px"><span class="badge">Silver II</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} Fair player</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} Edit</button></div><div class="profile-stats"><div class="profile-stat"><small>Rapid rating</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>Win rate</small><strong>61%</strong></div></div></section><section class="card card-pad"><div class="section-head"><div><h3>Match history</h3><p class="muted">Last 30 days · +46 rating</p></div><button class="btn btn-light btn-sm" data-action="demo-review">${icon("barChart",15)} Review a game</button></div>${matchRows()}</section></div><aside class="stack"><section class="card card-pad"><div class="section-head"><div><h3>Rating progress</h3><p class="muted">Last 10 games</p></div><span class="badge">+46</span></div><svg viewBox="0 0 300 120" width="100%" role="img" aria-label="Rating rose from 1222 to 1268"><defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#0aa36c" stop-opacity=".25"/><stop offset="1" stop-color="#0aa36c" stop-opacity="0"/></linearGradient></defs><path d="M5 102 37 92 70 97 103 69 136 79 169 55 202 61 235 32 268 42 295 18V115H5Z" fill="url(#area)"/><path d="M5 102 37 92 70 97 103 69 136 79 169 55 202 61 235 32 268 42 295 18" fill="none" stroke="#0aa36c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="295" cy="18" r="5" fill="#0aa36c"/></svg></section><section class="card card-pad"><div class="section-head"><div><h3>Saved lessons</h3><p class="muted">${state.favorites.size} favorites</p></div><button class="link-button" data-view="classes">Browse</button></div>${lessons.filter(l=>state.favorites.has(l.id)).map(l=>`<div class="lesson-row"><span class="play-mode-icon" style="width:39px;height:39px;margin:0">${l.piece}</span><div class="grow"><strong style="font-size:12px">${l.title}</strong><div class="muted" style="font-size:9px">${l.minutes} min · ${l.level}</div></div></div>`).join("") || '<div class="empty-state">No saved lessons yet.</div>'}</section></aside></div>`);
+  const finishedGames = state.user.wins + state.user.losses;
+  const winRate = finishedGames ? Math.round((state.user.wins / finishedGames) * 100) : 0;
+  return shell(`<div class="page-grid"><div class="stack">
+    <section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${escapeHTML(state.user.username)}</h2><p>${escapeHTML(state.user.email)} · ${memberSince()}</p><div class="row" style="margin-top:9px"><span class="badge">${state.recentGames.length} saved games</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} Fair player</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} Edit</button></div><div class="profile-stats"><div class="profile-stat"><small>Rapid rating</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>Win rate</small><strong>${winRate}%</strong></div></div></section>
+    <section class="card card-pad"><div class="section-head"><div><h3>Match history</h3><p class="muted">Only completed games played on this account</p></div><span class="badge">${state.recentGames.length} games</span></div>${gameHistoryRows(state.recentGames)}</section>
+  </div><aside class="stack">
+    <section class="card card-pad"><div class="section-head"><div><h3>Account rating</h3><p class="muted">Current rapid rating</p></div><span class="badge">Live data</span></div><div class="empty-state" style="padding:22px 12px"><strong style="font-size:34px;color:var(--ink)">${state.user.rating}</strong><p>Rating history will appear here when rated result tracking is enabled.</p></div></section>
+    <section class="card card-pad"><div class="section-head"><div><h3>Saved lessons</h3><p class="muted">${state.favorites.size} favorites</p></div><button class="link-button" data-view="classes">Browse</button></div>${lessons.filter(lesson => state.favorites.has(lesson.id)).map(lesson => `<div class="lesson-row"><span class="play-mode-icon" style="width:39px;height:39px;margin:0">${lesson.piece}</span><div class="grow"><strong style="font-size:12px">${lesson.title}</strong><div class="muted" style="font-size:9px">${lesson.minutes} min · ${lesson.level}</div></div></div>`).join("") || '<div class="empty-state">No saved lessons yet.</div>'}</section>
+  </aside></div>`);
 }
 
 const settingsSections = [
@@ -1255,7 +1312,13 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
       clock.textContent = formatClock(state.game.clocks[color]);
     });
   }
-  if (state.game.status !== "active") stopMatchPolling();
+  if (state.game.status !== "active") {
+    stopMatchPolling();
+    if (state.historySyncedGameId !== match.id) {
+      state.historySyncedGameId = match.id;
+      void refreshGameHistory({ rerender: false });
+    }
+  }
   if (announce) {
     toast(`Matched with ${match.opponent.username} — you have the ${match.playerColor === "w" ? "white" : "black"} pieces`);
     playSound("start");
@@ -1558,6 +1621,34 @@ function updateReviewIndex(value) {
   render();
 }
 
+async function openSavedGame(gameId) {
+  try {
+    const { game: saved } = await apiRequest(`/api/games/${gameId}`);
+    const replay = createGame(saved.minutes);
+    for (const move of saved.moves || []) {
+      if (!playMove(replay, move)) throw new Error("This saved game contains an invalid move.");
+    }
+    replay.status = saved.status;
+    replay.winner = saved.winner;
+    replay.clocks = saved.clocks || replay.clocks;
+    state.game = replay;
+    state.gameId = saved.id;
+    state.playerColor = saved.playerColor;
+    state.boardOrientation = saved.playerColor;
+    state.opponent = saved.opponent;
+    state.setup = { ...state.setup, type: "online", minutes: saved.minutes, mode: saved.mode };
+    state.reviewTrial = null;
+    state.reviewAnalysis = null;
+    state.reviewProgress = 0;
+    state.reviewStatus = "idle";
+    state.reviewMode = "played";
+    state.reviewIndex = replay.history.length;
+    setView("review");
+  } catch (error) {
+    toast(error.message || "That saved game could not be opened.");
+  }
+}
+
 app.addEventListener("click", async event => {
   const routeTarget = event.target.closest("[data-route]");
   if (routeTarget) {
@@ -1671,7 +1762,7 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "open-review") { state.resultVisible = false; state.reviewTrial = null; state.reviewMode = "played"; state.reviewIndex = state.game.history.length; setView("review"); }
-  if (action === "demo-review") { state.game = null; state.reviewTrial = null; state.reviewAnalysis = null; state.reviewStatus = "idle"; state.reviewMode = "played"; ensureDemoGame(); state.reviewIndex = state.game.history.length; setView("review"); }
+  if (action === "review-game") { await openSavedGame(actionEl.dataset.gameId); return; }
   if (action === "review-start") updateReviewIndex(0);
   if (action === "review-prev") updateReviewIndex(state.reviewIndex - 1);
   if (action === "review-next") updateReviewIndex(state.reviewIndex + 1);
@@ -1736,8 +1827,9 @@ app.addEventListener("click", async event => {
     state.game = null;
     state.gameId = null;
     state.opponent = null;
-    state.user = { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0 };
+    state.user = { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0, createdAt: null };
     applyFriends({ friends: [], onlineCount: 0 });
+    applyGameHistory({ games: [], stats: { wins: 0, losses: 0 } });
     state.view = "welcome";
     render();
     toast("Logged out securely");
@@ -1779,7 +1871,7 @@ app.addEventListener("submit", async event => {
     try {
       const result = await apiRequest("/api/auth/login", { method: "POST", body: { email, password, remember } });
       applyUser(result.user);
-      if (result.user.username) await refreshFriends({ rerender: false });
+      if (result.user.username) await refreshAccountData({ rerender: false });
       state.view = result.user.username ? "home" : "username";
       toast("Welcome back to BoardCall");
     } catch (error) {
@@ -1823,7 +1915,7 @@ app.addEventListener("submit", async event => {
     try {
       const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
       applyUser(result.user);
-      await refreshFriends({ rerender: false });
+      await refreshAccountData({ rerender: false });
       setView("home");
       toast(`Welcome, ${name}!`);
     } catch (error) { toast(error.message); }
@@ -1973,7 +2065,7 @@ async function initializeApp() {
       applyUser(result.user);
       state.view = result.user.username ? "home" : "username";
       if (result.user.username && !initialPublicView) {
-        await refreshFriends({ rerender: false });
+        await refreshAccountData({ rerender: false });
         try {
           const matchStatus = await apiRequest("/api/matchmaking/status");
           if (matchStatus.status === "matched") {

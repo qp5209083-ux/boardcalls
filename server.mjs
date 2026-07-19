@@ -123,6 +123,27 @@ export async function createBoardCallServer(options = {}) {
   });
   const matches = options.matches || new MatchService({ now: options.now });
   const takeRateLimit = createLimiter();
+  const persistCompletedMatch = async match => {
+    if (!match || match.game.status === "active" || match.historyRecorded) return;
+    match.historyRecorded = true;
+    try {
+      await accounts.recordGame({
+        id: match.id,
+        players: match.players,
+        minutes: match.minutes,
+        mode: match.mode,
+        status: match.game.status,
+        winner: match.game.winner,
+        moves: match.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null })),
+        clocks: match.game.clocks,
+        createdAt: match.createdAt,
+        completedAt: match.updatedAt
+      });
+    } catch (error) {
+      match.historyRecorded = false;
+      throw error;
+    }
+  };
 
   const server = createServer(async (req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -235,14 +256,32 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, await accounts.removeFriend(user.id, friendRoute[1]));
       }
 
+      if (req.method === "GET" && url.pathname === "/api/games") {
+        const user = await authenticated();
+        return sendJSON(res, 200, await accounts.listGames(user.id, url.searchParams.get("limit")));
+      }
+
+      const savedGameRoute = /^\/api\/games\/([0-9a-f-]+)$/.exec(url.pathname);
+      if (req.method === "GET" && savedGameRoute) {
+        const user = await authenticated();
+        return sendJSON(res, 200, { game: await accounts.getGame(user.id, savedGameRoute[1]) });
+      }
+
       if (req.method === "POST" && url.pathname === "/api/matchmaking/join") {
         takeRateLimit(rateKey, 30, 15 * 60 * 1000);
         const user = await authenticated();
-        return sendJSON(res, 200, matches.join(user, await readJSON(req)));
+        const previousMatch = matches.activeMatchFor(user.id);
+        const result = matches.join(user, await readJSON(req));
+        await persistCompletedMatch(previousMatch || matches.activeMatchFor(user.id));
+        return sendJSON(res, 200, result);
       }
 
       if (req.method === "GET" && url.pathname === "/api/matchmaking/status") {
-        return sendJSON(res, 200, matches.status(await authenticated()));
+        const user = await authenticated();
+        const currentMatch = matches.activeMatchFor(user.id);
+        const result = matches.status(user);
+        await persistCompletedMatch(currentMatch);
+        return sendJSON(res, 200, result);
       }
 
       if (req.method === "DELETE" && url.pathname === "/api/matchmaking") {
@@ -253,17 +292,23 @@ export async function createBoardCallServer(options = {}) {
       if (matchRoute) {
         const user = await authenticated();
         const [, matchId, action] = matchRoute;
-        if (req.method === "GET" && !action) return sendJSON(res, 200, matches.snapshot(matches.getForUser(matchId, user.id), user.id));
-        if (req.method === "POST" && action === "move") return sendJSON(res, 200, matches.move(user, matchId, await readJSON(req)));
-        if (req.method === "POST" && action === "resign") return sendJSON(res, 200, matches.resign(user, matchId));
+        const match = matches.getForUser(matchId, user.id);
+        let result;
+        if (req.method === "GET" && !action) result = matches.snapshot(match, user.id);
+        else if (req.method === "POST" && action === "move") result = matches.move(user, matchId, await readJSON(req));
+        else if (req.method === "POST" && action === "resign") result = matches.resign(user, matchId);
         if (req.method === "POST" && action === "draw") {
           const { action: drawAction } = await readJSON(req);
-          return sendJSON(res, 200, matches.draw(user, matchId, drawAction));
+          result = matches.draw(user, matchId, drawAction);
         }
         if (req.method === "POST" && action === "messages") {
           takeRateLimit(rateKey, 45, 60 * 1000);
           const { text } = await readJSON(req);
-          return sendJSON(res, 200, matches.sendMessage(user, matchId, text));
+          result = matches.sendMessage(user, matchId, text);
+        }
+        if (result) {
+          await persistCompletedMatch(match);
+          return sendJSON(res, 200, result);
         }
         return sendJSON(res, 405, { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" });
       }

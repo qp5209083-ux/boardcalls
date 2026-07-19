@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -24,6 +24,7 @@ async function startTestApp() {
   const address = server.address();
   return {
     baseURL: `http://127.0.0.1:${address.port}`,
+    dataDir,
     advance(milliseconds) { currentTime += milliseconds; },
     async close() {
       await new Promise(resolve => server.close(resolve));
@@ -89,6 +90,8 @@ test("server-authoritative moves, chat, draw offers, and resignations sync to bo
   t.after(() => app.close());
   const whiteCookie = await createPlayer(app, "moves-white@boardcall.test", "MoveWhite");
   const blackCookie = await createPlayer(app, "moves-black@boardcall.test", "MoveBlack");
+  const emptyHistory = await request(app, "/api/games", { cookie: whiteCookie });
+  assert.deepEqual(emptyHistory.payload, { games: [], stats: { wins: 0, losses: 0 } });
   await request(app, "/api/matchmaking/join", { method: "POST", cookie: whiteCookie, body: { minutes: 5, mode: "chat" } });
   const matched = await request(app, "/api/matchmaking/join", { method: "POST", cookie: blackCookie, body: { minutes: 5, mode: "chat" } });
   const matchId = matched.payload.match.id;
@@ -125,6 +128,43 @@ test("server-authoritative moves, chat, draw offers, and resignations sync to bo
   const whiteResult = await request(app, `/api/matches/${matchId}`, { cookie: whiteCookie });
   assert.equal(whiteResult.payload.match.game.status, "resigned");
   assert.equal(whiteResult.payload.match.game.winner, "w");
+
+  const whiteHistory = await request(app, "/api/games", { cookie: whiteCookie });
+  assert.equal(whiteHistory.payload.games.length, 1);
+  assert.equal(whiteHistory.payload.games[0].id, matchId);
+  assert.equal(whiteHistory.payload.games[0].opponent.username, "MoveBlack");
+  assert.equal(whiteHistory.payload.games[0].result, "win");
+  assert.equal(whiteHistory.payload.games[0].plies, 1);
+  assert.deepEqual(whiteHistory.payload.stats, { wins: 1, losses: 0 });
+  assert.doesNotMatch(JSON.stringify(whiteHistory.payload), /TheoB|endgame_em|AvaCastle/i);
+
+  const blackHistory = await request(app, "/api/games", { cookie: blackCookie });
+  assert.equal(blackHistory.payload.games.length, 1);
+  assert.equal(blackHistory.payload.games[0].opponent.username, "MoveWhite");
+  assert.equal(blackHistory.payload.games[0].result, "loss");
+  assert.deepEqual(blackHistory.payload.stats, { wins: 0, losses: 1 });
+
+  const savedGame = await request(app, `/api/games/${matchId}`, { cookie: whiteCookie });
+  assert.equal(savedGame.payload.game.playerColor, "w");
+  assert.equal(savedGame.payload.game.moves.length, 1);
+  assert.deepEqual(savedGame.payload.game.moves[0], {
+    from: { row: 6, col: 4 },
+    to: { row: 4, col: 4 },
+    promotion: null
+  });
+
+  const unauthenticatedHistory = await request(app, `/api/games/${matchId}`);
+  assert.equal(unauthenticatedHistory.response.status, 401);
+  const outsiderCookie = await createPlayer(app, "history-outsider@boardcall.test", "HistoryOutsider");
+  const outsiderHistory = await request(app, `/api/games/${matchId}`, { cookie: outsiderCookie });
+  assert.equal(outsiderHistory.response.status, 404);
+
+  const savedDatabase = JSON.parse(await readFile(join(app.dataDir, "boardcall-accounts.json"), "utf8"));
+  assert.equal(savedDatabase.games.length, 1);
+  assert.equal(savedDatabase.games[0].id, matchId);
+
+  const completedMatchStatus = await request(app, "/api/matchmaking/status", { cookie: whiteCookie });
+  assert.equal(completedMatchStatus.payload.status, "idle");
 });
 
 test("a lone player stays waiting and can cancel without receiving a bot", async t => {
