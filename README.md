@@ -22,10 +22,12 @@ node server.mjs
 Open `http://127.0.0.1:4173`. The health check at `http://127.0.0.1:4173/api/health` should return:
 
 ```json
-{"status":"ok","emailDelivery":"unconfigured"}
+{"status":"ok","emailDelivery":"unconfigured","accountStorage":"local-development","authAvailable":true}
 ```
 
-The health response reports only whether account email is configured; it never returns provider credentials. The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification; a best-effort welcome message is sent after the account and session are created. Four-digit password reset/change codes are never returned to the browser or printed as a development fallback.
+In production, `status: "degraded"`, `accountStorage: "ephemeral-blocked"`, or `authAvailable: false` means BoardCall has no durable account directory. Signup, login, and password reset then return a temporary-service error instead of writing users to a container that Render can erase.
+
+The health response reports only non-secret feature states; it never returns paths or provider credentials. The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification; a best-effort welcome message is sent after the account and session are created. Four-digit password reset/change codes are never returned to the browser or printed as a development fallback.
 
 ## Real-player online games
 
@@ -120,6 +122,10 @@ Repository: `https://github.com/qp5209083-ux/boardcalls`
 
 Render uses an ephemeral filesystem by default. A persistent disk is required for this file-backed account store to survive a redeploy or restart. Render currently supports persistent disks on paid web services; if the current service is free, upgrade it or migrate the account store to a managed database before accepting real user accounts. See [Render persistent disks](https://render.com/docs/disks) and [Render web services](https://render.com/docs/web-services).
 
+Production deliberately refuses account creation, login, and password reset when durable storage is not configured. This prevents a deployment from silently creating users in repo-local `.data` and later claiming those users do not exist after a restart.
+
+If the live service already has users in its ephemeral `.data/boardcall-accounts.json`, export that file securely from the running Render instance **before** attaching a disk, restarting, or redeploying. The file contains password hashes and active session hashes, so keep it private. Restore it as `/var/data/boardcall/boardcall-accounts.json`, set `DATA_DIR=/var/data/boardcall`, and only then restart. Do not replace a non-empty persistent account file with an empty file. If the old container has already been replaced, its ephemeral file cannot be recovered from this repository.
+
 ## Configure account email
 
 BoardCall sends a welcome message after signup and real password reset/change codes through the Resend HTTPS API without adding an SDK dependency. The welcome message is not verification and never blocks account access. The backend sends responsive BoardCall HTML and plain-text alternatives.
@@ -167,6 +173,12 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 For compatibility with an existing Render service, `RESEND_API_KEY` and `EMAIL_FROM` are still accepted. New deployments should use the provider-neutral variable names above. BoardCall always applies the BoardCall sender name to the configured address.
 
 Copy `.env.example` only as a list of variable names. Never commit populated secrets.
+
+## Production diagnostics
+
+At startup, BoardCall logs configuration presence as booleans only: production mode, durable account storage, auth availability, Resend, sender name/address, and `APP_URL`. Authentication logs record request/lookup/password/delivery outcomes without email addresses, passwords, hashes, reset codes, API keys, or session tokens. Resend request/response logs include only purpose, HTTP status, acceptance, and whether a provider message ID was returned.
+
+Use `/api/health` to confirm both `emailDelivery: "configured"` and `accountStorage: "persistent"` after every production deploy. The endpoint never exposes environment-variable values or secrets.
 
 ## Security behavior
 

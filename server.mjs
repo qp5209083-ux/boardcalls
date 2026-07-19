@@ -4,6 +4,7 @@ import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ACCOUNT_ERRORS,
   AccountError,
   AccountService,
   AccountStore,
@@ -121,6 +122,25 @@ function environmentURLs(value, fallback = []) {
   return urls.length ? urls : fallback;
 }
 
+function accountStorageConfiguration(options, environment) {
+  const configuredPath = options.dataDir || environment.DATA_DIR || "";
+  const injectedStorage = Boolean(options.store || options.accounts);
+  const dataDir = resolve(configuredPath || join(root, ".data"));
+  const insideApplication = dataDir === root || dataDir.startsWith(`${root}${sep}`);
+  const explicitlyPersistent = options.accountStoragePersistent;
+  const persistent = explicitlyPersistent === undefined
+    ? injectedStorage || Boolean(configuredPath && !insideApplication)
+    : Boolean(explicitlyPersistent);
+  const production = environment.NODE_ENV === "production";
+  return {
+    dataDir,
+    configured: injectedStorage || Boolean(configuredPath),
+    persistent,
+    available: !production || persistent,
+    mode: persistent ? "persistent" : production ? "ephemeral-blocked" : "local-development"
+  };
+}
+
 function createRTCConfig(environment, userId = "player") {
   const stunURLs = environmentURLs(environment.STUN_URLS, ["stun:stun.l.google.com:19302"]);
   const turnURLs = environmentURLs(environment.TURN_URLS);
@@ -148,8 +168,23 @@ export async function createBoardCallServer(options = {}) {
   const environment = options.environment || process.env;
   const configuredPrivacyEmail = String(environment.PRIVACY_CONTACT_EMAIL || "privacy@boardcalls.com").trim();
   const privacyContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredPrivacyEmail) ? configuredPrivacyEmail : "privacy@boardcalls.com";
-  const store = options.store || await new AccountStore(resolve(options.dataDir || environment.DATA_DIR || join(root, ".data"))).initialize();
-  const sendEmail = options.sendEmail || createEmailSender(environment);
+  const storageConfiguration = accountStorageConfiguration(options, environment);
+  const logRuntimeEvent = options.logRuntimeEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall runtime configuration.", details));
+  const logAuthEvent = options.logAuthEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall authentication.", details));
+  const logEmailEvent = options.logEmailEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall email delivery.", details));
+  const store = options.store || await new AccountStore(storageConfiguration.dataDir).initialize();
+  const sendEmail = options.sendEmail || createEmailSender(environment, globalThis.fetch, logEmailEvent);
+  logRuntimeEvent({
+    event: "startup.configuration",
+    production: environment.NODE_ENV === "production",
+    accountStorageConfigured: storageConfiguration.configured,
+    accountStoragePersistent: storageConfiguration.persistent,
+    authAvailable: storageConfiguration.available,
+    resendConfigured: sendEmail.configured === true,
+    emailFromNameConfigured: Boolean(String(environment.EMAIL_FROM_NAME || "").trim()),
+    emailFromAddressConfigured: Boolean(String(environment.EMAIL_FROM_ADDRESS || environment.EMAIL_FROM || "").trim()),
+    appURLConfigured: Boolean(String(environment.APP_URL || "").trim())
+  });
   const logEmailError = options.logEmailError || (environment.NODE_ENV === "test" ? () => {} : details => {
     console.error("BoardCall email delivery failed.", {
       purpose: details?.purpose || "account-email",
@@ -160,11 +195,22 @@ export async function createBoardCallServer(options = {}) {
     store,
     sendEmail,
     logEmailError,
+    logAuthEvent,
     now: options.now
   });
   const matches = options.matches || new MatchService({ now: options.now });
   const rtcConfigForUser = userId => createRTCConfig(environment, userId);
   const takeRateLimit = createLimiter();
+  const requireAccountStorage = action => {
+    if (storageConfiguration.available) return;
+    logAuthEvent({ event: `${action}.blocked`, storageAvailable: false, code: "AUTH_STORAGE_UNAVAILABLE" });
+    const message = action === "login"
+      ? ACCOUNT_ERRORS.signInUnavailable
+      : action === "signup"
+        ? "Unable to create an account right now. Please try again."
+        : "Unable to reset your password right now. Please try again.";
+    throw new AccountError(503, message, "AUTH_STORAGE_UNAVAILABLE");
+  };
   let realtime;
   const social = options.social || new SocialService({
     store,
@@ -227,8 +273,10 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/health") {
         return sendJSON(res, 200, {
-          status: "ok",
-          emailDelivery: sendEmail.configured === true ? "configured" : "unconfigured"
+          status: storageConfiguration.available ? "ok" : "degraded",
+          emailDelivery: sendEmail.configured === true ? "configured" : "unconfigured",
+          accountStorage: storageConfiguration.mode,
+          authAvailable: storageConfiguration.available
         });
       }
 
@@ -252,12 +300,14 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/signup") {
+        requireAccountStorage("signup");
         takeRateLimit(rateKey, 8, 15 * 60 * 1000);
         const result = await accounts.signup(await readJSON(req));
         return sendJSON(res, 201, { user: result.user }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/login") {
+        requireAccountStorage("login");
         takeRateLimit(rateKey, 12, 15 * 60 * 1000);
         const result = await accounts.login(await readJSON(req));
         return sendJSON(res, 200, { user: result.user }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
@@ -274,6 +324,7 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
+        requireAccountStorage("password-reset");
         takeRateLimit(rateKey, 6, 15 * 60 * 1000);
         const { email } = await readJSON(req);
         const result = await accounts.requestPasswordReset(email);
@@ -284,17 +335,20 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/verify") {
+        requireAccountStorage("password-reset");
         takeRateLimit(rateKey, 12, 15 * 60 * 1000);
         return sendJSON(res, 200, await accounts.verifyPasswordReset(await readJSON(req)));
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/complete") {
+        requireAccountStorage("password-reset");
         takeRateLimit(rateKey, 10, 15 * 60 * 1000);
         await accounts.completePasswordReset(await readJSON(req));
         return sendJSON(res, 200, { success: true });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/confirm") {
+        requireAccountStorage("password-reset");
         takeRateLimit(rateKey, 10, 15 * 60 * 1000);
         await accounts.resetPassword(await readJSON(req));
         return sendJSON(res, 200, { success: true }, { "Set-Cookie": clearSessionCookie({ secure: secureCookie }) });

@@ -11,9 +11,12 @@ async function startTestApp(options = {}) {
   let currentTime = Date.now();
   const server = await createBoardCallServer({
     dataDir,
-    environment: { NODE_ENV: "test" },
+    environment: options.environment || { NODE_ENV: "test" },
+    accountStoragePersistent: options.accountStoragePersistent,
     sendEmail: options.sendEmail || (async message => { messages.push(message); }),
     logEmailError: options.logEmailError,
+    logAuthEvent: options.logAuthEvent,
+    logRuntimeEvent: options.logRuntimeEvent,
     now: () => currentTime
   });
   await new Promise((resolve, reject) => {
@@ -81,6 +84,92 @@ test("signup sends a welcome email but creates the session without verification"
   const logout = await request(app, "/api/auth/logout", { method: "POST", cookie: signupCookie, body: {} });
   assert.equal(logout.response.status, 200);
   assert.match(logout.setCookie, /Max-Age=0/);
+});
+
+test("normalized login distinguishes a missing account from an incorrect password", async t => {
+  const events = [];
+  const app = await startTestApp({ logAuthEvent: event => events.push(event) });
+  t.after(() => app.close());
+
+  await request(app, "/api/auth/signup", { method: "POST", body: { email: "existing@example.com", password: "correct-password" } });
+  const wrongPassword = await request(app, "/api/auth/login", { method: "POST", body: { email: " EXISTING@EXAMPLE.COM ", password: "wrong-password" } });
+  assert.equal(wrongPassword.response.status, 401);
+  assert.equal(wrongPassword.payload.error, "Incorrect email or password.");
+  assert.equal(wrongPassword.payload.code, "INVALID_CREDENTIALS");
+
+  const missing = await request(app, "/api/auth/login", { method: "POST", body: { email: "missing@example.com", password: "correct-password" } });
+  assert.equal(missing.response.status, 404);
+  assert.equal(missing.payload.error, "No account found with this email. Please create an account first.");
+  assert.equal(missing.payload.code, "ACCOUNT_NOT_FOUND");
+
+  assert.ok(events.some(event => event.event === "login.request" && event.emailNormalized === true));
+  assert.ok(events.some(event => event.event === "login.lookup" && event.found === true));
+  assert.ok(events.some(event => event.event === "login.lookup" && event.found === false));
+  const serialized = JSON.stringify(events);
+  assert.doesNotMatch(serialized, /existing@example\.com|correct-password|wrong-password|passwordHash|session/i);
+});
+
+test("file-backed accounts survive a server restart when the same durable data directory is used", async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), "boardcall-restart-test-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const createApp = async () => {
+    const server = await createBoardCallServer({
+      dataDir,
+      environment: { NODE_ENV: "test" },
+      sendEmail: async () => {}
+    });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    return {
+      server,
+      baseURL: `http://127.0.0.1:${server.address().port}`,
+      close: () => new Promise(resolve => server.close(resolve))
+    };
+  };
+
+  const first = await createApp();
+  const signup = await request(first, "/api/auth/signup", { method: "POST", body: { email: "durable@example.com", password: "durable-password" } });
+  assert.equal(signup.response.status, 201);
+  await first.close();
+
+  const restarted = await createApp();
+  t.after(() => restarted.close());
+  const login = await request(restarted, "/api/auth/login", { method: "POST", body: { email: " DURABLE@EXAMPLE.COM ", password: "durable-password" } });
+  assert.equal(login.response.status, 200);
+});
+
+test("production blocks ephemeral account storage instead of reporting that accounts do not exist", async t => {
+  const runtimeEvents = [];
+  const authEvents = [];
+  const app = await startTestApp({
+    environment: { NODE_ENV: "production" },
+    accountStoragePersistent: false,
+    logRuntimeEvent: event => runtimeEvents.push(event),
+    logAuthEvent: event => authEvents.push(event)
+  });
+  t.after(() => app.close());
+
+  const health = await request(app, "/api/health");
+  assert.equal(health.response.status, 200);
+  assert.equal(health.payload.status, "degraded");
+  assert.equal(health.payload.accountStorage, "ephemeral-blocked");
+  assert.equal(health.payload.authAvailable, false);
+
+  const login = await request(app, "/api/auth/login", { method: "POST", body: { email: "existing@example.com", password: "correct-password" } });
+  assert.equal(login.response.status, 503);
+  assert.equal(login.payload.error, "Unable to sign in right now. Please try again.");
+  assert.equal(login.payload.code, "AUTH_STORAGE_UNAVAILABLE");
+
+  const reset = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "existing@example.com" } });
+  assert.equal(reset.response.status, 503);
+  assert.equal(reset.payload.code, "AUTH_STORAGE_UNAVAILABLE");
+  assert.equal(runtimeEvents[0].accountStoragePersistent, false);
+  assert.equal(runtimeEvents[0].authAvailable, false);
+  assert.ok(authEvents.some(event => event.event === "login.blocked" && event.storageAvailable === false));
+  const serialized = JSON.stringify({ runtimeEvents, authEvents });
+  assert.doesNotMatch(serialized, /existing@example\.com|correct-password|passwordHash|apiKey|sessionToken/i);
 });
 
 test("signup is never blocked when the optional welcome email cannot be delivered", async t => {
@@ -214,5 +303,5 @@ test("a password-email provider failure returns the required neutral error", asy
   await request(app, "/api/auth/signup", { method: "POST", body: { email: "failure@example.com", password: "long-enough-password" } });
   const failed = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "failure@example.com" } });
   assert.equal(failed.response.status, 503);
-  assert.equal(failed.payload.error, "Could not send email. Please try again later.");
+  assert.equal(failed.payload.error, "Could not send password reset email. Please try again.");
 });

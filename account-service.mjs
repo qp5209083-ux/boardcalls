@@ -18,6 +18,8 @@ const MAX_AVATAR_BYTES = 350_000;
 export const ACCOUNT_ERRORS = {
   accountExists: "An account with this email already exists. Please log in instead.",
   accountMissing: "No account found with this email. Please create an account first.",
+  invalidCredentials: "Incorrect email or password.",
+  signInUnavailable: "Unable to sign in right now. Please try again.",
   passwordLength: "Password must be at least 8 characters."
 };
 
@@ -309,10 +311,11 @@ export class AccountStore {
 }
 
 export class AccountService {
-  constructor({ store, sendEmail, logEmailError = () => {}, now = () => Date.now() }) {
+  constructor({ store, sendEmail, logEmailError = () => {}, logAuthEvent = () => {}, now = () => Date.now() }) {
     this.store = store;
     this.sendEmail = sendEmail;
     this.logEmailError = logEmailError;
+    this.logAuthEvent = logAuthEvent;
     this.now = now;
   }
 
@@ -322,6 +325,7 @@ export class AccountService {
 
   async signup({ email: inputEmail, password }) {
     const email = normalizeEmail(inputEmail);
+    this.logAuthEvent({ event: "signup.request", emailNormalized: email !== String(inputEmail || "") });
     validateEmail(email);
     validatePassword(password);
     const passwordHash = await hashPassword(password);
@@ -349,25 +353,39 @@ export class AccountService {
     });
     try {
       await this.sendEmail({ to: email, purpose: "welcome", username: result.user.username || "player" });
+      this.logAuthEvent({ event: "signup.welcome-email", delivered: true });
     } catch (error) {
       this.reportEmailFailure("welcome", error);
+      this.logAuthEvent({ event: "signup.welcome-email", delivered: false, code: String(error?.code || "EMAIL_SEND_FAILED") });
     }
+    this.logAuthEvent({ event: "signup.complete", created: true });
     return result;
   }
 
   async login({ email: inputEmail, password, remember = false }) {
     const email = normalizeEmail(inputEmail);
+    this.logAuthEvent({ event: "login.request", emailNormalized: email !== String(inputEmail || "") });
     validateEmail(email);
     const now = this.now();
-    return this.store.mutate(async database => {
-      const user = database.users.find(candidate => candidate.email === email);
-      if (!user) throw new AccountError(404, ACCOUNT_ERRORS.accountMissing, "ACCOUNT_NOT_FOUND");
-      if (!await passwordMatches(String(password || ""), user.passwordHash)) throw new AccountError(401, "Email or password is incorrect.", "INVALID_CREDENTIALS");
-      database.sessions = database.sessions.filter(session => session.expiresAt > now);
-      const session = createSessionRecord(user.id, remember, now);
-      database.sessions.push(session.record);
-      return { user: publicUser(user), session };
-    });
+    try {
+      return await this.store.mutate(async database => {
+        const user = database.users.find(candidate => candidate.email === email);
+        this.logAuthEvent({ event: "login.lookup", found: Boolean(user), storageAvailable: true });
+        if (!user) throw new AccountError(404, ACCOUNT_ERRORS.accountMissing, "ACCOUNT_NOT_FOUND");
+        const passwordValid = await passwordMatches(String(password || ""), user.passwordHash);
+        this.logAuthEvent({ event: "login.password", matched: passwordValid });
+        if (!passwordValid) throw new AccountError(401, ACCOUNT_ERRORS.invalidCredentials, "INVALID_CREDENTIALS");
+        database.sessions = database.sessions.filter(session => session.expiresAt > now);
+        const session = createSessionRecord(user.id, remember, now);
+        database.sessions.push(session.record);
+        this.logAuthEvent({ event: "login.complete", authenticated: true, remembered: Boolean(remember) });
+        return { user: publicUser(user), session };
+      });
+    } catch (error) {
+      if (error instanceof AccountError) throw error;
+      this.logAuthEvent({ event: "login.lookup", found: false, storageAvailable: false, code: "ACCOUNT_STORE_ERROR" });
+      throw new AccountError(503, ACCOUNT_ERRORS.signInUnavailable, "AUTH_SERVICE_UNAVAILABLE");
+    }
   }
 
   async session(rawToken) {
@@ -592,24 +610,33 @@ export class AccountService {
 
   async requestPasswordReset(inputEmail) {
     const email = normalizeEmail(inputEmail);
-    if (!EMAIL_PATTERN.test(email)) return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
+    this.logAuthEvent({ event: "password-reset.request", emailNormalized: email !== String(inputEmail || "") });
+    if (!EMAIL_PATTERN.test(email)) {
+      this.logAuthEvent({ event: "password-reset.lookup", found: false, validEmail: false });
+      return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
+    }
     const now = this.now();
     return this.store.mutate(async database => {
       const user = database.users.find(candidate => candidate.email === email);
+      this.logAuthEvent({ event: "password-reset.lookup", found: Boolean(user), validEmail: true });
       if (!user) return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
       const recent = database.resets.find(record => record.email === email && record.expiresAt > now);
       if (recent?.codeHash && now - recent.lastSentAt < CODE_COOLDOWN_MS) {
+        this.logAuthEvent({ event: "password-reset.cooldown", active: true });
         return { accepted: true, retryAfter: Math.ceil((CODE_COOLDOWN_MS - (now - recent.lastSentAt)) / 1000) };
       }
       const challenge = newCodeChallenge(email, now, recent);
       try {
         await this.sendEmail({ to: email, code: challenge.code, purpose: "reset-password" });
+        this.logAuthEvent({ event: "password-reset.email", delivered: true });
       } catch (error) {
         this.reportEmailFailure("reset-password", error);
-        throw new AccountError(503, "Could not send email. Please try again later.", "EMAIL_SEND_FAILED");
+        this.logAuthEvent({ event: "password-reset.email", delivered: false, code: String(error?.code || "EMAIL_SEND_FAILED") });
+        throw new AccountError(503, "Could not send password reset email. Please try again.", "EMAIL_SEND_FAILED");
       }
       database.resets = database.resets.filter(record => record.email !== email);
       database.resets.push(challenge.record);
+      this.logAuthEvent({ event: "password-reset.record", created: true, codeHashed: true });
       return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
     });
   }
