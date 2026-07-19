@@ -2,17 +2,17 @@ import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  AccountError,
+  AccountService,
+  AccountStore,
+  clearSessionCookie,
+  sessionCookie
+} from "./account-service.mjs";
 import { createGame, playMove } from "./chess-engine.js";
+import { createEmailSender } from "./email-service.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
-const configuredPort = Number(process.env.PORT ?? 4173);
-const host = process.env.HOST || "0.0.0.0";
-
-if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65_535) {
-  throw new Error("PORT must be an integer between 1 and 65535");
-}
-
-const port = configuredPort;
 const assetsRoot = join(root, "assets");
 const publicFiles = new Set([
   "index.html",
@@ -20,30 +20,36 @@ const publicFiles = new Set([
   "app.js",
   "chess-engine.js",
   "analysis-worker.js"
-].map((file) => join(root, file)));
+].map(file => join(root, file)));
 const mime = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
   ".svg": "image/svg+xml",
   ".json": "application/json; charset=utf-8"
 };
 
-async function readJSON(req) {
+async function readJSON(req, limit = 250_000) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 250_000) throw new Error("Request body is too large");
+    if (size > limit) throw new AccountError(413, "Request body is too large.", "BODY_TOO_LARGE");
     chunks.push(chunk);
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  } catch {
+    throw new AccountError(400, "Request body must be valid JSON.", "INVALID_JSON");
+  }
 }
-
-function sendJSON(res, status, payload) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+function sendJSON(res, status, payload, headers = {}) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
   res.end(JSON.stringify(payload));
 }
 
@@ -52,82 +58,242 @@ function sendText(res, status, message) {
   res.end(message);
 }
 
-const server = createServer(async (req, res) => {
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "DENY");
-  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", "camera=(self), microphone=(self)");
+function parseCookies(header = "") {
+  return Object.fromEntries(header.split(";").map(value => value.trim()).filter(Boolean).map(value => {
+    const index = value.indexOf("=");
+    const key = index >= 0 ? value.slice(0, index) : value;
+    const encoded = index >= 0 ? value.slice(index + 1) : "";
+    try { return [key, decodeURIComponent(encoded)]; } catch { return [key, ""]; }
+  }));
+}
 
+function requestIsSecure(req, environment) {
+  return environment.NODE_ENV === "production" || req.headers["x-forwarded-proto"] === "https";
+}
+
+function sameOriginRequest(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
   try {
-    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
-    if (req.method === "GET" && url.pathname === "/api/health") {
-      return sendJSON(res, 200, { status: "ok" });
-    }
-    if (req.method === "POST" && url.pathname === "/api/validate-move") {
-      const payload = await readJSON(req);
-      const game = createGame(Number(payload.minutes) || 5);
-      for (const savedMove of payload.history || []) {
-        if (!playMove(game, savedMove)) return sendJSON(res, 409, { legal: false, reason: "Saved game history is invalid" });
-      }
-      const record = playMove(game, payload.move || {});
-      if (!record) return sendJSON(res, 409, { legal: false, reason: "Move is illegal or promotion choice is missing" });
-      return sendJSON(res, 200, {
-        legal: true,
-        move: { from: record.from, to: record.to, promotion: record.promotion || null, notation: record.notation },
-        status: game.status,
-        winner: game.winner
-      });
-    }
-    if (url.pathname.startsWith("/api/")) return sendJSON(res, 404, { error: "Not found" });
-
-    if (req.method !== "GET" && req.method !== "HEAD") {
-      res.setHeader("Allow", "GET, HEAD");
-      return sendText(res, 405, "Method not allowed");
-    }
-
-    let requested;
-    try {
-      requested = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
-    } catch {
-      return sendText(res, 400, "Invalid URL");
-    }
-
-    let filePath = resolve(root, `.${requested}`);
-    if (!filePath.startsWith(`${root}${sep}`)) return sendText(res, 403, "Forbidden");
-
-    let isAsset = filePath.startsWith(`${assetsRoot}${sep}`);
-    const isPublicFile = publicFiles.has(filePath);
-    const info = isAsset || isPublicFile ? await stat(filePath).catch(() => null) : null;
-    if (!info?.isFile()) {
-      const acceptsHTML = req.headers.accept?.includes("text/html");
-      if (!extname(requested) && acceptsHTML) {
-        filePath = join(root, "index.html");
-        isAsset = false;
-      } else {
-        return sendText(res, 404, "Not found");
-      }
-    }
-
-    const body = await readFile(filePath);
-    res.writeHead(200, {
-      "Content-Type": mime[extname(filePath)] || "application/octet-stream",
-      "Cache-Control": isAsset ? "public, max-age=604800" : "no-cache"
-    });
-    res.end(req.method === "HEAD" ? undefined : body);
-  } catch (error) {
-    console.error(error);
-    sendText(res, 500, "BoardCall server error");
+    const originURL = new URL(origin);
+    const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+    return originURL.host === forwardedHost;
+  } catch {
+    return false;
   }
-});
+}
 
-export { server };
+function clientAddress(req) {
+  return String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+}
 
-server.listen(port, host, () => {
-  console.log(`BoardCall is listening on http://${host}:${port}`);
-});
+function createLimiter() {
+  const buckets = new Map();
+  return (key, maximum, windowMs) => {
+    const now = Date.now();
+    const recent = (buckets.get(key) || []).filter(timestamp => timestamp > now - windowMs);
+    recent.push(now);
+    buckets.set(key, recent);
+    if (recent.length > maximum) throw new AccountError(429, "Too many requests. Please try again later.", "RATE_LIMITED");
+  };
+}
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
-    server.close(() => process.exit(0));
+function apiError(res, error) {
+  if (error instanceof AccountError || Number.isInteger(error.status)) {
+    return sendJSON(res, error.status || 500, {
+      error: error.message,
+      code: error.code || "REQUEST_FAILED",
+      ...(error.details || {})
+    });
+  }
+  console.error(error);
+  return sendJSON(res, 500, { error: "BoardCall server error", code: "SERVER_ERROR" });
+}
+
+export async function createBoardCallServer(options = {}) {
+  const environment = options.environment || process.env;
+  const store = options.store || await new AccountStore(resolve(options.dataDir || environment.DATA_DIR || join(root, ".data"))).initialize();
+  const accounts = options.accounts || new AccountService({
+    store,
+    sendEmail: options.sendEmail || createEmailSender(environment),
+    now: options.now
   });
+  const takeRateLimit = createLimiter();
+
+  const server = createServer(async (req, res) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(self), microphone=(self)");
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+
+    try {
+      const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+      const cookies = parseCookies(req.headers.cookie);
+      const rawToken = cookies.bc_session || "";
+      const secureCookie = requestIsSecure(req, environment);
+      const rateKey = `${clientAddress(req)}:${url.pathname}`;
+
+      if (!["GET", "HEAD", "OPTIONS"].includes(req.method || "GET") && !sameOriginRequest(req)) {
+        throw new AccountError(403, "Cross-origin request blocked.", "ORIGIN_BLOCKED");
+      }
+
+      const authenticated = async () => {
+        const user = await accounts.session(rawToken);
+        if (!user) throw new AccountError(401, "Please log in to continue.", "AUTH_REQUIRED");
+        return user;
+      };
+
+      if (req.method === "GET" && url.pathname === "/api/health") {
+        return sendJSON(res, 200, { status: "ok" });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/signup") {
+        takeRateLimit(rateKey, 8, 15 * 60 * 1000);
+        const result = await accounts.signup(await readJSON(req));
+        return sendJSON(res, 202, result);
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/signup/resend") {
+        takeRateLimit(rateKey, 8, 15 * 60 * 1000);
+        const { pendingId } = await readJSON(req);
+        return sendJSON(res, 200, await accounts.resendSignup(String(pendingId || "")));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/signup/verify") {
+        takeRateLimit(rateKey, 12, 15 * 60 * 1000);
+        const result = await accounts.verifySignup(await readJSON(req));
+        return sendJSON(res, 200, { user: result.user }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/login") {
+        takeRateLimit(rateKey, 12, 15 * 60 * 1000);
+        const result = await accounts.login(await readJSON(req));
+        return sendJSON(res, 200, { user: result.user }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/session") {
+        const user = await accounts.session(rawToken);
+        return sendJSON(res, 200, { authenticated: Boolean(user), user });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+        await accounts.logout(rawToken);
+        return sendJSON(res, 200, { success: true }, { "Set-Cookie": clearSessionCookie({ secure: secureCookie }) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
+        takeRateLimit(rateKey, 6, 15 * 60 * 1000);
+        const { email } = await readJSON(req);
+        await accounts.requestPasswordReset(email);
+        return sendJSON(res, 202, { message: "If an account uses that email, a verification code has been sent." });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/password-reset/confirm") {
+        takeRateLimit(rateKey, 10, 15 * 60 * 1000);
+        await accounts.resetPassword(await readJSON(req));
+        return sendJSON(res, 200, { success: true }, { "Set-Cookie": clearSessionCookie({ secure: secureCookie }) });
+      }
+
+      if (req.method === "PUT" && url.pathname === "/api/profile/username") {
+        const user = await authenticated();
+        const { username } = await readJSON(req);
+        return sendJSON(res, 200, { user: await accounts.updateUsername(user.id, username) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/profile/avatar") {
+        const user = await authenticated();
+        const { dataUrl } = await readJSON(req, 700_000);
+        return sendJSON(res, 200, { user: await accounts.updateAvatar(user.id, dataUrl) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/account/password/request") {
+        takeRateLimit(rateKey, 6, 15 * 60 * 1000);
+        const user = await authenticated();
+        return sendJSON(res, 202, await accounts.requestPasswordChange(user.id));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/account/password/confirm") {
+        takeRateLimit(rateKey, 10, 15 * 60 * 1000);
+        const user = await authenticated();
+        const payload = await readJSON(req);
+        await accounts.changePassword({ userId: user.id, rawToken, ...payload });
+        return sendJSON(res, 200, { success: true });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/validate-move") {
+        const payload = await readJSON(req);
+        const game = createGame(Number(payload.minutes) || 5);
+        for (const savedMove of payload.history || []) {
+          if (!playMove(game, savedMove)) return sendJSON(res, 409, { legal: false, reason: "Saved game history is invalid" });
+        }
+        const record = playMove(game, payload.move || {});
+        if (!record) return sendJSON(res, 409, { legal: false, reason: "Move is illegal or promotion choice is missing" });
+        return sendJSON(res, 200, {
+          legal: true,
+          move: { from: record.from, to: record.to, promotion: record.promotion || null, notation: record.notation },
+          status: game.status,
+          winner: game.winner
+        });
+      }
+
+      if (url.pathname.startsWith("/api/")) return sendJSON(res, 404, { error: "Not found", code: "NOT_FOUND" });
+
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        res.setHeader("Allow", "GET, HEAD");
+        return sendText(res, 405, "Method not allowed");
+      }
+
+      let requested;
+      try {
+        requested = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
+      } catch {
+        return sendText(res, 400, "Invalid URL");
+      }
+
+      let filePath = resolve(root, `.${requested}`);
+      if (!filePath.startsWith(`${root}${sep}`)) return sendText(res, 403, "Forbidden");
+
+      let isAsset = filePath.startsWith(`${assetsRoot}${sep}`);
+      const isPublicFile = publicFiles.has(filePath);
+      const info = isAsset || isPublicFile ? await stat(filePath).catch(() => null) : null;
+      if (!info?.isFile()) {
+        const acceptsHTML = req.headers.accept?.includes("text/html");
+        if (!extname(requested) && acceptsHTML) {
+          filePath = join(root, "index.html");
+          isAsset = false;
+        } else {
+          return sendText(res, 404, "Not found");
+        }
+      }
+
+      const body = await readFile(filePath);
+      res.writeHead(200, {
+        "Content-Type": mime[extname(filePath)] || "application/octet-stream",
+        "Cache-Control": isAsset ? "public, max-age=604800" : "no-cache"
+      });
+      res.end(req.method === "HEAD" ? undefined : body);
+    } catch (error) {
+      apiError(res, error);
+    }
+  });
+
+  return server;
+}
+
+const isMainModule = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+
+if (isMainModule) {
+  const configuredPort = Number(process.env.PORT ?? 4173);
+  const host = process.env.HOST || "0.0.0.0";
+  if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65_535) {
+    throw new Error("PORT must be an integer between 1 and 65535");
+  }
+  const server = await createBoardCallServer();
+  server.listen(configuredPort, host, () => {
+    console.log(`BoardCall is listening on http://${host}:${configuredPort}`);
+  });
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => server.close(() => process.exit(0)));
+  }
 }

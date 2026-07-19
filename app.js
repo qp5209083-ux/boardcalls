@@ -10,6 +10,7 @@ import {
   pieceSymbols,
   playCoordinateMove,
   playMove,
+  premoveMovesFor,
   resignGame,
   timeoutGame,
   toAlgebraic
@@ -17,10 +18,13 @@ import {
 
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
+const initialSoundEnabled = (() => {
+  try { return localStorage.getItem("boardcall:sounds") !== "off"; } catch { return true; }
+})();
 
 const state = {
   view: "welcome",
-  user: { username: "rookie_mia", email: "mia@boardcall.app", rating: 1268, wins: 48, losses: 31 },
+  user: { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0 },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
   playerColor: "w",
@@ -28,6 +32,9 @@ const state = {
   selected: null,
   legal: [],
   promotion: null,
+  premove: null,
+  premoveSelection: null,
+  premoveLegal: [],
   moveSubmitting: false,
   gameId: null,
   gamePanel: "moves",
@@ -52,7 +59,15 @@ const state = {
   favorites: new Set([2]),
   completed: new Set([1, 4]),
   usernameDraft: "",
-  authEmail: ""
+  authEmail: "",
+  authError: "",
+  authInfo: "",
+  authBusy: false,
+  pendingSignup: null,
+  passwordResetEmail: "",
+  soundsEnabled: initialSoundEnabled,
+  audioContext: null,
+  endSoundForGame: null
 };
 
 const gameSync = "BroadcastChannel" in globalThis ? new BroadcastChannel("boardcall-live-games") : null;
@@ -75,11 +90,13 @@ gameSync?.addEventListener("message", event => {
   if (payload.color !== state.game.turn || payload.color === state.playerColor) return;
   const record = playMove(state.game, payload);
   if (!record) return;
+  playMoveSound(record);
   state.promotion = null;
   state.selected = null;
   state.legal = [];
   render();
   checkGameComplete();
+  void attemptPremove();
 });
 
 const iconPaths = {
@@ -135,7 +152,7 @@ function icon(name, size = 20) {
 }
 
 function brandMark() {
-  return `<img class="brand-mark" src="/assets/boardcall-app-icon.png" alt="" aria-hidden="true">`;
+  return `<img class="brand-mark" src="/assets/boardcall-app-icon.svg" alt="" aria-hidden="true">`;
 }
 
 function brandLogo(light = false, large = false) {
@@ -154,7 +171,13 @@ function escapeHTML(value = "") {
   return String(value).replace(/[&<>'"]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#039;", '"': "&quot;" }[char]));
 }
 
-function avatar(name, extra = "") { return `<span class="avatar ${extra}">${initials(name)}</span>`; }
+function avatar(name, extra = "", source = undefined) {
+  const avatarSource = source === undefined && name === state.user.username ? state.user.avatar : source;
+  const content = avatarSource
+    ? `<img src="${escapeHTML(avatarSource)}" alt="" loading="lazy" decoding="async">`
+    : `<span class="avatar-default" aria-hidden="true">♜</span><span class="sr-only">Default BoardCall avatar</span>`;
+  return `<span class="avatar ${extra}" title="${escapeHTML(name)}">${content}</span>`;
+}
 
 function toast(message) {
   const el = document.createElement("div");
@@ -164,10 +187,99 @@ function toast(message) {
   setTimeout(() => el.remove(), 2800);
 }
 
+async function apiRequest(path, { method = "GET", body } = {}) {
+  const response = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  let payload = {};
+  try { payload = await response.json(); } catch {}
+  if (!response.ok) {
+    const error = new Error(payload.error || "BoardCall could not complete that request.");
+    error.code = payload.code;
+    error.retryAfter = payload.retryAfter;
+    throw error;
+  }
+  return payload;
+}
+
+function applyUser(user) {
+  if (!user) return;
+  state.user = {
+    id: user.id,
+    username: user.username || "Player",
+    email: user.email || "",
+    avatar: user.avatar || null,
+    rating: Number(user.rating) || 1200,
+    wins: Number(user.wins) || 0,
+    losses: Number(user.losses) || 0
+  };
+}
+
+function authFeedback() {
+  if (state.authError) return `<div class="form-message error" role="alert">${escapeHTML(state.authError)}</div>`;
+  if (state.authInfo) return `<div class="form-message success" role="status">${escapeHTML(state.authInfo)}</div>`;
+  return "";
+}
+
+function audioContext() {
+  if (!state.soundsEnabled) return null;
+  const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!AudioContext) return null;
+  if (!state.audioContext) state.audioContext = new AudioContext();
+  if (state.audioContext.state === "suspended") state.audioContext.resume().catch(() => {});
+  return state.audioContext;
+}
+
+function playSound(kind) {
+  const context = audioContext();
+  if (!context) return;
+  const notes = {
+    move: [[220, .045], [165, .055]],
+    capture: [[150, .055], [105, .08]],
+    check: [[330, .055], [440, .08]],
+    checkmate: [[440, .07], [330, .07], [220, .13]],
+    start: [[220, .06], [330, .07], [440, .1]],
+    end: [[330, .08], [247, .08], [196, .13]]
+  }[kind] || [[220, .06]];
+  let start = context.currentTime;
+  for (const [frequency, duration] of notes) {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(frequency, start);
+    gain.gain.setValueAtTime(.0001, start);
+    gain.gain.exponentialRampToValueAtTime(.075, start + .008);
+    gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(start);
+    oscillator.stop(start + duration + .01);
+    start += duration * .72;
+  }
+}
+
+function playMoveSound(record) {
+  if (!record) return;
+  if (record.notation?.endsWith("#")) playSound("checkmate");
+  else if (record.notation?.endsWith("+")) playSound("check");
+  else if (record.capture) playSound("capture");
+  else playSound("move");
+}
+
+function updateSoundPreference(enabled) {
+  state.soundsEnabled = Boolean(enabled);
+  try { localStorage.setItem("boardcall:sounds", state.soundsEnabled ? "on" : "off"); } catch {}
+  if (state.soundsEnabled) playSound("move");
+}
+
 function setView(view) {
   state.view = view;
   state.modal = null;
   state.resultVisible = false;
+  state.authError = "";
+  state.authInfo = "";
   window.scrollTo({ top: 0, behavior: "smooth" });
   render();
 }
@@ -211,11 +323,12 @@ function signupView() {
   return `<main class="auth-page">${authVisual()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} Back</button>
     <form class="auth-card stack" id="signup-form">
+      ${authFeedback()}
       <div><div class="eyebrow">Start playing</div><h2>Create your account</h2><p class="lead">Just your email—no social login, no distractions.</p></div>
       <div class="field"><label for="signup-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
       <div class="field"><label for="signup-password">Create password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="signup-password" name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" minlength="8" required></div><span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
       <label class="check-row"><input name="terms" type="checkbox" required> I agree to the Terms of Play and Privacy Policy</label>
-      <button class="btn btn-primary wide" type="submit">Continue ${icon("arrow",18)}</button>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Creating account…" : `Continue ${icon("arrow",18)}`}</button>
       <p class="auth-foot">Already a member? <button class="link-button" type="button" data-view="login">Log in</button></p>
     </form>
   </section></main>`;
@@ -225,11 +338,53 @@ function loginView() {
   return `<main class="auth-page">${authVisual()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} Back</button>
     <form class="auth-card stack" id="login-form">
+      ${authFeedback()}
       <div><div class="eyebrow">Welcome back</div><h2>Ready for your next game?</h2><p class="lead">Log in with the email you used to create your account.</p></div>
       <div class="field"><label for="login-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
       <div class="field"><div class="row between"><label for="login-password">Password</label><button class="link-button" type="button" data-action="forgot">Forgot password?</button></div><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" required></div></div>
-      <button class="btn btn-primary wide" type="submit">Log in ${icon("arrow",18)}</button>
+      <label class="check-row"><input name="remember" type="checkbox"> Remember me on this device</label>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Logging in…" : `Log in ${icon("arrow",18)}`}</button>
       <p class="auth-foot">New to BoardCall? <button class="link-button" type="button" data-view="signup">Create an account</button></p>
+    </form>
+  </section></main>`;
+}
+
+function verificationView() {
+  const email = state.pendingSignup?.email || state.authEmail;
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="signup">${icon("chevronLeft",16)} Back</button>
+    <form class="auth-card stack" id="verification-form">
+      <div><div class="eyebrow">Check your inbox</div><h2>Verify your email</h2><p class="lead">Enter the 6-digit code sent to ${escapeHTML(email)}. It expires in 10 minutes.</p></div>
+      ${authFeedback()}
+      <div class="field"><label for="verification-code">Verification code</label><input id="verification-code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required></div>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Checking code…" : "Verify account"}</button>
+      <button class="btn btn-light wide" type="button" data-action="resend-verification" ${state.authBusy ? "disabled" : ""}>Resend code</button>
+      <p class="terms">Codes are checked securely by the BoardCall server. Five incorrect attempts require a new code.</p>
+    </form>
+  </section></main>`;
+}
+
+function forgotPasswordView() {
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="login">${icon("chevronLeft",16)} Back</button>
+    <form class="auth-card stack" id="forgot-form">
+      <div><div class="eyebrow">Account recovery</div><h2>Reset your password</h2><p class="lead">We’ll email a verification code if an account uses this address.</p></div>
+      ${authFeedback()}
+      <div class="field"><label for="forgot-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="forgot-email" name="email" type="email" autocomplete="email" value="${escapeHTML(state.passwordResetEmail)}" required></div></div>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Sending…" : "Send reset code"}</button>
+    </form>
+  </section></main>`;
+}
+
+function resetPasswordView() {
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} Back</button>
+    <form class="auth-card stack" id="reset-form">
+      <div><div class="eyebrow">Secure reset</div><h2>Choose a new password</h2><p class="lead">Enter the code sent to ${escapeHTML(state.passwordResetEmail)} and a new password.</p></div>
+      ${authFeedback()}
+      <div class="field"><label for="reset-code">Verification code</label><input id="reset-code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+      <div class="field"><label for="reset-password">New password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="reset-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div></div>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Updating…" : "Set new password"}</button>
     </form>
   </section></main>`;
 }
@@ -369,6 +524,7 @@ function matchmakingOverlay() {
   const friend = state.setup.type === "friend";
   return `<div class="matchmaking"><div class="matchmaking-card">
     <div class="radar">${icon(friend ? "link" : "search",34)}</div>
+    <div class="matchmaking-avatars">${avatar(state.user.username, "lg")}${avatar(opponent().username, "lg dark")}</div>
     <h2>${friend ? "Private game created" : state.matchmakingStep ? "Opponent found!" : "Finding your match…"}</h2>
     <p class="muted">${friend ? "Your invite is ready. For this prototype, we'll connect a demo opponent." : state.matchmakingStep ? "AlexRook · 1,274 · Great connection" : `Searching for a ${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes}-minute player near your rating.`}</p>
     ${state.matchmakingStep ? `<div class="badge" style="margin:5px auto 15px">${icon("shield",13)} Fair-play verified</div>` : `<div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">Usually under 10 seconds</small></div>`}
@@ -402,8 +558,8 @@ function boardHTML(board, {
   orientation = state.boardOrientation,
   review = false,
   interactionAttr = "data-square",
-  selection = state.selected,
-  legalMoves = state.legal,
+  selection = state.game?.turn === state.playerColor ? state.selected : state.premoveSelection,
+  legalMoves = state.game?.turn === state.playerColor ? state.legal : state.premoveLegal,
   gameContext = state.game,
   highlightMove = null
 } = {}) {
@@ -418,11 +574,13 @@ function boardHTML(board, {
     const selected = !review && selection?.row === row && selection?.col === col;
     const legal = !review && legalMoves.find(move => move.to.row === row && move.to.col === col);
     const last = markedMove && ((markedMove.from.row === row && markedMove.from.col === col) || (markedMove.to.row === row && markedMove.to.col === col));
+    const premoveFrom = !review && state.premove?.from.row === row && state.premove?.from.col === col;
+    const premoveTo = !review && state.premove?.to.row === row && state.premove?.to.col === col;
     const inCheck = currentCheck && piece?.type === "k" && piece.color === currentCheck;
     const rankCoord = displayCol === 0 ? `<span class="coord rank">${8 - row}</span>` : "";
     const fileCoord = displayRow === 7 ? `<span class="coord file">${files[col]}</span>` : "";
-    html += `<button class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""}" ${interactive ? `${interactionAttr}="${row},${col}"` : "disabled"} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
-      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}
+    html += `<button class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""} ${premoveFrom ? "premove-from" : ""} ${premoveTo ? "premove-to" : ""}" ${interactive ? `${interactionAttr}="${row},${col}"` : "disabled"} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
+      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""} ${state.game?.turn !== state.playerColor ? "premove-dot" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"} ${last && markedMove?.to.row === row && markedMove?.to.col === col ? "just-moved" : ""}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}
     </button>`;
   }));
   return `<div class="chess-board">${html}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
@@ -445,7 +603,7 @@ function moveHistoryHTML() {
 }
 
 function chatHTML() {
-  return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div>`).join("")}</div>
+  return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message-row ${message.mine ? "mine" : ""}">${avatar(message.mine ? state.user.username : opponent().username, "chat-avatar")}<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div></div>`).join("")}</div>
   <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder="Write a respectful message…" aria-label="Chat message"><button class="btn btn-primary" aria-label="Send">${icon("send",16)}</button></form>`;
 }
 
@@ -470,6 +628,7 @@ function gameStatusText() {
   if (state.game.status !== "active") return "Game complete";
   const check = isInCheck(state.game.board, state.game.turn);
   if (check) return `${state.game.turn === state.playerColor ? "Your king" : "Opponent's king"} is in check`;
+  if (state.premove) return `Premove queued: ${toAlgebraic(state.premove.from.row, state.premove.from.col)}–${toAlgebraic(state.premove.to.row, state.premove.to.col)}`;
   return state.game.turn === state.playerColor ? "Your turn — take your time" : `${opponent().username} is thinking…`;
 }
 
@@ -870,7 +1029,7 @@ function resultOverlay() {
   const won = state.game?.winner === state.playerColor;
   const draw = !state.game?.winner;
   const reason = state.game?.status === "resigned" ? "by resignation" : state.game?.status === "timeout" ? "on time" : state.game?.status === "checkmate" ? "by checkmate" : state.game?.status === "stalemate" ? "by stalemate" : "by draw";
-  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${won ? state.user.username : opponent().username} wins ${reason}.`}</p></div><div class="result-body stack">
+  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${avatar(opponent().username, "lg dark")}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${won ? state.user.username : opponent().username} wins ${reason}.`}</p></div><div class="result-body stack">
     <div class="rating-change"><div><small class="muted">Rapid rating</small><strong>${state.user.rating}</strong></div>${icon("arrow",20)}<div><small class="muted">New rating</small><strong class="${won ? "positive" : "negative"}">${draw ? state.user.rating : state.user.rating + (won ? 11 : -8)}</strong></div><span class="badge ${won ? "" : "red"}">${draw ? "±0" : won ? "+11" : "−8"}</span></div>
     <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
     <div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div><button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>
@@ -913,7 +1072,7 @@ const settingsSections = [
 function settingsContent() {
   if (state.settingsTab === "Account") return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Password</h4><p>Last changed 3 months ago</p></div><button class="btn btn-light btn-sm" data-action="change-password">Update</button></div><div class="setting-row"><div><h4>Username</h4><p>${state.user.username} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
   if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
-  if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
+  if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for games and Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Chess move sounds</h4><p>Move, capture, check, checkmate, start, and end cues.</p></div><button class="btn btn-light btn-sm" data-action="toggle-sounds" aria-pressed="${state.soundsEnabled}">${state.soundsEnabled ? "Turn off" : "Turn on"}</button></div><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
   if (state.settingsTab === "Privacy") return `<h2>Privacy</h2><p class="muted">Control who can contact you and view your activity.</p>${[["Show online status","Friends can see when you're available",true],["Allow friend requests","Players can add you by username",true],["Show match history","Other players can see your recent games",true],["Messages from non-friends","Allow post-game messages from opponents",false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
   return `<h2>Blocked users</h2><p class="muted">Blocked players cannot message, call, invite, or add you.</p><div class="empty-state">${icon("shield",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">Your block list is empty</h3><p>You can block someone from their profile or the safety menu in a game.</p></div>`;
 }
@@ -923,6 +1082,9 @@ function settingsView() {
 }
 
 function modalView() {
+  if (state.modal === "password") {
+    return `<div class="modal-backdrop"><form class="modal stack" id="password-change-form"><div class="row between"><h2>Change password</h2><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">Enter the verification code sent to ${escapeHTML(state.user.email)}, then choose a new password.</p><div class="field"><label for="password-change-code">Verification code</label><input id="password-change-code" class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div><div class="field"><label for="password-change-value">New password</label><input id="password-change-value" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Update password</button></div></form></div>`;
+  }
   const modals = {
     resign: ["Resign this game?", "The game will end immediately and count as a loss. This cannot be undone.", "Keep playing", "Resign", "confirm-resign"],
     draw: ["Offer a draw?", "Your opponent can accept or decline. The game continues while they decide.", "Cancel", "Send offer", "confirm-draw"],
@@ -930,12 +1092,18 @@ function modalView() {
     profile: ["Edit profile", "Your username must still follow BoardCall's uniqueness and community rules.", "Cancel", "Save changes", "save-profile"]
   };
   const [title,text,cancel,confirm,action] = modals[state.modal] || ["BoardCall", "This action is ready in the prototype.", "Close", "Done", "close-modal"];
-  return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>${title}</h2><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">${text}</p>${state.modal === "profile" ? `<div class="field"><label>Display name</label><input id="profile-name" value="${escapeHTML(state.user.username)}"></div>` : state.modal === "report" ? `<div class="field"><label>Reason</label><select id="report-reason"><option>Harassment or abusive chat</option><option>Offensive username</option><option>Suspected cheating</option><option>Other safety concern</option></select></div>` : ""}<div class="modal-actions"><button class="btn btn-light" data-action="close-modal">${cancel}</button><button class="btn ${state.modal === "resign" ? "btn-danger" : "btn-primary"}" data-action="${action}">${confirm}</button></div></section></div>`;
+  const modalFields = state.modal === "profile"
+    ? `<div class="profile-avatar-editor">${avatar(state.user.username, "lg")}<div><label class="btn btn-light btn-sm" for="profile-avatar-file">Choose profile picture</label><input id="profile-avatar-file" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp"><p class="field-hint">JPG, PNG, or WebP. Images are cropped to a square and resized automatically.</p></div></div><div class="field"><label>Display name</label><input id="profile-name" value="${escapeHTML(state.user.username)}"></div>`
+    : state.modal === "report"
+      ? `<div class="field"><label>Reason</label><select id="report-reason"><option>Harassment or abusive chat</option><option>Offensive username</option><option>Suspected cheating</option><option>Other safety concern</option></select></div>`
+      : "";
+  return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>${title}</h2><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">${text}</p>${modalFields}<div class="modal-actions"><button class="btn btn-light" data-action="close-modal">${cancel}</button><button class="btn ${state.modal === "resign" ? "btn-danger" : "btn-primary"}" data-action="${action}">${confirm}</button></div></section></div>`;
 }
 
 function render() {
   const views = {
-    welcome: welcomeView, signup: signupView, login: loginView, username: usernameView,
+    welcome: welcomeView, signup: signupView, login: loginView, verify: verificationView,
+    forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
     home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
     friends: friendsView, classes: classesView, profile: profileView, settings: settingsView
   };
@@ -965,6 +1133,9 @@ function launchGame() {
   state.selected = null;
   state.legal = [];
   state.promotion = null;
+  state.premove = null;
+  state.premoveSelection = null;
+  state.premoveLegal = [];
   state.moveSubmitting = false;
   state.reviewAnalysis = null;
   state.reviewStatus = "idle";
@@ -973,10 +1144,12 @@ function launchGame() {
   state.matchmaking = false;
   state.matchmakingStep = 0;
   state.resultVisible = false;
+  state.endSoundForGame = null;
   state.view = "game";
   render();
   requestAnimationFrame(() => window.scrollTo(0, 0));
   toast(`You have the ${state.playerColor === "w" ? "white" : "black"} pieces`);
+  playSound("start");
   if (state.playerColor === "b") scheduleOpponentMove();
 }
 
@@ -1012,38 +1185,95 @@ function scheduleOpponentMove() {
     if (!state.game || state.game.status !== "active" || state.game.turn === state.playerColor) { state.thinking = false; return; }
     const moves = allLegalMoves(state.game);
     moves.sort((a, b) => movePriority(b) - movePriority(a));
-    if (moves[0]) publishMove(playMove(state.game, moves[0]));
+    const record = moves[0] ? playMove(state.game, moves[0]) : null;
+    if (record) {
+      publishMove(record);
+      playMoveSound(record);
+    }
     state.thinking = false;
     state.selected = null;
     state.legal = [];
     render();
     checkGameComplete();
+    void attemptPremove();
   }, 650 + Math.random() * 650);
 }
 
 function checkGameComplete() {
   if (state.game?.status !== "active" && state.view === "game") {
+    if (state.endSoundForGame !== state.gameId) {
+      state.endSoundForGame = state.gameId;
+      playSound(state.game.status === "checkmate" ? "checkmate" : "end");
+    }
     setTimeout(() => {
       if (state.view === "game") { state.resultVisible = true; render(); }
     }, 450);
   }
 }
 
+function clearPremove() {
+  state.premove = null;
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+}
+
+function queuePremove(move) {
+  state.premove = { from: { ...move.from }, to: { ...move.to }, promotion: move.promotion || null };
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+  state.promotion = null;
+  render();
+}
+
 function handleSquare(row, col) {
-  if (!state.game || state.game.status !== "active") return;
-  if (state.promotion) return;
-  if (state.game.turn !== state.playerColor) { toast("Wait for your opponent's move"); return; }
+  if (!state.game || state.game.status !== "active" || state.moveSubmitting || state.promotion) return;
   const piece = state.game.board[row][col];
+
+  if (state.game.turn !== state.playerColor) {
+    const clickedQueuedSquare = state.premove && (
+      (state.premove.from.row === row && state.premove.from.col === col)
+      || (state.premove.to.row === row && state.premove.to.col === col)
+    );
+    if (clickedQueuedSquare) {
+      clearPremove();
+      render();
+      toast("Premove cancelled");
+      return;
+    }
+    const destinationMoves = state.premoveLegal.filter(move => move.to.row === row && move.to.col === col);
+    if (state.premoveSelection && destinationMoves.length) {
+      if (destinationMoves.some(move => move.promotion)) {
+        state.promotion = { color: state.playerColor, moves: destinationMoves, premove: true };
+        state.premoveSelection = null;
+        state.premoveLegal = [];
+        render();
+        return;
+      }
+      queuePremove(destinationMoves[0]);
+      return;
+    }
+    if (piece?.color === state.playerColor) {
+      state.premoveSelection = { row, col };
+      state.premoveLegal = premoveMovesFor(state.game, row, col);
+    } else {
+      state.premoveSelection = null;
+      state.premoveLegal = [];
+    }
+    render();
+    return;
+  }
+
+  clearPremove();
   const destinationMoves = state.legal.filter(move => move.to.row === row && move.to.col === col);
   if (state.selected && destinationMoves.length) {
     if (destinationMoves.some(move => move.promotion)) {
-      state.promotion = { color: state.playerColor, moves: destinationMoves };
+      state.promotion = { color: state.playerColor, moves: destinationMoves, premove: false };
       state.selected = null;
       state.legal = [];
       render();
       return;
     }
-    commitPlayerMove(destinationMoves[0]);
+    void commitPlayerMove(destinationMoves[0]);
     return;
   }
   if (piece?.color === state.playerColor) {
@@ -1056,13 +1286,13 @@ function handleSquare(row, col) {
   render();
 }
 
-async function validateMoveOnServer(move) {
+async function validateMoveOnServer(move, history) {
   const response = await fetch("/api/validate-move", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       minutes: Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes),
-      history: state.game.history.map(record => ({ from: record.from, to: record.to, promotion: record.promotion || null })),
+      history,
       move: { from: move.from, to: move.to, promotion: move.promotion || null }
     })
   });
@@ -1073,36 +1303,80 @@ async function validateMoveOnServer(move) {
 
 async function commitPlayerMove(move) {
   if (state.moveSubmitting) return;
+  const previousGame = structuredClone(state.game);
+  const history = state.game.history.map(record => ({ from: record.from, to: record.to, promotion: record.promotion || null }));
   state.moveSubmitting = true;
-  if (state.promotion) render();
-  try {
-    if (!await validateMoveOnServer(move)) { toast("The server rejected that move"); state.moveSubmitting = false; render(); return; }
-  } catch {
-    toast("Move verification is temporarily unavailable");
+  const record = playMove(state.game, move);
+  if (!record) {
     state.moveSubmitting = false;
+    clearPremove();
+    toast("That move is no longer legal");
     render();
     return;
-  } finally {
-    state.moveSubmitting = false;
   }
-  const record = playMove(state.game, move);
-  if (!record) { toast("That move is no longer legal"); return; }
-  publishMove(record);
   state.promotion = null;
   state.selected = null;
   state.legal = [];
+  clearPremove();
+  playMoveSound(record);
   render();
+
+  let verified = false;
+  try {
+    verified = await validateMoveOnServer(move, history);
+  } catch {
+    state.game = previousGame;
+    state.moveSubmitting = false;
+    toast("Move verification is temporarily unavailable");
+    render();
+    return;
+  }
+  if (!verified) {
+    state.game = previousGame;
+    state.moveSubmitting = false;
+    toast("The server rejected that move");
+    render();
+    return;
+  }
+  state.moveSubmitting = false;
+  publishMove(record);
   checkGameComplete();
   scheduleOpponentMove();
 }
 
+async function attemptPremove() {
+  if (!state.premove) return;
+  if (!state.game || state.game.status !== "active") {
+    clearPremove();
+    render();
+    return;
+  }
+  if (state.game.turn !== state.playerColor || state.moveSubmitting) return;
+  const queued = state.premove;
+  const legal = legalMovesFor(state.game, queued.from.row, queued.from.col).find(move =>
+    move.to.row === queued.to.row && move.to.col === queued.to.col && (move.promotion || null) === (queued.promotion || null)
+  );
+  clearPremove();
+  if (!legal) {
+    render();
+    toast("Premove cancelled because the position changed");
+    return;
+  }
+  await commitPlayerMove(legal);
+}
+
 function choosePromotion(piece) {
   const pending = state.promotion;
-  if (!pending || pending.color !== state.playerColor || state.game?.turn !== state.playerColor) return;
+  if (!pending || pending.color !== state.playerColor) return;
   if (!["q", "r", "b", "n"].includes(piece)) return;
   const move = pending.moves.find(candidate => candidate.promotion === piece);
   if (!move) return;
-  commitPlayerMove(move);
+  if (pending.premove) {
+    queuePremove(move);
+    return;
+  }
+  if (state.game?.turn !== state.playerColor) return;
+  void commitPlayerMove(move);
 }
 
 function updateReviewIndex(value) {
@@ -1112,7 +1386,7 @@ function updateReviewIndex(value) {
   render();
 }
 
-app.addEventListener("click", event => {
+app.addEventListener("click", async event => {
   const viewTarget = event.target.closest("[data-view]");
   if (viewTarget) {
     const view = viewTarget.dataset.view;
@@ -1166,6 +1440,25 @@ app.addEventListener("click", event => {
   const actionEl = event.target.closest("[data-action]");
   if (!actionEl) return;
   const action = actionEl.dataset.action;
+  if (action === "cancel-premove") { clearPremove(); render(); toast("Premove cancelled"); return; }
+  if (action === "toggle-sounds") { updateSoundPreference(!state.soundsEnabled); render(); toast(state.soundsEnabled ? "Chess sounds on" : "Chess sounds off"); return; }
+  if (action === "forgot") { setView("forgot"); return; }
+  if (action === "resend-verification") {
+    if (!state.pendingSignup?.pendingId || state.authBusy) return;
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      await apiRequest("/api/auth/signup/resend", { method: "POST", body: { pendingId: state.pendingSignup.pendingId } });
+      state.authInfo = "A new verification code was sent.";
+    } catch (error) {
+      state.authError = error.message;
+    } finally {
+      state.authBusy = false;
+      render();
+    }
+    return;
+  }
   if (action === "quick-match") { state.setup.type = "online"; setView("gameSetup"); }
   if (action === "friend-setup") { state.setup.type = "friend"; setView("gameSetup"); }
   if (action === "start-match") beginMatchmaking();
@@ -1176,10 +1469,10 @@ app.addEventListener("click", event => {
   if (action === "report") { state.modal = "report"; render(); }
   if (action === "close-modal") { state.modal = null; render(); }
   if (action === "confirm-resign") {
-    resignGame(state.game, state.playerColor); state.modal = null; state.resultVisible = true; render();
+    resignGame(state.game, state.playerColor); state.modal = null; state.resultVisible = true; render(); checkGameComplete();
   }
   if (action === "confirm-draw") {
-    state.game.status = "draw"; state.game.winner = null; state.modal = null; state.resultVisible = true; render();
+    state.game.status = "draw"; state.game.winner = null; state.modal = null; state.resultVisible = true; render(); checkGameComplete();
   }
   if (action === "confirm-report") { state.modal = null; render(); toast("Report saved for the moderation team"); }
   if (action === "toggle-mic") { state.call.mic = !state.call.mic; render(); toast(state.call.mic ? "Microphone on" : "Microphone muted"); }
@@ -1217,33 +1510,151 @@ app.addEventListener("click", event => {
   if (action === "save-profile") {
     const name = document.querySelector("#profile-name")?.value || "";
     if (!validateUsername(name).valid) { toast("Please enter a valid, respectful username"); return; }
-    state.user.username = name; state.modal = null; render(); toast("Profile updated");
+    try {
+      const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
+      applyUser(result.user);
+      state.modal = null;
+      render();
+      toast("Profile updated");
+    } catch (error) { toast(error.message); }
+    return;
   }
-  if (["change-email","change-password","device-test","notifications","forgot"].includes(action)) toast({
-    "change-email":"Secure email update opened", "change-password":"Password reset link prepared", "device-test":"Microphone and speaker test started", notifications:"You're all caught up", forgot:"Password reset instructions sent"
+  if (action === "change-password") {
+    try {
+      await apiRequest("/api/account/password/request", { method: "POST", body: {} });
+      state.modal = "password";
+      render();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (["change-email","device-test","notifications"].includes(action)) toast({
+    "change-email":"Secure email update opened", "device-test":"Microphone and speaker test started", notifications:"You're all caught up"
   }[action]);
-  if (action === "logout") { state.game = null; state.view = "welcome"; render(); toast("Logged out securely"); }
+  if (action === "logout") {
+    try { await apiRequest("/api/auth/logout", { method: "POST", body: {} }); } catch {}
+    state.game = null;
+    state.user = { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0 };
+    state.view = "welcome";
+    render();
+    toast("Logged out securely");
+  }
 });
 
-app.addEventListener("submit", event => {
+app.addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.target;
   const data = new FormData(form);
   if (form.id === "signup-form") {
-    state.authEmail = String(data.get("email") || "");
-    state.user.email = state.authEmail;
-    state.usernameDraft = "";
-    setView("username");
+    const email = String(data.get("email") || "").trim();
+    const password = String(data.get("password") || "");
+    if (password.length < 8) { state.authError = "Password must be at least 8 characters."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      const pending = await apiRequest("/api/auth/signup", { method: "POST", body: { email, password } });
+      state.authEmail = pending.email;
+      state.pendingSignup = pending;
+      state.usernameDraft = "";
+      try { sessionStorage.setItem("boardcall:pending-signup", JSON.stringify(pending)); } catch {}
+      state.view = "verify";
+      state.authInfo = "Verification code sent. Check your inbox.";
+    } catch (error) {
+      state.authError = error.message;
+    } finally {
+      state.authBusy = false;
+      render();
+    }
+    return;
   }
   if (form.id === "login-form") {
-    state.user.email = String(data.get("email") || state.user.email);
-    setView("home"); toast("Welcome back to BoardCall");
+    state.authBusy = true;
+    state.authError = "";
+    const email = String(data.get("email") || "").trim();
+    const password = String(data.get("password") || "");
+    const remember = data.get("remember") === "on";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/login", { method: "POST", body: { email, password, remember } });
+      applyUser(result.user);
+      state.view = result.user.username ? "home" : "username";
+      toast("Welcome back to BoardCall");
+    } catch (error) {
+      state.authError = error.message;
+    } finally {
+      state.authBusy = false;
+      render();
+    }
+    return;
+  }
+  if (form.id === "verification-form") {
+    if (!state.pendingSignup?.pendingId) { state.authError = "Start account creation again to request a new code."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/signup/verify", { method: "POST", body: { pendingId: state.pendingSignup.pendingId, code: String(data.get("code") || "") } });
+      applyUser(result.user);
+      state.pendingSignup = null;
+      try { sessionStorage.removeItem("boardcall:pending-signup"); } catch {}
+      state.usernameDraft = "";
+      state.view = "username";
+    } catch (error) {
+      state.authError = error.message;
+    } finally {
+      state.authBusy = false;
+      render();
+    }
+    return;
+  }
+  if (form.id === "forgot-form") {
+    state.passwordResetEmail = String(data.get("email") || "").trim();
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/password-reset/request", { method: "POST", body: { email: state.passwordResetEmail } });
+      state.view = "reset";
+      state.authInfo = result.message;
+    } catch (error) { state.authError = error.message; }
+    finally { state.authBusy = false; render(); }
+    return;
+  }
+  if (form.id === "reset-form") {
+    const password = String(data.get("password") || "");
+    if (password.length < 8) { state.authError = "Password must be at least 8 characters."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      await apiRequest("/api/auth/password-reset/confirm", { method: "POST", body: { email: state.passwordResetEmail, code: String(data.get("code") || ""), password } });
+      state.view = "login";
+      state.authInfo = "Password updated. Log in with your new password.";
+    } catch (error) { state.authError = error.message; }
+    finally { state.authBusy = false; render(); }
+    return;
   }
   if (form.id === "username-form") {
     const name = String(data.get("username") || "").trim();
     if (!validateUsername(name).valid) { toast("Please fix the username before continuing"); return; }
-    state.user.username = name;
-    setView("home"); toast(`Welcome, ${name}!`);
+    try {
+      const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
+      applyUser(result.user);
+      setView("home");
+      toast(`Welcome, ${name}!`);
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (form.id === "password-change-form") {
+    const password = String(data.get("password") || "");
+    if (password.length < 8) { toast("Password must be at least 8 characters."); return; }
+    try {
+      await apiRequest("/api/account/password/confirm", { method: "POST", body: { code: String(data.get("code") || ""), password } });
+      state.modal = null;
+      render();
+      toast("Password updated securely");
+    } catch (error) { toast(error.message); }
+    return;
   }
   if (form.id === "chat-form") {
     const message = String(data.get("message") || "").trim();
@@ -1284,10 +1695,55 @@ app.addEventListener("input", event => {
   if (event.target.id === "review-slider") updateReviewIndex(event.target.value);
 });
 
-app.addEventListener("change", event => {
+async function prepareAvatar(file) {
+  if (!file || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Upload a JPG, PNG, or WebP image.");
+  if (file.size > 5 * 1024 * 1024) throw new Error("Profile picture must be smaller than 5 MB.");
+  let image;
+  let objectURL;
+  if (globalThis.createImageBitmap) {
+    image = await createImageBitmap(file);
+  } else {
+    objectURL = URL.createObjectURL(file);
+    image = await new Promise((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("The selected image could not be opened."));
+      element.src = objectURL;
+    });
+  }
+  const width = image.width || image.naturalWidth;
+  const height = image.height || image.naturalHeight;
+  const size = Math.min(width, height);
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const context = canvas.getContext("2d", { alpha: false });
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, 256, 256);
+  context.drawImage(image, (width - size) / 2, (height - size) / 2, size, size, 0, 0, 256, 256);
+  image.close?.();
+  if (objectURL) URL.revokeObjectURL(objectURL);
+  return canvas.toDataURL("image/webp", .84);
+}
+
+app.addEventListener("change", async event => {
   if (event.target.id === "custom-time") {
     state.setup.custom = Math.max(1, Math.min(60, Number(event.target.value) || 5));
     render();
+  }
+  if (event.target.id === "move-sounds-setting") {
+    updateSoundPreference(event.target.checked);
+    toast(event.target.checked ? "Chess sounds on" : "Chess sounds off");
+  }
+  if (event.target.id === "profile-avatar-file") {
+    try {
+      toast("Preparing profile picture…");
+      const dataUrl = await prepareAvatar(event.target.files?.[0]);
+      const result = await apiRequest("/api/profile/avatar", { method: "POST", body: { dataUrl } });
+      applyUser(result.user);
+      render();
+      toast("Profile picture updated");
+    } catch (error) { toast(error.message); }
   }
 });
 
@@ -1298,8 +1754,8 @@ setInterval(() => {
   if (state.game.clocks[activeColor] <= 0) {
     state.game.clocks[activeColor] = 0;
     timeoutGame(state.game, activeColor);
-    state.resultVisible = true;
     render();
+    checkGameComplete();
     return;
   }
   document.querySelectorAll(`[data-clock-color="${activeColor}"]`).forEach(clock => {
@@ -1307,4 +1763,28 @@ setInterval(() => {
   });
 }, 1000);
 
-render();
+document.addEventListener("pointerdown", () => { audioContext(); }, { once: true, passive: true });
+
+async function initializeApp() {
+  try {
+    const result = await apiRequest("/api/auth/session");
+    if (result.authenticated && result.user) {
+      applyUser(result.user);
+      state.view = result.user.username ? "home" : "username";
+    } else {
+      try {
+        const pending = JSON.parse(sessionStorage.getItem("boardcall:pending-signup") || "null");
+        if (pending?.pendingId && pending?.email) {
+          state.pendingSignup = pending;
+          state.authEmail = pending.email;
+          state.view = "verify";
+        }
+      } catch {}
+    }
+  } catch {
+    state.view = "welcome";
+  }
+  render();
+}
+
+void initializeApp();
