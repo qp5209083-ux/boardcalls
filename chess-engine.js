@@ -3,8 +3,8 @@ const values = { p: 1, n: 3, b: 3.15, r: 5, q: 9, k: 0 };
 
 export const files = ["a", "b", "c", "d", "e", "f", "g", "h"];
 export const pieceSymbols = {
-  wk: "♚", wq: "♛", wr: "♜", wb: "♝", wn: "♞", wp: "♟",
-  bk: "♚", bq: "♛", br: "♜", bb: "♝", bn: "♞", bp: "♟"
+  wk: "♚", wq: "♛", wr: "♜", wb: "♝", wn: "♞", wp: "♟︎",
+  bk: "♚", bq: "♛", br: "♜", bb: "♝", bn: "♞", bp: "♟︎"
 };
 
 export function makeInitialBoard() {
