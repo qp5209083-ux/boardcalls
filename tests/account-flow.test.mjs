@@ -5,14 +5,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { createBoardCallServer } from "../server.mjs";
 
-async function startTestApp() {
+async function startTestApp(options = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "boardcall-test-"));
   const messages = [];
   let currentTime = Date.now();
   const server = await createBoardCallServer({
     dataDir,
     environment: { NODE_ENV: "test" },
-    sendEmail: async message => { messages.push(message); },
+    sendEmail: options.sendEmail || (async message => { messages.push(message); }),
     now: () => currentTime
   });
   await new Promise((resolve, reject) => {
@@ -64,6 +64,7 @@ test("secure account, session, avatar, and password flows", async t => {
   assert.equal(signup.response.status, 202);
   assert.equal(app.messages.length, 1);
   assert.match(app.messages[0].code, /^\d{6}$/);
+  const originalCode = app.messages[0].code;
 
   const earlyResend = await request(app, "/api/auth/signup/resend", { method: "POST", body: { pendingId: signup.payload.pendingId } });
   assert.equal(earlyResend.response.status, 429);
@@ -72,6 +73,12 @@ test("secure account, session, avatar, and password flows", async t => {
   const resent = await request(app, "/api/auth/signup/resend", { method: "POST", body: { pendingId: signup.payload.pendingId } });
   assert.equal(resent.response.status, 200);
   assert.equal(app.messages.length, 2);
+  assert.equal(resent.payload.message, "A new verification code has been sent.");
+  assert.notEqual(app.messages[1].code, originalCode);
+
+  const invalidatedCode = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: originalCode } });
+  assert.equal(invalidatedCode.response.status, 400);
+  assert.equal(invalidatedCode.payload.error, "Verification code is incorrect.");
 
   const wrongCode = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: "111111" } });
   assert.equal(wrongCode.response.status, 400);
@@ -157,5 +164,61 @@ test("expired verification codes are rejected server-side", async t => {
   app.advance(11 * 60 * 1000);
   const expired = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code } });
   assert.equal(expired.response.status, 410);
-  assert.equal(expired.payload.error, "Verification code has expired. Request a new code.");
+  assert.equal(expired.payload.error, "Verification code expired. Please request a new code.");
+});
+
+test("verification delivery failures are clear and do not create a pending account", async t => {
+  let attempts = 0;
+  const app = await startTestApp({
+    sendEmail: async () => {
+      attempts += 1;
+      throw new Error("provider unavailable");
+    }
+  });
+  t.after(() => app.close());
+
+  const first = await request(app, "/api/auth/signup", { method: "POST", body: { email: "delivery@example.com", password: "long-enough-password" } });
+  assert.equal(first.response.status, 503);
+  assert.equal(first.payload.error, "Verification email could not be sent. Please check your email address or try again later.");
+
+  const second = await request(app, "/api/auth/signup", { method: "POST", body: { email: "delivery@example.com", password: "long-enough-password" } });
+  assert.equal(second.response.status, 503);
+  assert.equal(attempts, 2);
+});
+
+test("failed resend keeps the previous code valid and returns the requested error", async t => {
+  const delivered = [];
+  const app = await startTestApp({
+    sendEmail: async message => {
+      if (delivered.length) throw new Error("provider unavailable");
+      delivered.push(message);
+    }
+  });
+  t.after(() => app.close());
+
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "resend@example.com", password: "long-enough-password" } });
+  assert.equal(signup.response.status, 202);
+  app.advance(61_000);
+
+  const resend = await request(app, "/api/auth/signup/resend", { method: "POST", body: { pendingId: signup.payload.pendingId } });
+  assert.equal(resend.response.status, 503);
+  assert.equal(resend.payload.error, "Could not send verification email. Please try again.");
+
+  const verified = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: delivered[0].code } });
+  assert.equal(verified.response.status, 200);
+});
+
+test("verification attempts are limited with the requested error", async t => {
+  const app = await startTestApp();
+  t.after(() => app.close());
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "attempts@example.com", password: "long-enough-password" } });
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const incorrect = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: "999999" } });
+    assert.equal(incorrect.response.status, 400);
+  }
+
+  const blocked = await request(app, "/api/auth/signup/verify", { method: "POST", body: { pendingId: signup.payload.pendingId, code: app.messages[0].code } });
+  assert.equal(blocked.response.status, 429);
+  assert.equal(blocked.payload.error, "Too many attempts. Please request a new code.");
 });

@@ -25,7 +25,7 @@ Open `http://127.0.0.1:4173`. The health check at `http://127.0.0.1:4173/api/hea
 {"status":"ok"}
 ```
 
-No third-party runtime package is required. In local development, verification codes are written to the server console when email delivery is not configured. Production never uses that fallback.
+No third-party runtime package is required. Verification and password codes are never returned to the browser or printed as a development fallback. Signup reports a clear delivery error until a real email provider is configured.
 
 ## Deploy the GitHub repository on Render
 
@@ -52,16 +52,18 @@ Render uses an ephemeral filesystem by default. A persistent disk is required fo
 
 ## Configure verification email
 
-BoardCall sends transactional verification messages through the Resend HTTPS API without adding an SDK dependency.
+BoardCall sends real transactional verification messages through the Resend HTTPS API without adding an SDK dependency. The backend creates the code and sends both a responsive BoardCall HTML email and a plain-text alternative.
 
 1. In Resend, add and verify a sending domain or subdomain that you control, such as `mail.boardcalls.com`.
 2. Add the SPF and DKIM records supplied by Resend to the domain DNS. This does not require sharing a GoDaddy password with the application or with a developer.
 3. Create a Resend API key.
-4. In Render, add these as **secret environment variables**:
+4. In Render, add these environment variables. Keep the API key in Render's **secret** environment settings:
 
    ```text
-   RESEND_API_KEY=<value stored only in Render>
-   EMAIL_FROM=BoardCall <verify@mail.boardcalls.com>
+   EMAIL_PROVIDER=resend
+   EMAIL_PROVIDER_API_KEY=<value stored only in Render>
+   EMAIL_FROM_NAME=BoardCall
+   EMAIL_FROM_ADDRESS=verify@mail.boardcalls.com
    ```
 
 5. Redeploy and complete a real signup and password-reset email test.
@@ -76,8 +78,12 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `HOST` | No | Bind address; defaults to `0.0.0.0` |
 | `NODE_ENV` | Yes | Set to `production` |
 | `DATA_DIR` | Yes for durable accounts | Persistent account/session/avatar directory |
-| `RESEND_API_KEY` | Yes for verification email | Secret Resend API key |
-| `EMAIL_FROM` | Yes for verification email | Sender on a verified domain |
+| `EMAIL_PROVIDER` | Yes for verification email | Set to `resend` |
+| `EMAIL_PROVIDER_API_KEY` | Yes for verification email | Secret Resend API key |
+| `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCall` |
+| `EMAIL_FROM_ADDRESS` | Yes for verification email | Sender on a verified domain |
+
+For compatibility with an existing Render service, `RESEND_API_KEY` and `EMAIL_FROM` are still accepted. New deployments should use the provider-neutral variable names above. BoardCall always applies the BoardCall sender name to the configured address.
 
 Copy `.env.example` only as a list of variable names. Never commit populated secrets.
 
@@ -86,6 +92,7 @@ Copy `.env.example` only as a list of variable names. Never commit populated sec
 - Passwords are hashed with Node's `scrypt`; plaintext passwords are never stored.
 - Login only accepts an existing registered account, and signup rejects an existing email.
 - Verification and password codes are generated server-side, stored as hashes, expire after 10 minutes, allow five attempts, and enforce resend cooldowns.
+- Resending generates a different six-digit code and invalidates the previous code only after the new email is accepted by the provider.
 - Password-reset requests use the same public response whether or not an account exists.
 - Sessions use random server-side tokens in `HttpOnly`, `SameSite=Lax` cookies. Remembered sessions receive a 30-day cookie; normal sessions use a browser-session cookie and a 12-hour server timeout.
 - Manual logout invalidates the server session and expires the cookie.

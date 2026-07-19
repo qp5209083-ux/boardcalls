@@ -17,7 +17,9 @@ const MAX_AVATAR_BYTES = 350_000;
 export const ACCOUNT_ERRORS = {
   accountExists: "An account with this email already exists. Please log in instead.",
   accountMissing: "No account found with this email. Please create an account first.",
-  passwordLength: "Password must be at least 8 characters."
+  passwordLength: "Password must be at least 8 characters.",
+  verificationEmailFailed: "Verification email could not be sent. Please check your email address or try again later.",
+  verificationResendFailed: "Could not send verification email. Please try again."
 };
 
 export class AccountError extends Error {
@@ -94,8 +96,11 @@ function publicUser(user) {
   };
 }
 
-function newCodeChallenge(email, now) {
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+function newCodeChallenge(email, now, previous = null) {
+  let code;
+  do {
+    code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  } while (previous && safeHexEqual(hashToken(`${previous.codeSalt}:${code}`), previous.codeHash));
   const salt = randomBytes(12).toString("hex");
   return {
     code,
@@ -113,9 +118,9 @@ function newCodeChallenge(email, now) {
 }
 
 function verifyCodeRecord(record, code, now) {
-  if (!record) return { status: 400, message: "Verification code is invalid.", code: "INVALID_CODE" };
-  if (record.attempts >= MAX_CODE_ATTEMPTS) return { status: 429, message: "Too many incorrect attempts. Request a new code.", code: "TOO_MANY_ATTEMPTS" };
-  if (record.expiresAt <= now) return { status: 410, message: "Verification code has expired. Request a new code.", code: "CODE_EXPIRED" };
+  if (!record) return { status: 400, message: "Verification code is incorrect.", code: "INVALID_CODE" };
+  if (record.attempts >= MAX_CODE_ATTEMPTS) return { status: 429, message: "Too many attempts. Please request a new code.", code: "TOO_MANY_ATTEMPTS" };
+  if (record.expiresAt <= now) return { status: 410, message: "Verification code expired. Please request a new code.", code: "CODE_EXPIRED" };
   const candidate = hashToken(`${record.codeSalt}:${String(code || "").trim()}`);
   if (!safeHexEqual(candidate, record.codeHash)) return { status: 400, message: "Verification code is incorrect.", code: "INVALID_CODE" };
   return null;
@@ -216,7 +221,11 @@ export class AccountService {
       const challenge = newCodeChallenge(email, now);
       const pending = { ...challenge.record, passwordHash };
       database.pending = database.pending.filter(record => record.email !== email);
-      await this.sendEmail({ to: email, code: challenge.code, purpose: "verify-account" });
+      try {
+        await this.sendEmail({ to: email, code: challenge.code, purpose: "verify-account" });
+      } catch {
+        throw new AccountError(503, ACCOUNT_ERRORS.verificationEmailFailed, "VERIFICATION_EMAIL_FAILED");
+      }
       database.pending.push(pending);
       return { pendingId: pending.id, email, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
     });
@@ -230,11 +239,15 @@ export class AccountService {
       if (!pending) throw new AccountError(404, "Account verification request was not found.", "PENDING_NOT_FOUND");
       const elapsed = now - pending.lastSentAt;
       if (elapsed < CODE_COOLDOWN_MS) throw new AccountError(429, "Please wait before requesting another code.", "CODE_COOLDOWN", { retryAfter: Math.ceil((CODE_COOLDOWN_MS - elapsed) / 1000) });
-      const challenge = newCodeChallenge(pending.email, now);
+      const challenge = newCodeChallenge(pending.email, now, pending);
       const next = { ...challenge.record, id: pending.id, passwordHash: pending.passwordHash };
-      await this.sendEmail({ to: pending.email, code: challenge.code, purpose: "verify-account" });
+      try {
+        await this.sendEmail({ to: pending.email, code: challenge.code, purpose: "verify-account" });
+      } catch {
+        throw new AccountError(503, ACCOUNT_ERRORS.verificationResendFailed, "VERIFICATION_EMAIL_FAILED");
+      }
       database.pending[index] = next;
-      return { pendingId: pending.id, email: pending.email, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
+      return { pendingId: pending.id, email: pending.email, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000), message: "A new verification code has been sent." };
     });
   }
 
@@ -349,7 +362,7 @@ export class AccountService {
       try {
         await this.sendEmail({ to: email, code: challenge.code, purpose: "reset-password" });
       } catch (error) {
-        console.error("BoardCall could not send a password reset email:", error.message);
+        console.error("BoardCall password reset email delivery failed:", error.code || "EMAIL_UNAVAILABLE");
         return;
       }
       database.resets = database.resets.filter(record => record.email !== email);
@@ -393,7 +406,11 @@ export class AccountService {
         throw new AccountError(429, "Please wait before requesting another code.", "CODE_COOLDOWN", { retryAfter: Math.ceil((CODE_COOLDOWN_MS - (now - recent.lastSentAt)) / 1000) });
       }
       const challenge = newCodeChallenge(user.email, now);
-      await this.sendEmail({ to: user.email, code: challenge.code, purpose: "change-password" });
+      try {
+        await this.sendEmail({ to: user.email, code: challenge.code, purpose: "change-password" });
+      } catch {
+        throw new AccountError(503, "Could not send password verification email. Please try again.", "PASSWORD_EMAIL_FAILED");
+      }
       database.passwordChanges = database.passwordChanges.filter(record => record.userId !== userId);
       database.passwordChanges.push({ ...challenge.record, userId });
       return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
