@@ -8,19 +8,24 @@ import { MatchService } from "../match-service.mjs";
 import { PostgresStore } from "../postgres-store.mjs";
 import { createBoardCallServer } from "../server.mjs";
 
-function pglitePool(database) {
+function pglitePool(database, queries) {
+  const query = (sql, parameters) => {
+    queries.push(String(sql).replace(/\s+/g, " ").trim());
+    return database.query(sql, parameters);
+  };
   return {
-    connect: async () => ({ query: (sql, parameters) => database.query(sql, parameters), release() {} }),
-    query: (sql, parameters) => database.query(sql, parameters),
+    connect: async () => ({ query, release() {} }),
+    query,
     end: () => database.close()
   };
 }
 
 async function postgresHarness() {
   const database = new PGlite();
-  const pool = pglitePool(database);
+  const queries = [];
+  const pool = pglitePool(database, queries);
   const store = await new PostgresStore({ pool }).initialize();
-  return { database, pool, store, close: () => database.close() };
+  return { database, pool, store, queries, close: () => database.close() };
 }
 
 async function startServer(store, messages = []) {
@@ -113,6 +118,12 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   });
   assert.equal(newLogin.response.status, 200);
 
+  harness.queries.length = 0;
+  const fastSession = await request(first, "/api/auth/session", { cookie: newLogin.cookie });
+  assert.equal(fastSession.response.status, 200);
+  assert.ok(harness.queries.some(sql => sql.includes("active_session AS")));
+  assert.ok(!harness.queries.some(sql => sql.includes("SELECT * FROM boardcall_")), "session refresh must not load every table");
+
   await request(first, "/api/friends", { method: "POST", cookie: newLogin.cookie, body: { username: "PgBlack" } });
   const blackSocial = await request(first, "/api/social", { cookie: black.cookie });
   const incoming = blackSocial.payload.incomingRequests[0];
@@ -149,8 +160,11 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   assert.equal(relogin.response.status, 200);
   assert.equal(relogin.payload.user.rating, 1212);
   assert.equal(relogin.payload.user.wins, 1);
+  harness.queries.length = 0;
   const persistedSocial = await request(restarted, "/api/social", { cookie: relogin.cookie });
   assert.equal(persistedSocial.payload.friends[0].username, "PgBlack");
+  assert.ok(!harness.queries.some(sql => sql.includes("SELECT * FROM boardcall_password_resets")));
+  assert.ok(!harness.queries.some(sql => sql.includes("SELECT * FROM boardcall_practice_games")));
   const history = await request(restarted, "/api/games", { cookie: relogin.cookie });
   assert.equal(history.payload.games[0].id, matchId);
   assert.equal(history.payload.games[0].result, "win");
@@ -166,6 +180,10 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   assert.deepEqual(counts.map(result => result.rows[0].count), [2, 1, 1, 0, 1]);
   const migration = await harness.pool.query("SELECT name FROM boardcall_schema_migrations WHERE version = 1");
   assert.equal(migration.rows[0].name, "neon-relational-schema");
+  harness.queries.length = 0;
+  await harness.store.initialize();
+  assert.ok(!harness.queries.some(sql => sql.includes("CREATE TABLE IF NOT EXISTS boardcall_users")), "applied schema migration must not rerun");
+  assert.ok(harness.queries.some(sql => sql.includes("pg_advisory_xact_lock")), "migration lock must be transaction-pool safe");
 });
 
 test("legacy JSON import is idempotent, remaps relationships, and never overwrites an existing account", async t => {

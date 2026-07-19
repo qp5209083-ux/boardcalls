@@ -3,6 +3,12 @@ import { AccountError } from "./account-service.mjs";
 
 const CHALLENGE_TTL_MS = 60_000;
 
+function readCollections(store, collections, callback) {
+  return typeof store.readCollections === "function"
+    ? store.readCollections(collections, callback)
+    : store.read(callback);
+}
+
 function ensure(database) {
   database.friendships ||= [];
   database.friendRequests ||= [];
@@ -100,7 +106,7 @@ export class SocialService {
   }
 
   async overview(userId) {
-    return this.store.read(database => {
+    return readCollections(this.store, ["users", "friendships", "friendRequests", "blocks", "notifications", "challenges"], database => {
       ensure(database);
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
@@ -143,7 +149,7 @@ export class SocialService {
 
   async publicProfile(viewerId, inputUsername) {
     const username = String(inputUsername || "").trim().toLowerCase();
-    return this.store.read(database => {
+    return readCollections(this.store, ["users", "friendships", "friendRequests", "blocks", "games"], database => {
       ensure(database);
       database.games ||= [];
       const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);

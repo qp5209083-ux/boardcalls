@@ -258,9 +258,11 @@ async function upsert(client, definition, record) {
   );
 }
 
-async function loadDatabase(client) {
+async function loadDatabase(client, collections = null) {
   const database = createEmptyDatabase();
+  const requested = collections ? new Set(collections) : null;
   for (const definition of TABLES) {
+    if (requested && !requested.has(definition.collection)) continue;
     const result = await client.query(`SELECT * FROM ${definition.table}`);
     database[definition.collection] = result.rows.map(definition.decode);
   }
@@ -417,6 +419,7 @@ export class PostgresStore {
   }
 
   async initialize() {
+    const initializationStartedAt = Date.now();
     if (!this.pool) {
       if (!this.connectionString) throw Object.assign(new Error("DATABASE_URL is required for PostgreSQL storage."), { code: "DATABASE_URL_MISSING" });
       this.pool = new Pool({
@@ -424,13 +427,22 @@ export class PostgresStore {
         max: 10,
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 10_000,
+        statement_timeout: 10_000,
+        query_timeout: 12_000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10_000,
         allowExitOnIdle: true
       });
       this.pool.on?.("error", error => this.logDatabaseEvent({ event: "database.pool-error", code: String(error?.code || "DATABASE_POOL_ERROR") }));
     }
+    const connectionStartedAt = Date.now();
     const client = await this.pool.connect();
+    this.logDatabaseEvent({ event: "database.connection", durationMs: Date.now() - connectionStartedAt });
+    const migrationStartedAt = Date.now();
+    let appliedCount = 0;
     try {
-      if (this.advisoryLocks) await client.query("SELECT pg_advisory_lock($1)", [DATA_LOCK_ID]);
+      await client.query("BEGIN");
+      if (this.advisoryLocks) await client.query("SELECT pg_advisory_xact_lock($1)", [DATA_LOCK_ID]);
       await client.query(`CREATE TABLE IF NOT EXISTS boardcall_schema_migrations (
         version INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
@@ -440,32 +452,39 @@ export class PostgresStore {
       for (const migration of MIGRATIONS) {
         if (applied.has(migration.version)) continue;
         const sql = await readFile(join(migrationsRoot, migration.file), "utf8");
-        await client.query("BEGIN");
-        try {
-          await executeMigration(client, sql);
-          await client.query("INSERT INTO boardcall_schema_migrations (version, name) VALUES ($1, $2)", [migration.version, migration.name]);
-          await client.query("COMMIT");
-          this.logDatabaseEvent({ event: "database.migration", version: migration.version, applied: true });
-        } catch (error) {
-          await client.query("ROLLBACK");
-          throw error;
-        }
+        await executeMigration(client, sql);
+        await client.query("INSERT INTO boardcall_schema_migrations (version, name) VALUES ($1, $2)", [migration.version, migration.name]);
+        appliedCount += 1;
+        this.logDatabaseEvent({ event: "database.migration", version: migration.version, applied: true });
       }
       await client.query("SELECT 1");
-      this.logDatabaseEvent({ event: "database.ready", provider: "postgresql", migrations: MIGRATIONS.length });
+      await client.query("COMMIT");
+      this.logDatabaseEvent({ event: "database.migration-check", durationMs: Date.now() - migrationStartedAt, appliedCount });
+      this.logDatabaseEvent({
+        event: "database.ready",
+        provider: "postgresql",
+        migrations: MIGRATIONS.length,
+        durationMs: Date.now() - initializationStartedAt
+      });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
     } finally {
-      if (this.advisoryLocks) await client.query("SELECT pg_advisory_unlock($1)", [DATA_LOCK_ID]).catch(() => {});
       client.release();
     }
     return this;
   }
 
   async read(callback) {
+    return this.readCollections(null, callback);
+  }
+
+  async readCollections(collections, callback) {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       if (this.advisoryLocks) await client.query("SELECT pg_advisory_xact_lock_shared($1)", [DATA_LOCK_ID]);
-      const database = await loadDatabase(client);
+      const database = await loadDatabase(client, collections);
       const result = await callback(database);
       await client.query("COMMIT");
       return result;
@@ -475,6 +494,27 @@ export class PostgresStore {
     } finally {
       client.release();
     }
+  }
+
+  async sessionUser(tokenHash, now) {
+    const result = await this.pool.query(`WITH expired_session AS (
+      DELETE FROM boardcall_sessions
+      WHERE token_hash = $1 AND expires_at <= $2
+      RETURNING id
+    ), active_session AS (
+      UPDATE boardcall_sessions
+      SET last_seen_at = $2
+      WHERE token_hash = $1 AND expires_at > $2
+      RETURNING user_id
+    )
+    SELECT users.*
+    FROM active_session
+    JOIN boardcall_users AS users ON users.id = active_session.user_id`, [tokenHash, new Date(now)]);
+    return result.rows[0] ? tableByCollection.get("users").decode(result.rows[0]) : null;
+  }
+
+  async deleteSession(tokenHash) {
+    await this.pool.query("DELETE FROM boardcall_sessions WHERE token_hash = $1", [tokenHash]);
   }
 
   async mutate(callback) {
