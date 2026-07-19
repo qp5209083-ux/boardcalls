@@ -11,6 +11,7 @@ import {
 } from "./account-service.mjs";
 import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
+import { MatchService } from "./match-service.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const assetsRoot = join(root, "assets");
@@ -120,6 +121,7 @@ export async function createBoardCallServer(options = {}) {
     sendEmail: options.sendEmail || createEmailSender(environment),
     now: options.now
   });
+  const matches = options.matches || new MatchService({ now: options.now });
   const takeRateLimit = createLimiter();
 
   const server = createServer(async (req, res) => {
@@ -213,6 +215,39 @@ export async function createBoardCallServer(options = {}) {
         const payload = await readJSON(req);
         await accounts.changePassword({ userId: user.id, rawToken, ...payload });
         return sendJSON(res, 200, { success: true });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/matchmaking/join") {
+        takeRateLimit(rateKey, 30, 15 * 60 * 1000);
+        const user = await authenticated();
+        return sendJSON(res, 200, matches.join(user, await readJSON(req)));
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/matchmaking/status") {
+        return sendJSON(res, 200, matches.status(await authenticated()));
+      }
+
+      if (req.method === "DELETE" && url.pathname === "/api/matchmaking") {
+        return sendJSON(res, 200, matches.cancel(await authenticated()));
+      }
+
+      const matchRoute = /^\/api\/matches\/([0-9a-f-]+)(?:\/(move|resign|draw|messages))?$/.exec(url.pathname);
+      if (matchRoute) {
+        const user = await authenticated();
+        const [, matchId, action] = matchRoute;
+        if (req.method === "GET" && !action) return sendJSON(res, 200, matches.snapshot(matches.getForUser(matchId, user.id), user.id));
+        if (req.method === "POST" && action === "move") return sendJSON(res, 200, matches.move(user, matchId, await readJSON(req)));
+        if (req.method === "POST" && action === "resign") return sendJSON(res, 200, matches.resign(user, matchId));
+        if (req.method === "POST" && action === "draw") {
+          const { action: drawAction } = await readJSON(req);
+          return sendJSON(res, 200, matches.draw(user, matchId, drawAction));
+        }
+        if (req.method === "POST" && action === "messages") {
+          takeRateLimit(rateKey, 45, 60 * 1000);
+          const { text } = await readJSON(req);
+          return sendJSON(res, 200, matches.sendMessage(user, matchId, text));
+        }
+        return sendJSON(res, 405, { error: "Method not allowed", code: "METHOD_NOT_ALLOWED" });
       }
 
       if (req.method === "POST" && url.pathname === "/api/validate-move") {

@@ -1,6 +1,6 @@
 # BoardCall
 
-BoardCall is a Node.js chess application with a browser frontend, server-validated moves, secure accounts, remembered sessions, password recovery, profile pictures, premoves, move sounds, and game review.
+BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative live games, secure accounts, remembered sessions, password recovery, profile pictures, premoves, move sounds, and game review.
 
 ## Does this need Node hosting?
 
@@ -27,6 +27,12 @@ Open `http://127.0.0.1:4173`. The health check at `http://127.0.0.1:4173/api/hea
 
 No third-party runtime package is required. New accounts continue directly to username setup without email verification. Password reset/change codes are never returned to the browser or printed as a development fallback.
 
+## Real-player online games
+
+Competitive online play matches only signed-in BoardCall accounts with completed usernames. Players are paired by time control and communication mode; if no compatible account is waiting, the queue remains open and does not substitute a computer opponent. Moves, clocks, chat, draw offers, and resignations are validated and synchronized by `server.mjs`.
+
+The current live-match queue and active games are held in server memory. Run one Render service instance: a deploy or restart clears waiting and active matches, and multiple instances would not share matches. Before horizontal scaling, move live-match state to a shared service such as Redis while keeping accounts and avatars in their durable store.
+
 ## Deploy the GitHub repository on Render
 
 Repository: `https://github.com/qp5209083-ux/boardcalls`
@@ -44,9 +50,10 @@ Repository: `https://github.com/qp5209083-ux/boardcalls`
 4. Keep automatic deploys on the `main` branch if that is how the current live service is configured.
 5. Add a Render persistent disk with mount path `/var/data`. Only files under the mount path survive deploys and restarts.
 6. Add the environment variable `DATA_DIR=/var/data/boardcall`.
-7. Configure email delivery using the steps below.
-8. Deploy. Check the homepage, `/api/health`, signup, login, one legal chess move, and logout before promoting the deploy.
-9. Keep the existing custom domains `boardcalls.com` and `www.boardcalls.com` attached to the same web service. No frontend API URL is needed because the browser uses same-origin `/api/...` paths.
+7. Keep the service at one instance while matchmaking uses in-memory live state.
+8. Configure email delivery using the steps below.
+9. Deploy. Check the homepage, `/api/health`, signup, login, a two-account match with one legal move from each player, and logout before promoting the deploy.
+10. Keep the existing custom domains `boardcalls.com` and `www.boardcalls.com` attached to the same web service. No frontend API URL is needed because the browser uses same-origin `/api/...` paths.
 
 Render uses an ephemeral filesystem by default. A persistent disk is required for this file-backed account store to survive a redeploy or restart. Render currently supports persistent disks on paid web services; if the current service is free, upgrade it or migrate the account store to a managed database before accepting real user accounts. See [Render persistent disks](https://render.com/docs/disks) and [Render web services](https://render.com/docs/web-services).
 
@@ -117,4 +124,6 @@ Then verify on desktop and mobile:
 - avatar upload in profile, lobby, board, result, friends, chat, and call views;
 - legal and cancelled premoves, including promotion and en passant;
 - move/capture/check/checkmate/start/end sounds and the sound toggle;
-- online chess, matchmaking, timers, friends, chat, call controls, ratings, username setup, and game review.
+- two signed-in accounts can match, exchange legal moves and chat, and see the same clocks/result;
+- a lone signed-in account remains waiting without receiving a bot opponent;
+- timers, friends, call controls, ratings, username setup, and game review.
