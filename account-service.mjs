@@ -33,12 +33,12 @@ export class AccountError extends Error {
   }
 }
 
-function emptyDatabase() {
+export function createEmptyDatabase() {
   return {
-    version: 5,
+    version: 6,
     users: [], pending: [], sessions: [], resets: [], passwordChanges: [],
     friendships: [], friendRequests: [], blocks: [], notifications: [], challenges: [],
-    games: [], practiceGames: []
+    games: [], practiceGames: [], reports: []
   };
 }
 
@@ -241,7 +241,7 @@ export class AccountStore {
   constructor(dataDir) {
     this.dataDir = dataDir;
     this.filePath = join(dataDir, "boardcall-accounts.json");
-    this.data = emptyDatabase();
+    this.data = createEmptyDatabase();
     this.queue = Promise.resolve();
   }
 
@@ -262,9 +262,9 @@ export class AccountStore {
         return [{ id: friendship.id || randomUUID(), userIds, createdAt: friendship.createdAt || Date.now() }];
       });
       this.data = {
-        ...emptyDatabase(),
+        ...createEmptyDatabase(),
         ...saved,
-        version: 5,
+        version: 6,
         friendships,
         friendRequests: Array.isArray(saved.friendRequests) ? saved.friendRequests : [],
         blocks: Array.isArray(saved.blocks) ? saved.blocks : [],
@@ -272,6 +272,7 @@ export class AccountStore {
         challenges: Array.isArray(saved.challenges) ? saved.challenges : [],
         games: Array.isArray(saved.games) ? saved.games : [],
         practiceGames: Array.isArray(saved.practiceGames) ? saved.practiceGames : [],
+        reports: Array.isArray(saved.reports) ? saved.reports : [],
         users: (Array.isArray(saved.users) ? saved.users : []).map(user => ({
           ...user,
           preferences: userPreferences(user)
@@ -447,6 +448,29 @@ export class AccountService {
       };
       user.updatedAt = this.now();
       return { user: publicUser(user) };
+    });
+  }
+
+  async createReport(reporterId, { targetUserId, gameId = null, category = "other", details = "", metadata = {} } = {}) {
+    const allowedCategories = new Set(["harassment", "username", "cheating", "other"]);
+    const normalizedCategory = allowedCategories.has(category) ? category : "other";
+    const now = this.now();
+    return this.store.mutate(database => {
+      database.reports ||= [];
+      const reporter = database.users.find(user => user.id === reporterId);
+      const target = database.users.find(user => user.id === targetUserId);
+      if (!reporter || !target || reporter.id === target.id) {
+        throw new AccountError(404, "Player could not be reported.", "REPORT_TARGET_NOT_FOUND");
+      }
+      const report = {
+        id: randomUUID(), reporterId, targetUserId,
+        gameId: gameId || null, category: normalizedCategory,
+        details: String(details || "").trim().slice(0, 1000) || null,
+        status: "open", metadata: metadata && typeof metadata === "object" ? structuredClone(metadata) : {},
+        createdAt: now, updatedAt: now
+      };
+      database.reports.push(report);
+      return { id: report.id, status: report.status };
     });
   }
 

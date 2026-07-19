@@ -12,7 +12,6 @@ async function startTestApp(options = {}) {
   const server = await createBoardCallServer({
     dataDir,
     environment: options.environment || { NODE_ENV: "test" },
-    accountStoragePersistent: options.accountStoragePersistent,
     sendEmail: options.sendEmail || (async message => { messages.push(message); }),
     logEmailError: options.logEmailError,
     logAuthEvent: options.logAuthEvent,
@@ -140,12 +139,11 @@ test("file-backed accounts survive a server restart when the same durable data d
   assert.equal(login.response.status, 200);
 });
 
-test("production blocks ephemeral account storage instead of reporting that accounts do not exist", async t => {
+test("production requires PostgreSQL instead of reporting that accounts do not exist", async t => {
   const runtimeEvents = [];
   const authEvents = [];
   const app = await startTestApp({
     environment: { NODE_ENV: "production" },
-    accountStoragePersistent: false,
     logRuntimeEvent: event => runtimeEvents.push(event),
     logAuthEvent: event => authEvents.push(event)
   });
@@ -154,7 +152,8 @@ test("production blocks ephemeral account storage instead of reporting that acco
   const health = await request(app, "/api/health");
   assert.equal(health.response.status, 200);
   assert.equal(health.payload.status, "degraded");
-  assert.equal(health.payload.accountStorage, "ephemeral-blocked");
+  assert.equal(health.payload.database, "unavailable");
+  assert.equal(health.payload.accountStorage, "unavailable");
   assert.equal(health.payload.authAvailable, false);
 
   const login = await request(app, "/api/auth/login", { method: "POST", body: { email: "existing@example.com", password: "correct-password" } });
@@ -165,7 +164,9 @@ test("production blocks ephemeral account storage instead of reporting that acco
   const reset = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "existing@example.com" } });
   assert.equal(reset.response.status, 503);
   assert.equal(reset.payload.code, "AUTH_STORAGE_UNAVAILABLE");
-  assert.equal(runtimeEvents[0].accountStoragePersistent, false);
+  assert.equal(runtimeEvents[0].databaseURLConfigured, false);
+  assert.equal(runtimeEvents[0].databaseReady, false);
+  assert.equal(runtimeEvents[0].persistenceMode, "unavailable");
   assert.equal(runtimeEvents[0].authAvailable, false);
   assert.ok(authEvents.some(event => event.event === "login.blocked" && event.storageAvailable === false));
   const serialized = JSON.stringify({ runtimeEvents, authEvents });

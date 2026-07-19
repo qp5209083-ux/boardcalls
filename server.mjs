@@ -14,6 +14,7 @@ import {
 import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
 import { MatchService } from "./match-service.mjs";
+import { createPostgresStore } from "./postgres-store.mjs";
 import { createRealtimeService } from "./realtime-service.mjs";
 import { SocialService } from "./social-service.mjs";
 
@@ -113,7 +114,7 @@ function apiError(res, error) {
       ...(error.details || {})
     });
   }
-  console.error(error);
+  console.error("BoardCall request failed.", { code: String(error?.code || "SERVER_ERROR") });
   return sendJSON(res, 500, { error: "BoardCall server error", code: "SERVER_ERROR" });
 }
 
@@ -122,23 +123,11 @@ function environmentURLs(value, fallback = []) {
   return urls.length ? urls : fallback;
 }
 
-function accountStorageConfiguration(options, environment) {
-  const configuredPath = options.dataDir || environment.DATA_DIR || "";
-  const injectedStorage = Boolean(options.store || options.accounts);
-  const dataDir = resolve(configuredPath || join(root, ".data"));
-  const insideApplication = dataDir === root || dataDir.startsWith(`${root}${sep}`);
-  const explicitlyPersistent = options.accountStoragePersistent;
-  const persistent = explicitlyPersistent === undefined
-    ? injectedStorage || Boolean(configuredPath && !insideApplication)
-    : Boolean(explicitlyPersistent);
-  const production = environment.NODE_ENV === "production";
-  return {
-    dataDir,
-    configured: injectedStorage || Boolean(configuredPath),
-    persistent,
-    available: !production || persistent,
-    mode: persistent ? "persistent" : production ? "ephemeral-blocked" : "local-development"
+function unavailableStore() {
+  const unavailable = () => {
+    throw new AccountError(503, "BoardCall account storage is temporarily unavailable.", "AUTH_STORAGE_UNAVAILABLE");
   };
+  return { kind: "unavailable", read: unavailable, mutate: unavailable, close: async () => {} };
 }
 
 function createRTCConfig(environment, userId = "player") {
@@ -168,18 +157,34 @@ export async function createBoardCallServer(options = {}) {
   const environment = options.environment || process.env;
   const configuredPrivacyEmail = String(environment.PRIVACY_CONTACT_EMAIL || "privacy@boardcalls.com").trim();
   const privacyContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredPrivacyEmail) ? configuredPrivacyEmail : "privacy@boardcalls.com";
-  const storageConfiguration = accountStorageConfiguration(options, environment);
   const logRuntimeEvent = options.logRuntimeEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall runtime configuration.", details));
   const logAuthEvent = options.logAuthEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall authentication.", details));
   const logEmailEvent = options.logEmailEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall email delivery.", details));
-  const store = options.store || await new AccountStore(storageConfiguration.dataDir).initialize();
+  const logDatabaseEvent = options.logDatabaseEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall database.", details));
+  const production = environment.NODE_ENV === "production";
+  const databaseURLConfigured = Boolean(String(environment.DATABASE_URL || "").trim());
+  let store = options.store || null;
+  if (!store && databaseURLConfigured) {
+    try {
+      store = await createPostgresStore(environment, { logDatabaseEvent, ...(options.postgres || {}) });
+    } catch (error) {
+      logDatabaseEvent({ event: "database.initialization", ready: false, code: String(error?.code || "DATABASE_INITIALIZATION_FAILED") });
+      throw Object.assign(new Error("BoardCall PostgreSQL initialization failed. No file fallback was used."), { code: "DATABASE_INITIALIZATION_FAILED", cause: error });
+    }
+  }
+  if (!store && production) store = unavailableStore();
+  if (!store) store = await new AccountStore(resolve(options.dataDir || join(root, ".data"))).initialize();
+  const databaseReady = store.kind === "postgresql" || Boolean(options.store);
+  const authAvailable = !production || databaseReady;
+  const persistenceMode = store.kind === "postgresql" ? "postgresql" : production ? "unavailable" : "local-development";
   const sendEmail = options.sendEmail || createEmailSender(environment, globalThis.fetch, logEmailEvent);
   logRuntimeEvent({
     event: "startup.configuration",
-    production: environment.NODE_ENV === "production",
-    accountStorageConfigured: storageConfiguration.configured,
-    accountStoragePersistent: storageConfiguration.persistent,
-    authAvailable: storageConfiguration.available,
+    production,
+    databaseURLConfigured,
+    databaseReady,
+    persistenceMode,
+    authAvailable,
     resendConfigured: sendEmail.configured === true,
     emailFromNameConfigured: Boolean(String(environment.EMAIL_FROM_NAME || "").trim()),
     emailFromAddressConfigured: Boolean(String(environment.EMAIL_FROM_ADDRESS || environment.EMAIL_FROM || "").trim()),
@@ -202,7 +207,7 @@ export async function createBoardCallServer(options = {}) {
   const rtcConfigForUser = userId => createRTCConfig(environment, userId);
   const takeRateLimit = createLimiter();
   const requireAccountStorage = action => {
-    if (storageConfiguration.available) return;
+    if (authAvailable) return;
     logAuthEvent({ event: `${action}.blocked`, storageAvailable: false, code: "AUTH_STORAGE_UNAVAILABLE" });
     const message = action === "login"
       ? ACCOUNT_ERRORS.signInUnavailable
@@ -273,10 +278,11 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/health") {
         return sendJSON(res, 200, {
-          status: storageConfiguration.available ? "ok" : "degraded",
+          status: authAvailable ? "ok" : "degraded",
           emailDelivery: sendEmail.configured === true ? "configured" : "unconfigured",
-          accountStorage: storageConfiguration.mode,
-          authAvailable: storageConfiguration.available
+          database: persistenceMode,
+          accountStorage: persistenceMode,
+          authAvailable
         });
       }
 
@@ -399,6 +405,23 @@ export async function createBoardCallServer(options = {}) {
       if (req.method === "PATCH" && url.pathname === "/api/account/preferences") {
         const user = await authenticated();
         return sendJSON(res, 200, await accounts.updatePreferences(user.id, await readJSON(req)));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/reports") {
+        const user = await authenticated();
+        const payload = await readJSON(req);
+        const match = matches.activeMatchFor(user.id);
+        if (!match || match.id !== payload.gameId) {
+          throw new AccountError(404, "Game could not be reported.", "REPORT_GAME_NOT_FOUND");
+        }
+        const opponent = match.players.w.id === user.id ? match.players.b : match.players.w;
+        return sendJSON(res, 201, await accounts.createReport(user.id, {
+          targetUserId: opponent.id,
+          gameId: match.id,
+          category: payload.category,
+          details: payload.details,
+          metadata: { mode: match.mode, source: match.source || "matchmaking" }
+        }));
       }
 
       if (req.method === "GET" && url.pathname === "/api/social") {
@@ -615,11 +638,17 @@ export async function createBoardCallServer(options = {}) {
     social
   });
   social.setPublisher(realtime.publishSocial);
-  const challengeExpiryTimer = setInterval(() => { void social.expireChallenges().catch(error => console.error("Challenge expiry failed", error)); }, 1000);
-  challengeExpiryTimer.unref?.();
-  server.once("close", () => clearInterval(challengeExpiryTimer));
+  const challengeExpiryTimer = authAvailable
+    ? setInterval(() => { void social.expireChallenges().catch(error => console.error("Challenge expiry failed", { code: String(error?.code || "CHALLENGE_EXPIRY_FAILED") })); }, 1000)
+    : null;
+  challengeExpiryTimer?.unref?.();
+  server.once("close", () => {
+    if (challengeExpiryTimer) clearInterval(challengeExpiryTimer);
+    void store.close?.().catch(error => logDatabaseEvent({ event: "database.close", code: String(error?.code || "DATABASE_CLOSE_FAILED") }));
+  });
   server.realtime = realtime;
   server.social = social;
+  server.accountStore = store;
 
   return server;
 }
@@ -627,16 +656,21 @@ export async function createBoardCallServer(options = {}) {
 const isMainModule = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isMainModule) {
-  const configuredPort = Number(process.env.PORT ?? 4173);
-  const host = process.env.HOST || "0.0.0.0";
-  if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65_535) {
-    throw new Error("PORT must be an integer between 1 and 65535");
-  }
-  const server = await createBoardCallServer();
-  server.listen(configuredPort, host, () => {
-    console.log(`BoardCall is listening on http://${host}:${configuredPort}`);
-  });
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.once(signal, () => server.close(() => process.exit(0)));
+  try {
+    const configuredPort = Number(process.env.PORT ?? 4173);
+    const host = process.env.HOST || "0.0.0.0";
+    if (!Number.isInteger(configuredPort) || configuredPort < 1 || configuredPort > 65_535) {
+      throw Object.assign(new Error("PORT must be an integer between 1 and 65535"), { code: "PORT_INVALID" });
+    }
+    const server = await createBoardCallServer();
+    server.listen(configuredPort, host, () => {
+      console.log(`BoardCall is listening on http://${host}:${configuredPort}`);
+    });
+    for (const signal of ["SIGINT", "SIGTERM"]) {
+      process.once(signal, () => server.close(() => process.exit(0)));
+    }
+  } catch (error) {
+    console.error("BoardCall could not start.", { code: String(error?.code || "STARTUP_FAILED") });
+    process.exitCode = 1;
   }
 }

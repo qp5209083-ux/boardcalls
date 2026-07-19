@@ -1,0 +1,528 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+import { createEmptyDatabase } from "./account-service.mjs";
+
+const { Pool } = pg;
+const migrationsRoot = fileURLToPath(new URL("./migrations/", import.meta.url));
+const MIGRATIONS = [{ version: 1, name: "neon-relational-schema", file: "001_neon_relational_schema.sql" }];
+const DATA_LOCK_ID = 2_024_070_190;
+
+function timestamp(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const date = value instanceof Date ? value : new Date(value);
+  const milliseconds = date.getTime();
+  return Number.isFinite(milliseconds) ? milliseconds : null;
+}
+
+function date(value) {
+  const milliseconds = Number(value);
+  return Number.isFinite(milliseconds) ? new Date(milliseconds) : null;
+}
+
+function json(value, fallback) {
+  if (value === null || value === undefined) return structuredClone(fallback);
+  if (typeof value === "string") {
+    try { return JSON.parse(value); } catch { return structuredClone(fallback); }
+  }
+  return structuredClone(value);
+}
+
+function normalizedPair(value) {
+  return (Array.isArray(value) ? value : []).map(String).sort().slice(0, 2);
+}
+
+function column(name, value, cast = "") {
+  return { name, value, cast };
+}
+
+const TABLES = [
+  {
+    collection: "users", table: "boardcall_users", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("email", String(record.email || "").trim().toLowerCase()),
+      column("password_hash", record.passwordHash), column("username", record.username || null),
+      column("avatar", record.avatar || null), column("rating", Number(record.rating) || 1200),
+      column("wins", Math.max(0, Number(record.wins) || 0)), column("losses", Math.max(0, Number(record.losses) || 0)),
+      column("preferences", JSON.stringify(record.preferences || {}), "::jsonb"),
+      column("created_at", date(record.createdAt)), column("updated_at", date(record.updatedAt || record.createdAt))
+    ],
+    decode: row => ({
+      id: row.id, email: row.email, passwordHash: row.password_hash, username: row.username,
+      avatar: row.avatar, rating: Number(row.rating), wins: Number(row.wins), losses: Number(row.losses),
+      preferences: json(row.preferences, {}), createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at)
+    })
+  },
+  {
+    collection: "pending", table: "boardcall_pending_accounts", keyColumn: "email", key: record => String(record.email || "").toLowerCase(),
+    columns: record => [
+      column("email", String(record.email || "").trim().toLowerCase()), column("payload", JSON.stringify(record), "::jsonb"),
+      column("created_at", date(record.createdAt))
+    ],
+    decode: row => ({ ...json(row.payload, {}), email: row.email, ...(row.created_at ? { createdAt: timestamp(row.created_at) } : {}) })
+  },
+  {
+    collection: "sessions", table: "boardcall_sessions", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("user_id", record.userId), column("token_hash", record.tokenHash),
+      column("remember", Boolean(record.remember)), column("created_at", date(record.createdAt)),
+      column("last_seen_at", date(record.lastSeenAt)), column("expires_at", date(record.expiresAt))
+    ],
+    decode: row => ({
+      id: row.id, userId: row.user_id, tokenHash: row.token_hash, remember: Boolean(row.remember),
+      createdAt: timestamp(row.created_at), lastSeenAt: timestamp(row.last_seen_at), expiresAt: timestamp(row.expires_at)
+    })
+  },
+  {
+    collection: "resets", table: "boardcall_password_resets", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("email", String(record.email || "").toLowerCase()),
+      column("code_salt", record.codeSalt || null), column("code_hash", record.codeHash || null),
+      column("attempts", Math.max(0, Number(record.attempts) || 0)), column("created_at", date(record.createdAt)),
+      column("last_sent_at", date(record.lastSentAt)), column("expires_at", date(record.expiresAt)),
+      column("used_code_salt", record.usedCodeSalt || null), column("used_code_hash", record.usedCodeHash || null),
+      column("verified_at", date(record.verifiedAt)), column("proof_hash", record.proofHash || null),
+      column("proof_expires_at", date(record.proofExpiresAt))
+    ],
+    decode: row => ({
+      id: row.id, email: row.email, codeSalt: row.code_salt, codeHash: row.code_hash, attempts: Number(row.attempts),
+      createdAt: timestamp(row.created_at), lastSentAt: timestamp(row.last_sent_at), expiresAt: timestamp(row.expires_at),
+      ...(row.used_code_salt ? { usedCodeSalt: row.used_code_salt } : {}),
+      ...(row.used_code_hash ? { usedCodeHash: row.used_code_hash } : {}),
+      ...(row.verified_at ? { verifiedAt: timestamp(row.verified_at) } : {}),
+      ...(row.proof_hash ? { proofHash: row.proof_hash } : {}),
+      ...(row.proof_expires_at ? { proofExpiresAt: timestamp(row.proof_expires_at) } : {})
+    })
+  },
+  {
+    collection: "passwordChanges", table: "boardcall_password_changes", keyColumn: "user_id", key: record => record.userId,
+    columns: record => [
+      column("user_id", record.userId), column("id", record.id), column("email", String(record.email || "").toLowerCase()),
+      column("code_salt", record.codeSalt || null), column("code_hash", record.codeHash || null),
+      column("attempts", Math.max(0, Number(record.attempts) || 0)), column("created_at", date(record.createdAt)),
+      column("last_sent_at", date(record.lastSentAt)), column("expires_at", date(record.expiresAt)),
+      column("used_code_salt", record.usedCodeSalt || null), column("used_code_hash", record.usedCodeHash || null),
+      column("verified_at", date(record.verifiedAt)), column("proof_hash", record.proofHash || null),
+      column("proof_expires_at", date(record.proofExpiresAt))
+    ],
+    decode: row => ({
+      userId: row.user_id, id: row.id, email: row.email, codeSalt: row.code_salt, codeHash: row.code_hash,
+      attempts: Number(row.attempts), createdAt: timestamp(row.created_at), lastSentAt: timestamp(row.last_sent_at),
+      expiresAt: timestamp(row.expires_at), ...(row.used_code_salt ? { usedCodeSalt: row.used_code_salt } : {}),
+      ...(row.used_code_hash ? { usedCodeHash: row.used_code_hash } : {}),
+      ...(row.verified_at ? { verifiedAt: timestamp(row.verified_at) } : {}),
+      ...(row.proof_hash ? { proofHash: row.proof_hash } : {}),
+      ...(row.proof_expires_at ? { proofExpiresAt: timestamp(row.proof_expires_at) } : {})
+    })
+  },
+  {
+    collection: "friendships", table: "boardcall_friendships", keyColumn: "id", key: record => record.id,
+    columns: record => {
+      const [userA, userB] = normalizedPair(record.userIds);
+      return [column("id", record.id), column("user_a", userA), column("user_b", userB), column("created_at", date(record.createdAt))];
+    },
+    decode: row => ({ id: row.id, userIds: [row.user_a, row.user_b], createdAt: timestamp(row.created_at) })
+  },
+  {
+    collection: "friendRequests", table: "boardcall_friend_requests", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("from_user_id", record.fromUserId), column("to_user_id", record.toUserId),
+      column("status", record.status), column("created_at", date(record.createdAt)), column("updated_at", date(record.updatedAt))
+    ],
+    decode: row => ({
+      id: row.id, fromUserId: row.from_user_id, toUserId: row.to_user_id, status: row.status,
+      createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at)
+    })
+  },
+  {
+    collection: "blocks", table: "boardcall_blocks", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("blocker_id", record.blockerId), column("blocked_id", record.blockedId),
+      column("created_at", date(record.createdAt))
+    ],
+    decode: row => ({ id: row.id, blockerId: row.blocker_id, blockedId: row.blocked_id, createdAt: timestamp(row.created_at) })
+  },
+  {
+    collection: "notifications", table: "boardcall_notifications", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("user_id", record.userId), column("type", record.type),
+      column("message", record.message), column("actor_id", record.actorId || null),
+      column("actor", record.actor ? JSON.stringify(record.actor) : null, "::jsonb"),
+      column("entity_id", record.entityId || null), column("data", JSON.stringify(record.data || {}), "::jsonb"),
+      column("is_read", Boolean(record.read)), column("created_at", date(record.createdAt))
+    ],
+    decode: row => ({
+      id: row.id, userId: row.user_id, type: row.type, message: row.message, actorId: row.actor_id,
+      actor: row.actor ? json(row.actor, null) : null, entityId: row.entity_id, data: json(row.data, {}),
+      read: Boolean(row.is_read), createdAt: timestamp(row.created_at)
+    })
+  },
+  {
+    collection: "challenges", table: "boardcall_challenges", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("from_user_id", record.fromUserId), column("to_user_id", record.toUserId),
+      column("settings", JSON.stringify(record.settings || {}), "::jsonb"), column("status", record.status),
+      column("created_at", date(record.createdAt)), column("updated_at", date(record.updatedAt)),
+      column("expires_at", date(record.expiresAt)), column("match_id", record.matchId || null)
+    ],
+    decode: row => ({
+      id: row.id, fromUserId: row.from_user_id, toUserId: row.to_user_id, settings: json(row.settings, {}),
+      status: row.status, createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at),
+      expiresAt: timestamp(row.expires_at), matchId: row.match_id
+    })
+  },
+  {
+    collection: "games", table: "boardcall_games", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("white_user_id", record.players?.w?.id || null),
+      column("black_user_id", record.players?.b?.id || null), column("players", JSON.stringify(record.players || {}), "::jsonb"),
+      column("minutes", Number(record.minutes) || 5), column("mode", record.mode === "call" ? "call" : "chat"),
+      column("rated", record.rated !== false), column("source", record.source || "matchmaking"),
+      column("status", record.status), column("winner", record.winner || null),
+      column("moves", JSON.stringify(record.moves || []), "::jsonb"), column("clocks", JSON.stringify(record.clocks || {}), "::jsonb"),
+      column("rating_changes", JSON.stringify(record.ratingChanges || { w: 0, b: 0 }), "::jsonb"),
+      column("analysis", record.analysis ? JSON.stringify(record.analysis) : null, "::jsonb"),
+      column("created_at", date(record.createdAt)), column("completed_at", date(record.completedAt))
+    ],
+    decode: row => ({
+      id: row.id, players: json(row.players, {}), minutes: Number(row.minutes), mode: row.mode, rated: Boolean(row.rated),
+      source: row.source, status: row.status, winner: row.winner, moves: json(row.moves, []), clocks: json(row.clocks, {}),
+      ratingChanges: json(row.rating_changes, { w: 0, b: 0 }), ...(row.analysis ? { analysis: json(row.analysis, null) } : {}),
+      createdAt: timestamp(row.created_at), completedAt: timestamp(row.completed_at)
+    })
+  },
+  {
+    collection: "practiceGames", table: "boardcall_practice_games", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("user_id", record.userId), column("player_color", record.playerColor),
+      column("bot", JSON.stringify(record.bot || {}), "::jsonb"), column("minutes", record.minutes == null ? null : Number(record.minutes)),
+      column("no_timer", Boolean(record.noTimer)), column("assistance", JSON.stringify(record.assistance || {}), "::jsonb"),
+      column("status", record.status), column("winner", record.winner || null),
+      column("moves", JSON.stringify(record.moves || []), "::jsonb"), column("clocks", JSON.stringify(record.clocks || {}), "::jsonb"),
+      column("analysis", record.analysis ? JSON.stringify(record.analysis) : null, "::jsonb"),
+      column("created_at", date(record.createdAt)), column("completed_at", date(record.completedAt))
+    ],
+    decode: row => ({
+      id: row.id, userId: row.user_id, playerColor: row.player_color, bot: json(row.bot, {}),
+      minutes: row.minutes == null ? null : Number(row.minutes), noTimer: Boolean(row.no_timer),
+      assistance: json(row.assistance, {}), status: row.status, winner: row.winner, moves: json(row.moves, []),
+      clocks: json(row.clocks, {}), ...(row.analysis ? { analysis: json(row.analysis, null) } : {}),
+      createdAt: timestamp(row.created_at), completedAt: timestamp(row.completed_at)
+    })
+  },
+  {
+    collection: "reports", table: "boardcall_reports", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("reporter_id", record.reporterId || null),
+      column("target_user_id", record.targetUserId || null), column("game_id", record.gameId || null),
+      column("category", record.category || "other"), column("details", record.details || null),
+      column("status", record.status || "open"), column("metadata", JSON.stringify(record.metadata || {}), "::jsonb"),
+      column("created_at", date(record.createdAt)), column("updated_at", date(record.updatedAt || record.createdAt)),
+      column("resolved_at", date(record.resolvedAt))
+    ],
+    decode: row => ({
+      id: row.id, reporterId: row.reporter_id, targetUserId: row.target_user_id, gameId: row.game_id,
+      category: row.category, details: row.details, status: row.status, metadata: json(row.metadata, {}),
+      createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at),
+      ...(row.resolved_at ? { resolvedAt: timestamp(row.resolved_at) } : {})
+    })
+  }
+];
+
+const tableByCollection = new Map(TABLES.map(definition => [definition.collection, definition]));
+const deleteOrder = ["reports", "sessions", "resets", "passwordChanges", "notifications", "challenges", "friendRequests", "blocks", "friendships", "practiceGames", "games", "pending", "users"];
+const upsertOrder = ["users", "pending", "sessions", "resets", "passwordChanges", "friendships", "friendRequests", "blocks", "notifications", "challenges", "games", "practiceGames", "reports"];
+
+function recordMap(definition, records = []) {
+  return new Map(records.map(record => [String(definition.key(record)), record]));
+}
+
+function sameRecord(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+async function upsert(client, definition, record) {
+  const columns = definition.columns(record);
+  const names = columns.map(entry => entry.name);
+  const placeholders = columns.map((entry, index) => `$${index + 1}${entry.cast || ""}`);
+  const updateNames = names.filter(name => name !== definition.keyColumn);
+  const conflict = `(${definition.keyColumn})`;
+  const update = updateNames.length
+    ? `DO UPDATE SET ${updateNames.map(name => `${name} = EXCLUDED.${name}`).join(", ")}`
+    : "DO NOTHING";
+  await client.query(
+    `INSERT INTO ${definition.table} (${names.join(", ")}) VALUES (${placeholders.join(", ")}) ON CONFLICT ${conflict} ${update}`,
+    columns.map(entry => entry.value)
+  );
+}
+
+async function loadDatabase(client) {
+  const database = createEmptyDatabase();
+  for (const definition of TABLES) {
+    const result = await client.query(`SELECT * FROM ${definition.table}`);
+    database[definition.collection] = result.rows.map(definition.decode);
+  }
+  return database;
+}
+
+async function executeMigration(client, sql) {
+  const statements = String(sql).split(/;\s*(?:\r?\n|$)/).map(statement => statement.trim()).filter(Boolean);
+  for (const statement of statements) await client.query(statement);
+}
+
+async function synchronizeDatabase(client, original, current) {
+  for (const collection of deleteOrder) {
+    const definition = tableByCollection.get(collection);
+    const before = recordMap(definition, original[collection]);
+    const after = recordMap(definition, current[collection]);
+    for (const [key] of before) {
+      if (!after.has(key)) await client.query(`DELETE FROM ${definition.table} WHERE ${definition.keyColumn} = $1`, [key]);
+    }
+  }
+  for (const collection of upsertOrder) {
+    const definition = tableByCollection.get(collection);
+    const before = recordMap(definition, original[collection]);
+    for (const record of current[collection] || []) {
+      const previous = before.get(String(definition.key(record)));
+      if (!previous || !sameRecord(previous, record)) await upsert(client, definition, record);
+    }
+  }
+}
+
+function importReport() {
+  return Object.fromEntries(TABLES.map(definition => [definition.collection, { inserted: 0, skipped: 0, conflicts: 0 }]));
+}
+
+function insertIfMissing(database, collection, record, key, report) {
+  if ((database[collection] || []).some(candidate => key(candidate) === key(record))) {
+    report[collection].skipped += 1;
+    return false;
+  }
+  database[collection].push(structuredClone(record));
+  report[collection].inserted += 1;
+  return true;
+}
+
+export function mergeLegacyDatabase(database, legacyInput) {
+  const legacy = { ...createEmptyDatabase(), ...(legacyInput && typeof legacyInput === "object" ? legacyInput : {}) };
+  const report = importReport();
+  const userIdMap = new Map();
+  const usersById = new Map(database.users.map(user => [String(user.id), user]));
+  const usersByEmail = new Map(database.users.map(user => [String(user.email).trim().toLowerCase(), user]));
+  const usersByUsername = new Map(database.users.filter(user => user.username).map(user => [String(user.username).toLowerCase(), user]));
+
+  for (const source of Array.isArray(legacy.users) ? legacy.users : []) {
+    const id = String(source?.id || "");
+    const email = String(source?.email || "").trim().toLowerCase();
+    if (!id || !email || !source.passwordHash) { report.users.conflicts += 1; continue; }
+    const idMatch = usersById.get(id);
+    if (idMatch) {
+      if (idMatch.email === email) { userIdMap.set(id, idMatch.id); report.users.skipped += 1; }
+      else report.users.conflicts += 1;
+      continue;
+    }
+    const emailMatch = usersByEmail.get(email);
+    if (emailMatch) { userIdMap.set(id, emailMatch.id); report.users.skipped += 1; continue; }
+    const username = source.username ? String(source.username) : null;
+    if (username && usersByUsername.has(username.toLowerCase())) { report.users.conflicts += 1; continue; }
+    const user = {
+      ...structuredClone(source), id, email, username, avatar: source.avatar || null,
+      rating: Number(source.rating) || 1200, wins: Math.max(0, Number(source.wins) || 0),
+      losses: Math.max(0, Number(source.losses) || 0), preferences: source.preferences || { premove: true, maxPremoves: 5 }
+    };
+    database.users.push(user);
+    usersById.set(id, user); usersByEmail.set(email, user);
+    if (username) usersByUsername.set(username.toLowerCase(), user);
+    userIdMap.set(id, id); report.users.inserted += 1;
+  }
+
+  const mapUser = value => userIdMap.get(String(value || "")) || (usersById.has(String(value || "")) ? String(value) : null);
+  for (const record of Array.isArray(legacy.pending) ? legacy.pending : []) {
+    insertIfMissing(database, "pending", record, item => String(item.email || "").toLowerCase(), report);
+  }
+  for (const record of Array.isArray(legacy.sessions) ? legacy.sessions : []) {
+    const userId = mapUser(record.userId);
+    if (!userId) { report.sessions.conflicts += 1; continue; }
+    insertIfMissing(database, "sessions", { ...record, userId }, item => String(item.id), report);
+  }
+  for (const record of Array.isArray(legacy.resets) ? legacy.resets : []) {
+    const email = String(record.email || "").toLowerCase();
+    if (!usersByEmail.has(email)) { report.resets.conflicts += 1; continue; }
+    insertIfMissing(database, "resets", { ...record, email }, item => String(item.email).toLowerCase(), report);
+  }
+  for (const record of Array.isArray(legacy.passwordChanges) ? legacy.passwordChanges : []) {
+    const userId = mapUser(record.userId);
+    const user = usersById.get(userId);
+    if (!user) { report.passwordChanges.conflicts += 1; continue; }
+    insertIfMissing(database, "passwordChanges", { ...record, userId, email: user.email }, item => String(item.userId), report);
+  }
+
+  const relationshipCollections = [
+    ["friendRequests", ["fromUserId", "toUserId"]], ["blocks", ["blockerId", "blockedId"]],
+    ["challenges", ["fromUserId", "toUserId"]]
+  ];
+  for (const record of Array.isArray(legacy.friendships) ? legacy.friendships : []) {
+    const pair = normalizedPair(record.userIds).map(mapUser);
+    if (pair.length !== 2 || pair.some(value => !value) || pair[0] === pair[1]) { report.friendships.conflicts += 1; continue; }
+    const userIds = pair.sort();
+    const pairKey = item => normalizedPair(item.userIds).join(":");
+    insertIfMissing(database, "friendships", { ...record, userIds }, pairKey, report);
+  }
+  for (const [collection, fields] of relationshipCollections) {
+    for (const source of Array.isArray(legacy[collection]) ? legacy[collection] : []) {
+      const record = { ...source };
+      for (const field of fields) record[field] = mapUser(record[field]);
+      if (fields.some(field => !record[field]) || record[fields[0]] === record[fields[1]]) { report[collection].conflicts += 1; continue; }
+      insertIfMissing(database, collection, record, item => String(item.id), report);
+    }
+  }
+  for (const source of Array.isArray(legacy.notifications) ? legacy.notifications : []) {
+    const userId = mapUser(source.userId);
+    if (!userId) { report.notifications.conflicts += 1; continue; }
+    const actorId = source.actorId ? mapUser(source.actorId) : null;
+    insertIfMissing(database, "notifications", { ...source, userId, actorId }, item => String(item.id), report);
+  }
+  for (const source of Array.isArray(legacy.games) ? legacy.games : []) {
+    const whiteId = mapUser(source.players?.w?.id);
+    const blackId = mapUser(source.players?.b?.id);
+    if (!whiteId || !blackId) { report.games.conflicts += 1; continue; }
+    const record = structuredClone(source);
+    record.players.w.id = whiteId; record.players.b.id = blackId;
+    insertIfMissing(database, "games", record, item => String(item.id), report);
+  }
+  for (const source of Array.isArray(legacy.practiceGames) ? legacy.practiceGames : []) {
+    const userId = mapUser(source.userId);
+    if (!userId) { report.practiceGames.conflicts += 1; continue; }
+    insertIfMissing(database, "practiceGames", { ...source, userId }, item => String(item.id), report);
+  }
+  for (const source of Array.isArray(legacy.reports) ? legacy.reports : []) {
+    const reporterId = source.reporterId ? mapUser(source.reporterId) : null;
+    const targetUserId = source.targetUserId ? mapUser(source.targetUserId) : null;
+    if ((source.reporterId && !reporterId) || (source.targetUserId && !targetUserId)) { report.reports.conflicts += 1; continue; }
+    insertIfMissing(database, "reports", { ...source, reporterId, targetUserId }, item => String(item.id), report);
+  }
+  return report;
+}
+
+export class PostgresStore {
+  constructor({ connectionString = "", pool = null, logDatabaseEvent = () => {}, advisoryLocks = true } = {}) {
+    this.connectionString = String(connectionString || "").trim();
+    this.logDatabaseEvent = logDatabaseEvent;
+    this.advisoryLocks = advisoryLocks;
+    this.ownsPool = !pool;
+    this.pool = pool || null;
+    this.kind = "postgresql";
+  }
+
+  async initialize() {
+    if (!this.pool) {
+      if (!this.connectionString) throw Object.assign(new Error("DATABASE_URL is required for PostgreSQL storage."), { code: "DATABASE_URL_MISSING" });
+      this.pool = new Pool({
+        connectionString: this.connectionString,
+        max: 10,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 10_000,
+        allowExitOnIdle: true
+      });
+      this.pool.on?.("error", error => this.logDatabaseEvent({ event: "database.pool-error", code: String(error?.code || "DATABASE_POOL_ERROR") }));
+    }
+    const client = await this.pool.connect();
+    try {
+      if (this.advisoryLocks) await client.query("SELECT pg_advisory_lock($1)", [DATA_LOCK_ID]);
+      await client.query(`CREATE TABLE IF NOT EXISTS boardcall_schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+      const applied = new Set((await client.query("SELECT version FROM boardcall_schema_migrations")).rows.map(row => Number(row.version)));
+      for (const migration of MIGRATIONS) {
+        if (applied.has(migration.version)) continue;
+        const sql = await readFile(join(migrationsRoot, migration.file), "utf8");
+        await client.query("BEGIN");
+        try {
+          await executeMigration(client, sql);
+          await client.query("INSERT INTO boardcall_schema_migrations (version, name) VALUES ($1, $2)", [migration.version, migration.name]);
+          await client.query("COMMIT");
+          this.logDatabaseEvent({ event: "database.migration", version: migration.version, applied: true });
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        }
+      }
+      await client.query("SELECT 1");
+      this.logDatabaseEvent({ event: "database.ready", provider: "postgresql", migrations: MIGRATIONS.length });
+    } finally {
+      if (this.advisoryLocks) await client.query("SELECT pg_advisory_unlock($1)", [DATA_LOCK_ID]).catch(() => {});
+      client.release();
+    }
+    return this;
+  }
+
+  async read(callback) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      if (this.advisoryLocks) await client.query("SELECT pg_advisory_xact_lock_shared($1)", [DATA_LOCK_ID]);
+      const database = await loadDatabase(client);
+      const result = await callback(database);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async mutate(callback) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+        if (this.advisoryLocks) await client.query("SELECT pg_advisory_xact_lock($1)", [DATA_LOCK_ID]);
+        const original = await loadDatabase(client);
+        const current = structuredClone(original);
+        const result = await callback(current);
+        await synchronizeDatabase(client, original, current);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        if (!["40001", "40P01"].includes(String(error?.code)) || attempt === 3) throw error;
+        await new Promise(resolve => setTimeout(resolve, attempt * 15));
+      } finally {
+        client.release();
+      }
+    }
+    throw new Error("PostgreSQL transaction retry exhausted.");
+  }
+
+  async importLegacyFile(filePath) {
+    const raw = await readFile(filePath, "utf8");
+    const fingerprint = createHash("sha256").update(raw).digest("hex");
+    const previous = await this.pool.query("SELECT report FROM boardcall_legacy_imports WHERE source_sha256 = $1", [fingerprint]);
+    if (previous.rows[0]) return { alreadyImported: true, report: json(previous.rows[0].report, {}) };
+    let legacy;
+    try { legacy = JSON.parse(raw); } catch { throw Object.assign(new Error("Legacy account file is not valid JSON."), { code: "LEGACY_JSON_INVALID" }); }
+    const report = await this.mutate(database => mergeLegacyDatabase(database, legacy));
+    await this.pool.query(
+      "INSERT INTO boardcall_legacy_imports (source_sha256, report) VALUES ($1, $2::jsonb) ON CONFLICT (source_sha256) DO NOTHING",
+      [fingerprint, JSON.stringify(report)]
+    );
+    this.logDatabaseEvent({ event: "database.legacy-import", completed: true, collections: Object.keys(report).length });
+    return { alreadyImported: false, report };
+  }
+
+  async close() {
+    if (this.ownsPool) await this.pool?.end?.();
+  }
+}
+
+export async function createPostgresStore(environment = process.env, options = {}) {
+  const connectionString = String(environment.DATABASE_URL || "").trim();
+  if (!connectionString && !options.pool) return null;
+  return new PostgresStore({ connectionString, ...options }).initialize();
+}
