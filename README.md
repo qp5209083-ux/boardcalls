@@ -33,6 +33,10 @@ Competitive online play matches only signed-in BoardCall accounts with completed
 
 The current live-match queue and active games are held in server memory. Run one Render service instance: a deploy or restart clears waiting and active matches, and multiple instances would not share matches. Before horizontal scaling, move live-match state to a shared service such as Redis while keeping accounts and avatars in their durable store.
 
+## Friends
+
+Every account starts with zero friends. The browser loads the signed-in user's real friend list from the server, and a player appears only after the user adds that registered account by its exact username. Friend records are stored with the account data under `DATA_DIR`; no demo profiles are inserted. Adding a friend is one-way, so it does not automatically change the other player's list. Users can remove a friend at any time.
+
 ## Deploy the GitHub repository on Render
 
 Repository: `https://github.com/qp5209083-ux/boardcalls`
@@ -126,4 +130,5 @@ Then verify on desktop and mobile:
 - move/capture/check/checkmate/start/end sounds and the sound toggle;
 - two signed-in accounts can match, exchange legal moves and chat, and see the same clocks/result;
 - a lone signed-in account remains waiting without receiving a bot opponent;
+- a new account displays zero friends, adding an existing username creates one durable entry, and removing it restores the empty state;
 - timers, friends, call controls, ratings, username setup, and game review.

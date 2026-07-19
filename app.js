@@ -67,6 +67,8 @@ const state = {
   authBusy: false,
   passwordResetEmail: "",
   privacyContactEmail: "privacy@boardcalls.com",
+  friends: [],
+  friendsOnline: 0,
   soundsEnabled: initialSoundEnabled,
   audioContext: null,
   endSoundForGame: null
@@ -178,6 +180,24 @@ async function apiRequest(path, { method = "GET", body } = {}) {
   return payload;
 }
 
+function applyFriends(result) {
+  state.friends = Array.isArray(result?.friends) ? result.friends : [];
+  state.friendsOnline = Number(result?.onlineCount) || 0;
+}
+
+async function refreshFriends({ rerender = true } = {}) {
+  if (!state.user.id) {
+    applyFriends({ friends: [], onlineCount: 0 });
+    return;
+  }
+  try {
+    applyFriends(await apiRequest("/api/friends"));
+  } catch (error) {
+    if (error.code === "AUTH_REQUIRED") applyFriends({ friends: [], onlineCount: 0 });
+  }
+  if (rerender && ["home", "friends"].includes(state.view)) render();
+}
+
 function applyUser(user) {
   if (!user) return;
   state.user = {
@@ -255,6 +275,7 @@ function setView(view) {
   state.authInfo = "";
   window.scrollTo({ top: 0, behavior: "smooth" });
   render();
+  if (state.user.id && ["home", "friends"].includes(view)) void refreshFriends();
 }
 
 function authVisual() {
@@ -506,13 +527,14 @@ function shell(content) {
   </div>${state.modal ? modalView() : ""}${state.resultVisible ? resultOverlay() : ""}`;
 }
 
-const friends = [
-  { name: "Mateo_K", rating: 1312, online: true, note: "In lobby" },
-  { name: "NoraKnight", rating: 1244, online: true, note: "Playing blitz" },
-  { name: "sam_rooks", rating: 1189, online: false, note: "2h ago" }
-];
-
 function homeView() {
+  const onlineFriends = state.friends.filter(friend => friend.online);
+  const friendSummary = state.friends.length
+    ? `${state.friends.length} added · ${onlineFriends.length} online`
+    : "0 friends added";
+  const friendRows = onlineFriends.length
+    ? onlineFriends.slice(0, 2).map(friend => `<div class="friend-row">${avatar(friend.username, "", friend.avatar)}<span class="status online"></span><div class="grow"><strong>${escapeHTML(friend.username)}</strong><div class="muted" style="font-size:10px">${friend.rating} · Online</div></div><button class="btn btn-light btn-sm" data-view="friends">View</button></div>`).join("")
+    : `<div class="empty-state" style="padding:22px 10px">${icon("users",28)}<h3 style="margin:10px 0 4px;color:var(--ink)">${state.friends.length ? "No friends online" : "Your friend list is empty"}</h3><p>${state.friends.length ? "Your added friends are offline right now." : "Add a registered player by username to see them here."}</p><button class="btn btn-light btn-sm" data-view="friends">${state.friends.length ? "View friends" : "Add a friend"}</button></div>`;
   return shell(`<section class="home-hero">
     <div class="home-hero-copy"><div class="eyebrow" style="color:#5ee2af">Your board is ready</div><h2>Every great game starts with a call.</h2><p>Match with a player near your rating, choose chat or call mode, and make the first move.</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} Play online</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} Play with a friend</button></div></div>${miniBoard()}
   </section>
@@ -531,7 +553,7 @@ function homeView() {
     <aside class="stack">
       <section class="card card-pad"><div class="section-head"><div><h3>Your week</h3><p class="muted">Up 46 rating points</p></div><span class="badge">On form</span></div><div class="stats-row"><div class="stat"><small>Rating</small><strong>${state.user.rating}</strong></div><div class="stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="stat"><small>Win rate</small><strong>61%</strong></div></div></section>
       <section class="card daily-lesson"><div class="lesson-art">${icon("play",32)}</div><div class="card-pad"><span class="badge orange">6 min lesson</span><h3 style="margin:12px 0 5px">Spot the fork</h3><p class="muted" style="font-size:12px">Learn how knights create two threats at once.</p><button class="btn btn-dark wide btn-sm" data-view="classes">Start lesson</button></div></section>
-      <section class="card card-pad"><div class="section-head"><div><h3>Friends online</h3><p class="muted">2 ready to play</p></div><button class="link-button" data-view="friends">View all</button></div>${friends.slice(0,2).map(friend => `<div class="friend-row">${avatar(friend.name)}<span class="status online"></span><div class="grow"><strong>${friend.name}</strong><div class="muted" style="font-size:10px">${friend.rating} · ${friend.note}</div></div><button class="btn btn-light btn-sm" data-action="invite" data-name="${friend.name}">Invite</button></div>`).join("")}</section>
+      <section class="card card-pad"><div class="section-head"><div><h3>Friends</h3><p class="muted">${friendSummary}</p></div><button class="link-button" data-view="friends">View all</button></div>${friendRows}</section>
     </aside>
   </div>`);
 }
@@ -1083,10 +1105,12 @@ function resultOverlay() {
 }
 
 function friendsView() {
+  const friendCards = state.friends.length
+    ? state.friends.map(friend => `<article class="friend-card" data-friend-name="${escapeHTML(friend.username.toLowerCase())}">${avatar(friend.username, "", friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow"><strong>${escapeHTML(friend.username)}</strong><div class="muted" style="font-size:11px">${friend.rating} rating · ${friend.online ? "Online" : "Offline"}</div></div><div class="actions"><button class="btn btn-light btn-sm" data-action="invite" data-name="${escapeHTML(friend.username)}" ${friend.online ? "" : "disabled"}>${icon("play",13)} Play</button><button class="btn btn-light btn-sm" data-action="remove-friend" data-friend-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Remove</button></div></article>`).join("")
+    : `<div class="empty-state">${icon("users",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">0 friends</h3><p>Your account starts with no friends. Add a registered BoardCall player by their exact username.</p></div>`;
   return shell(`<div class="page-grid"><div class="stack">
-    <section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Invite someone online or manage your list.</p></div><span class="badge">${friends.filter(f=>f.online).length} online</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends"></div><div id="friend-list" class="stack" style="margin-top:17px">${friends.map(friend => `<article class="friend-card" data-friend-name="${friend.name.toLowerCase()}">${avatar(friend.name)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow"><strong>${friend.name}</strong><div class="muted" style="font-size:11px">${friend.rating} rating · ${friend.note}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="invite" data-name="${friend.name}" ${friend.online ? "" : "disabled"}>${icon("play",13)} Play</button><button class="btn btn-light btn-icon btn-sm" data-action="friend-menu" aria-label="Friend options">${icon("more",16)}</button></div></article>`).join("")}</div></section>
-    <section class="card card-pad"><div class="section-head"><div><h3>Recent players</h3><p class="muted">People from your latest games</p></div></div>${[["TheoB",1321],["AvaCastle",1255]].map(([name,rating]) => `<div class="friend-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:10px">${rating} · played recently</div></div><button class="btn btn-light btn-sm" data-action="add-friend" data-name="${name}">${icon("plus",14)} Add friend</button></div>`).join("")}</section>
-  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Private game</div><h2 style="margin-bottom:7px">Share a table</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Anyone with this one-time link can join your private game.</p><div class="invite-link"><input readonly value="boardcall.app/join/BC-84K2"><button class="btn btn-light btn-icon" data-action="copy-link" aria-label="Copy link">${icon("copy",16)}</button></div></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Usernames are unique, so you'll always reach the right player.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" required></div><button class="btn btn-primary wide">Send friend request</button></form></section></aside></div>`);
+    <section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Only players you add appear in this list.</p></div><span class="badge">${state.friendsOnline} online · ${state.friends.length} total</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends" ${state.friends.length ? "" : "disabled"}></div><div id="friend-list" class="stack" style="margin-top:17px">${friendCards}</div></section>
+  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Real accounts only</div><h2 style="margin-bottom:7px">Build your friend list</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Friends are never added automatically. Search for a registered BoardCall username when you want to add someone.</p></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Enter the exact username of a real BoardCall account.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" autocomplete="off" required></div><button class="btn btn-primary wide">${icon("plus",14)} Add friend</button></form></section></aside></div>`);
 }
 
 const lessons = [
@@ -1660,14 +1684,21 @@ app.addEventListener("click", async event => {
   if (action === "show-review-answer") playReviewSuggestion();
   if (action === "exit-review-trial") { state.reviewTrial = null; render(); }
   if (action === "reset-review-trial") { createReviewTrial(state.reviewTrial.targetIndex); render(); }
-  if (action === "invite") toast(`Game invite sent to ${actionEl.dataset.name}`);
+  if (action === "invite") toast(`Private game invites are coming soon. ${actionEl.dataset.name} is saved in your real friend list.`);
   if (action === "copy-link") {
     const value = "https://boardcall.app/join/BC-84K2";
     navigator.clipboard?.writeText(value).catch(() => {});
     toast("Private invite link copied");
   }
-  if (action === "add-friend") { actionEl.disabled = true; actionEl.textContent = "Request sent"; toast(`Friend request sent to ${actionEl.dataset.name}`); }
-  if (action === "friend-menu") toast("Friend options: invite, view profile, or remove friend");
+  if (action === "remove-friend") {
+    const name = actionEl.dataset.name || "that player";
+    try {
+      applyFriends(await apiRequest(`/api/friends/${actionEl.dataset.friendId}`, { method: "DELETE" }));
+      render();
+      toast(`${name} removed from your friends`);
+    } catch (error) { toast(error.message); }
+    return;
+  }
   if (action === "favorite-lesson") {
     const id = Number(actionEl.dataset.id);
     state.favorites.has(id) ? state.favorites.delete(id) : state.favorites.add(id);
@@ -1706,6 +1737,7 @@ app.addEventListener("click", async event => {
     state.gameId = null;
     state.opponent = null;
     state.user = { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0 };
+    applyFriends({ friends: [], onlineCount: 0 });
     state.view = "welcome";
     render();
     toast("Logged out securely");
@@ -1747,6 +1779,7 @@ app.addEventListener("submit", async event => {
     try {
       const result = await apiRequest("/api/auth/login", { method: "POST", body: { email, password, remember } });
       applyUser(result.user);
+      if (result.user.username) await refreshFriends({ rerender: false });
       state.view = result.user.username ? "home" : "username";
       toast("Welcome back to BoardCall");
     } catch (error) {
@@ -1790,6 +1823,7 @@ app.addEventListener("submit", async event => {
     try {
       const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
       applyUser(result.user);
+      await refreshFriends({ rerender: false });
       setView("home");
       toast(`Welcome, ${name}!`);
     } catch (error) { toast(error.message); }
@@ -1820,7 +1854,13 @@ app.addEventListener("submit", async event => {
   if (form.id === "find-friend-form") {
     const username = String(data.get("username") || "").trim();
     if (!validateUsername(username).valid) { toast("Enter a valid BoardCall username"); return; }
-    toast(`Friend request sent to ${username}`); form.reset();
+    try {
+      applyFriends(await apiRequest("/api/friends", { method: "POST", body: { username } }));
+      form.reset();
+      render();
+      toast(`${username} added to your friends`);
+    } catch (error) { toast(error.message); }
+    return;
   }
 });
 
@@ -1933,6 +1973,7 @@ async function initializeApp() {
       applyUser(result.user);
       state.view = result.user.username ? "home" : "username";
       if (result.user.username && !initialPublicView) {
+        await refreshFriends({ rerender: false });
         try {
           const matchStatus = await apiRequest("/api/matchmaking/status");
           if (matchStatus.status === "matched") {

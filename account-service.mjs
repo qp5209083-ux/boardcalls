@@ -31,7 +31,7 @@ export class AccountError extends Error {
 }
 
 function emptyDatabase() {
-  return { version: 1, users: [], pending: [], sessions: [], resets: [], passwordChanges: [] };
+  return { version: 2, users: [], pending: [], sessions: [], resets: [], passwordChanges: [], friendships: [] };
 }
 
 function normalizeEmail(value) {
@@ -91,6 +91,19 @@ function publicUser(user) {
     wins: user.wins,
     losses: user.losses,
     createdAt: user.createdAt
+  };
+}
+
+function publicFriend(user, database, now) {
+  const online = database.sessions.some(session =>
+    session.userId === user.id && session.expiresAt > now && session.lastSeenAt > now - 5 * 60 * 1000
+  );
+  return {
+    id: user.id,
+    username: user.username,
+    avatar: user.avatar || null,
+    rating: Number(user.rating) || 1200,
+    online
   };
 }
 
@@ -166,7 +179,12 @@ export class AccountStore {
     await mkdir(this.dataDir, { recursive: true });
     try {
       const saved = JSON.parse(await readFile(this.filePath, "utf8"));
-      this.data = { ...emptyDatabase(), ...saved };
+      this.data = {
+        ...emptyDatabase(),
+        ...saved,
+        version: 2,
+        friendships: Array.isArray(saved.friendships) ? saved.friendships : []
+      };
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       await this.persist(this.data);
@@ -191,6 +209,11 @@ export class AccountStore {
     const result = this.queue.then(operation, operation);
     this.queue = result.catch(() => {});
     return result;
+  }
+
+  async read(callback) {
+    await this.queue;
+    return callback(structuredClone(this.data));
   }
 }
 
@@ -290,6 +313,61 @@ export class AccountService {
       user.avatar = dataUrl;
       user.updatedAt = now;
       return publicUser(user);
+    });
+  }
+
+  async listFriends(userId) {
+    const now = this.now();
+    return this.store.read(database => {
+      database.friendships ||= [];
+      const friendIds = database.friendships
+        .filter(friendship => friendship.userId === userId)
+        .map(friendship => friendship.friendId);
+      const friends = friendIds
+        .map(friendId => database.users.find(user => user.id === friendId))
+        .filter(user => user?.username)
+        .map(user => publicFriend(user, database, now))
+        .sort((left, right) => Number(right.online) - Number(left.online) || left.username.localeCompare(right.username));
+      return { friends, onlineCount: friends.filter(friend => friend.online).length };
+    });
+  }
+
+  async addFriend(userId, inputUsername) {
+    const username = validateUsername(inputUsername);
+    const now = this.now();
+    return this.store.mutate(database => {
+      database.friendships ||= [];
+      const user = database.users.find(candidate => candidate.id === userId);
+      if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+      const friend = database.users.find(candidate => candidate.username?.toLowerCase() === username.toLowerCase());
+      if (!friend) throw new AccountError(404, "No BoardCall player found with that username.", "PLAYER_NOT_FOUND");
+      if (friend.id === userId) throw new AccountError(409, "You cannot add yourself as a friend.", "CANNOT_ADD_SELF");
+      const exists = database.friendships.some(friendship => friendship.userId === userId && friendship.friendId === friend.id);
+      if (!exists) database.friendships.push({ id: randomUUID(), userId, friendId: friend.id, createdAt: now });
+      const friends = database.friendships
+        .filter(friendship => friendship.userId === userId)
+        .map(friendship => database.users.find(candidate => candidate.id === friendship.friendId))
+        .filter(candidate => candidate?.username)
+        .map(candidate => publicFriend(candidate, database, now))
+        .sort((left, right) => Number(right.online) - Number(left.online) || left.username.localeCompare(right.username));
+      return { friend: publicFriend(friend, database, now), friends, onlineCount: friends.filter(candidate => candidate.online).length };
+    });
+  }
+
+  async removeFriend(userId, friendId) {
+    const now = this.now();
+    return this.store.mutate(database => {
+      database.friendships ||= [];
+      const before = database.friendships.length;
+      database.friendships = database.friendships.filter(friendship => !(friendship.userId === userId && friendship.friendId === friendId));
+      if (database.friendships.length === before) throw new AccountError(404, "Friend not found.", "FRIEND_NOT_FOUND");
+      const friends = database.friendships
+        .filter(friendship => friendship.userId === userId)
+        .map(friendship => database.users.find(candidate => candidate.id === friendship.friendId))
+        .filter(candidate => candidate?.username)
+        .map(candidate => publicFriend(candidate, database, now))
+        .sort((left, right) => Number(right.online) - Number(left.online) || left.username.localeCompare(right.username));
+      return { friends, onlineCount: friends.filter(friend => friend.online).length };
     });
   }
 

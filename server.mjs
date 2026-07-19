@@ -217,6 +217,24 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, { success: true });
       }
 
+      if (req.method === "GET" && url.pathname === "/api/friends") {
+        const user = await authenticated();
+        return sendJSON(res, 200, await accounts.listFriends(user.id));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/friends") {
+        takeRateLimit(rateKey, 30, 15 * 60 * 1000);
+        const user = await authenticated();
+        const { username } = await readJSON(req);
+        return sendJSON(res, 200, await accounts.addFriend(user.id, username));
+      }
+
+      const friendRoute = /^\/api\/friends\/([0-9a-f-]+)$/.exec(url.pathname);
+      if (req.method === "DELETE" && friendRoute) {
+        const user = await authenticated();
+        return sendJSON(res, 200, await accounts.removeFriend(user.id, friendRoute[1]));
+      }
+
       if (req.method === "POST" && url.pathname === "/api/matchmaking/join") {
         takeRateLimit(rateKey, 30, 15 * 60 * 1000);
         const user = await authenticated();
