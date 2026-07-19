@@ -90,6 +90,9 @@ const state = {
   notifications: [],
   unreadNotifications: 0,
   challenges: [],
+  publicProfile: null,
+  publicProfileStatus: "idle",
+  publicProfileError: "",
   recentGames: [],
   practiceHistory: [],
   historySyncedGameId: null,
@@ -212,6 +215,16 @@ function avatar(name, extra = "", source = undefined) {
     ? `<img src="${escapeHTML(avatarSource)}" alt="" loading="lazy" decoding="async">`
     : `<span class="avatar-default" aria-hidden="true">♜</span><span class="sr-only">Default BoardCall avatar</span>`;
   return `<span class="avatar ${extra}" title="${escapeHTML(name)}">${content}</span>`;
+}
+
+function profileAvatar(name, extra = "", source = undefined) {
+  if (!name || /\bBot$/.test(name)) return avatar(name || "Player", extra, source);
+  return `<button type="button" class="profile-trigger avatar-trigger" data-profile="${escapeHTML(name)}" aria-label="View ${escapeHTML(name)}'s profile">${avatar(name, extra, source)}</button>`;
+}
+
+function profileName(name, className = "") {
+  if (!name || /\bBot$/.test(name)) return `<span class="player-name ${escapeHTML(className)}">${escapeHTML(name || "Player")}</span>`;
+  return `<button type="button" class="profile-trigger player-name ${escapeHTML(className)}" data-profile="${escapeHTML(name)}">${escapeHTML(name)}</button>`;
 }
 
 function toast(message) {
@@ -392,6 +405,7 @@ function setView(view) {
   state.authInfo = "";
   if (view === "practice" && window.location.pathname !== "/practice") window.history.pushState({ view }, "", "/practice");
   else if (view !== "practice" && ["/practice", "/classes"].includes(window.location.pathname)) window.history.pushState({ view }, "", "/");
+  else if (view !== "publicProfile" && profileUsernameFromPath()) window.history.pushState({ view }, "", "/");
   window.scrollTo({ top: 0, behavior: "smooth" });
   render();
   if (state.user.id && ["home", "friends", "profile"].includes(view)) void refreshAccountData();
@@ -621,7 +635,7 @@ function pageMeta() {
     home: [`Good afternoon, ${state.user.username}`, "Ready to make your next move?"], gameSetup: ["Find a game", "Choose your pace and how you connect"],
     game: state.setup.type === "practice" ? ["Practice game", `${state.practice.bot?.name || "BoardCall Bot"} · No rating impact`] : ["Live match", "Ranked rapid · Fair-play monitored"], review: ["Game review", "Replay the game and learn from every move"],
     friends: ["Friends", "Find players and start a private game"], practice: ["BoardCall Practice", "Train against bots, improve your skills, and review your games."],
-    profile: [state.user.username, "Your rating, results, and progress"], settings: ["Settings", "Manage your BoardCall experience"]
+    profile: [state.user.username, "Your rating, results, and progress"], publicProfile: [state.publicProfile?.username || "Player profile", "Public BoardCall player profile"], settings: ["Settings", "Manage your BoardCall experience"]
   };
   return data[state.view] || ["BoardCall", "Play. Talk. Improve."];
 }
@@ -654,7 +668,7 @@ function homeView() {
     ? `${state.friends.length} added · ${onlineFriends.length} online`
     : "0 friends added";
   const friendRows = onlineFriends.length
-    ? onlineFriends.slice(0, 2).map(friend => `<div class="friend-row">${avatar(friend.username, "", friend.avatar)}<span class="status online"></span><div class="grow"><strong>${escapeHTML(friend.username)}</strong><div class="muted" style="font-size:10px">${friend.rating} · Online</div></div><button class="btn btn-light btn-sm" data-view="friends">View</button></div>`).join("")
+    ? onlineFriends.slice(0, 2).map(friend => `<div class="friend-row">${profileAvatar(friend.username, "", friend.avatar)}<span class="status online"></span><div class="grow">${profileName(friend.username)}<div class="muted" style="font-size:10px">${friend.rating} · Online</div></div><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">View</button></div>`).join("")
     : `<div class="empty-state" style="padding:22px 10px">${icon("users",28)}<h3 style="margin:10px 0 4px;color:var(--ink)">${state.friends.length ? "No friends online" : "Your friend list is empty"}</h3><p>${state.friends.length ? "Your added friends are offline right now." : "Add a registered player by username to see them here."}</p><button class="btn btn-light btn-sm" data-view="friends">${state.friends.length ? "View friends" : "Add a friend"}</button></div>`;
   return shell(`<section class="home-hero">
     <div class="home-hero-copy"><div class="eyebrow" style="color:#5ee2af">Your board is ready</div><h2>Every great game starts with a call.</h2><p>Match with a player near your rating, choose chat or call mode, and make the first move.</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} Play online</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} Play with a friend</button></div></div>${miniBoard()}
@@ -743,8 +757,8 @@ function playerRow(color, isOpponent = false) {
   const active = game?.turn === color && game.status === "active";
   const caps = capturedPieces(game.history)[color];
   return `<div class="card player-card" data-player-color="${color}">
-    ${avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
-    <div class="player-meta"><strong>${escapeHTML(data.username)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    ${isOpponent && state.setup.type !== "practice" ? profileAvatar(data.username, "dark", data.avatar) : avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
+    <div class="player-meta"><strong>${isOpponent && state.setup.type !== "practice" ? profileName(data.username) : escapeHTML(data.username)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
     <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${state.setup.type === "practice" && state.practice.noTimer ? "∞" : formatClock(visibleClock(color))}</time>
   </div>`;
 }
@@ -757,7 +771,8 @@ function boardHTML(board, {
   selection = state.game?.turn === state.playerColor ? state.selected : state.premoveSelection,
   legalMoves = state.game?.turn === state.playerColor ? state.legal : state.premoveLegal,
   gameContext = state.game,
-  highlightMove = null
+  highlightMove = null,
+  reviewMarker = null
 } = {}) {
   const rowOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
   const colOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
@@ -778,8 +793,9 @@ function boardHTML(board, {
     const inCheck = currentCheck && piece?.type === "k" && piece.color === currentCheck;
     const rankCoord = displayCol === 0 ? `<span class="coord rank">${8 - row}</span>` : "";
     const fileCoord = displayRow === 7 ? `<span class="coord file">${files[col]}</span>` : "";
+    const marker = reviewMarker?.to?.row === row && reviewMarker?.to?.col === col ? qualityMarkerHTML(reviewMarker.label, true) : "";
     html += `<button class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""} ${premoveFrom ? "premove-from" : ""} ${premoveTo ? "premove-to" : ""}" ${interactive ? `${interactionAttr}="${row},${col}"` : "disabled"} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
-      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""} ${state.game?.turn !== state.playerColor ? "premove-dot" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"} ${last && markedMove?.to.row === row && markedMove?.to.col === col ? "just-moved" : ""}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}${premoveTo ? `<span class="premove-number">${premoveToIndex + 1}</span>` : ""}
+      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""} ${state.game?.turn !== state.playerColor ? "premove-dot" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"} ${last && markedMove?.to.row === row && markedMove?.to.col === col ? "just-moved" : ""}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}${premoveTo ? `<span class="premove-number">${premoveToIndex + 1}</span>` : ""}${marker}
     </button>`;
   }));
   return `<div class="chess-board">${html}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
@@ -802,7 +818,7 @@ function moveHistoryHTML() {
 }
 
 function chatHTML() {
-  return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message-row ${message.mine ? "mine" : ""}">${avatar(message.mine ? state.user.username : opponent().username, "chat-avatar", message.mine ? state.user.avatar : opponent().avatar)}<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div></div>`).join("")}</div>
+  return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message-row ${message.mine ? "mine" : ""}">${message.mine ? avatar(state.user.username, "chat-avatar", state.user.avatar) : profileAvatar(opponent().username, "chat-avatar", opponent().avatar)}<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div></div>`).join("")}</div>
   <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder="Write a respectful message…" aria-label="Chat message"><button class="btn btn-primary" aria-label="Send">${icon("send",16)}</button></form>`;
 }
 
@@ -817,7 +833,7 @@ function callHTML() {
   const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
   return `<div class="panel-body"><div class="call-view">
     <div class="call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for your opponent’s call</small>"}</div>
-    <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${avatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${escapeHTML(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
+    <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
     <div class="video-tile you ${state.call.camera ? "has-video" : ""}"><video id="local-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
     ${state.call.needsPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to hear your opponent</button>` : ""}
     ${state.call.error ? `<div class="call-error" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
@@ -951,13 +967,23 @@ function ensureDemoGame() {
 
 function classificationMeta(label) {
   const map = {
-    "Great Move": ["!", "#12a88b"], "Brilliant": ["!!", "#9561d1"],
-    "Excellent": ["★", "#18a9a0"], "Good": ["✓", "#74a34b"], "Book": ["B", "#6b7fba"],
-    "Best Move": ["✓", "#0aa36c"], "Excellent Move": ["★", "#18a9a0"], "Good Move": ["✓", "#74a34b"],
-    "Inaccuracy": ["?!", "#e1ad31"], "Mistake": ["?", "#e9873b"], "Blunder": ["??", "#df504c"],
-    "Missed Win": ["!", "#d69037"], "Brilliant Move": ["!!", "#9561d1"]
+    "Brilliant": ["✦", "#8b5bd6"], "Brilliant Move": ["✦", "#8b5bd6"],
+    "Great Move": ["▲", "#0c9f88"], "Best Move": ["★", "#079864"],
+    "Excellent": ["✓+", "#18a9a0"], "Excellent Move": ["✓+", "#18a9a0"],
+    "Good": ["✓", "#5f9740"], "Good Move": ["✓", "#5f9740"], "Book": ["B", "#6175b5"],
+    "Inaccuracy": ["?!", "#d8a021"], "Mistake": ["!", "#e1782c"], "Blunder": ["×", "#d94743"],
+    "Missed Win": ["◇", "#bd741f"]
   };
-  return map[label] || ["✓", "#74a34b"];
+  return map[label] || ["✓", "#5f9740"];
+}
+
+function classificationSlug(label = "Good") {
+  return label.toLowerCase().replace(/\s+/g, "-");
+}
+
+function qualityMarkerHTML(label, board = false) {
+  const [symbol, color] = classificationMeta(label);
+  return `<span class="quality-marker quality-${classificationSlug(label)} ${board ? "on-board" : ""}" style="--quality-color:${color}" title="${escapeHTML(label)}" aria-label="${escapeHTML(label)}">${symbol}</span>`;
 }
 
 function reviewExplanation(record, index) {
@@ -965,7 +991,7 @@ function reviewExplanation(record, index) {
   const label = record.classification;
   if (label === "Blunder") return ["A costly blunder", "This move leaves a piece undefended and gives the opponent a strong tactical chance."];
   if (label === "Mistake") return ["This loses momentum", "A quieter developing move would keep the position balanced and your king safer."];
-  if (label === "Brilliant Move") return ["Brilliant idea!", "This move offers material to unlock a much stronger attack. Great tactical awareness."];
+  if (["Brilliant", "Brilliant Move"].includes(label)) return ["Brilliant idea!", "This move offers material to unlock a much stronger attack. Great tactical awareness."];
   if (record.capture) return [`${label}: ${record.notation}`, "You improved the material balance while keeping your position coordinated."];
   if (index === 8) return ["King safety secured", "Castling brings your rook into the game and moves the king away from the center."];
   return [`${label}: ${record.notation}`, "A sensible move that supports your position. Look for forcing checks and captures next."];
@@ -993,7 +1019,7 @@ function legacyReviewView() {
     </section>
     <aside class="stack">
       <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">1–0</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>You · White</small><strong>89.4%</strong><div class="accuracy-bar"><span style="width:89.4%"></span></div></div><div class="accuracy-card"><small>${escapeHTML(opponent().username)} · Black</small><strong>81.7%</strong><div class="accuracy-bar"><span style="width:81.7%"></span></div></div></div><div class="stats-row" style="margin-top:12px"><div class="stat"><small>Blunders</small><strong>1</strong></div><div class="stat"><small>Mistakes</small><strong>2</strong></div><div class="stat"><small>Best move</small><strong style="font-size:16px">Re1</strong></div></div></section>
-      <section class="review-callout ${record?.classification === "Brilliant Move" ? "brilliant" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy"].includes(record?.classification) ? '<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move</button>' : ""}</section>
+      <section class="review-callout ${["Brilliant", "Brilliant Move"].includes(record?.classification) ? "brilliant" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy"].includes(record?.classification) ? '<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move</button>' : ""}</section>
       <section class="card card-pad"><div class="section-head"><div><h3>Move by move</h3><p class="muted">Select any move to inspect it</p></div></div><div class="review-list">${reviewMoveList()}</div></section>
       <div class="row"><button class="btn btn-primary grow" data-action="${state.setup.type === "practice" ? "practice-rematch" : "rematch"}">${icon("rotate",16)} ${state.setup.type === "practice" ? "Rematch Bot" : "Rematch"}</button><button class="btn btn-light grow" data-view="${state.setup.type === "practice" ? "practice" : "home"}">${state.setup.type === "practice" ? "Back to Practice" : "Back home"}</button></div>
     </aside>
@@ -1012,7 +1038,7 @@ function reviewGameSignature() {
 function analysisCacheKey(signature) {
   let hash = 2166136261;
   for (let index = 0; index < signature.length; index++) hash = Math.imul(hash ^ signature.charCodeAt(index), 16777619);
-  return `boardcall-review-v1-${(hash >>> 0).toString(16)}`;
+  return `boardcall-review-v2-${(hash >>> 0).toString(16)}`;
 }
 
 function startReviewAnalysis(force = false) {
@@ -1022,7 +1048,7 @@ function startReviewAnalysis(force = false) {
   if (!force) {
     try {
       const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
-      if (cached?.signature === signature && cached.analysis?.version === 1) {
+      if (cached?.signature === signature && cached.analysis?.version === 2) {
         state.reviewAnalysis = cached.analysis;
         state.reviewProgress = 100;
         state.reviewStatus = "complete";
@@ -1032,7 +1058,7 @@ function startReviewAnalysis(force = false) {
     } catch {}
   }
   state.reviewWorker?.terminate();
-  state.reviewAnalysis = { records: [], summary: null, engine: "BoardCall Search 1.0" };
+  state.reviewAnalysis = { records: [], summary: null, engine: "BoardCall Search 2.0" };
   state.reviewProgress = 0;
   state.reviewStatus = "analyzing";
   const worker = new Worker(new URL("./analysis-worker.js", import.meta.url), { type: "module" });
@@ -1062,7 +1088,10 @@ function startReviewAnalysis(force = false) {
       if (state.view === "review") render();
     }
   });
-  worker.postMessage({ type: "analyze", signature, minutes: 10, moves: state.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null, color: move.color })) });
+  const ratings = state.playerColor === "w"
+    ? { w: Number(state.user.rating) || 1200, b: Number(opponent().rating) || 1200 }
+    : { w: Number(opponent().rating) || 1200, b: Number(state.user.rating) || 1200 };
+  worker.postMessage({ type: "analyze", signature, minutes: 10, ratings, moves: state.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null, color: move.color })) });
   render();
 }
 
@@ -1090,15 +1119,18 @@ function reviewAnalytics() {
       records,
       accuracy: summary.accuracy,
       counts: summary.counts,
+      averageCentipawnLoss: summary.averageCentipawnLoss,
+      gameRating: summary.gameRating,
+      phases: summary.phases,
       result: state.game.winner === "w" ? "1–0" : state.game.winner === "b" ? "0–1" : "½–½",
       blunders: summary.counts[state.playerColor].Blunder,
       mistakes: summary.counts[state.playerColor].Mistake,
       bestMove: playerMoves.find(move => move.analysis?.index === summary.bestMoveIndex)?.notation || playerMoves.find(move => ["Brilliant", "Great Move", "Best Move"].includes(move.classification))?.notation || "—",
       turningPoint: records[summary.turningPointIndex] || null,
-      biggestMiss: records[summary.missedOpportunityIndex] || records.filter(move => ["Blunder", "Mistake"].includes(move.classification)).sort((a,b) => (b.analysis?.winProbabilityLoss || 0) - (a.analysis?.winProbabilityLoss || 0))[0] || null
+      biggestMiss: records[summary.missedOpportunityIndex] || null
     };
   }
-  const weights = { "Brilliant Move": 100, "Best Move": 100, "Excellent Move": 96, "Good Move": 88, Inaccuracy: 67, Mistake: 42, Blunder: 12, "Missed Win": 30 };
+  const weights = { Brilliant: 100, "Brilliant Move": 100, "Great Move": 100, "Best Move": 100, Excellent: 96, "Excellent Move": 96, Good: 88, "Good Move": 88, Book: 96, Inaccuracy: 67, Mistake: 42, Blunder: 12, "Missed Win": 30 };
   const records = state.game.history.map(record => ({ ...record, classification: effectiveReviewClassification(record) }));
   const accuracy = color => {
     const moves = records.filter(move => move.color === color);
@@ -1106,7 +1138,7 @@ function reviewAnalytics() {
     return Math.round((moves.reduce((sum, move) => sum + (weights[move.classification] ?? 82), 0) / moves.length) * 10) / 10;
   };
   const playerMoves = records.filter(move => move.color === state.playerColor);
-  const biggestMiss = records.find(move => ["Blunder", "Mistake", "Missed Win"].includes(move.classification));
+  const biggestMiss = records.find(move => move.classification === "Missed Win");
   let turningPoint = null;
   let largestSwing = 0;
   records.forEach((move, index) => {
@@ -1120,6 +1152,13 @@ function reviewAnalytics() {
   return {
     records,
     accuracy: { w: accuracy("w"), b: accuracy("b") },
+    counts: {
+      w: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent","Good","Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "w" && move.classification === category).length])),
+      b: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent","Good","Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "b" && move.classification === category).length]))
+    },
+    averageCentipawnLoss: { w: 0, b: 0 },
+    gameRating: { w: Number(state.playerColor === "w" ? state.user.rating : opponent().rating) || 1200, b: Number(state.playerColor === "b" ? state.user.rating : opponent().rating) || 1200 },
+    phases: { w: {}, b: {} },
     result: state.game.winner === "w" ? "1–0" : state.game.winner === "b" ? "0–1" : "½–½",
     blunders: playerMoves.filter(move => move.classification === "Blunder").length,
     mistakes: playerMoves.filter(move => move.classification === "Mistake").length,
@@ -1145,9 +1184,8 @@ function effectiveReviewExplanation(record) {
 
 function effectiveReviewMoveList(analysis) {
   return analysis.records.map((record, index) => {
-    const [symbol,color] = classificationMeta(record.classification);
     const active = !state.reviewTrial && state.reviewIndex === index + 1;
-    return `<button class="review-move ${active ? "active" : ""}" data-review-index="${index + 1}" style="width:100%;border:0;background:${active ? "" : "transparent"};text-align:left"><span>${Math.floor(index / 2) + 1}${record.color === "w" ? "." : "..."}</span><strong>${record.notation}</strong><span class="row"><span class="classification" style="background:${color};width:20px;height:20px;font-size:9px">${symbol}</span>${record.classification}</span></button>`;
+    return `<button class="review-move ${active ? "active" : ""}" data-review-index="${index + 1}" style="width:100%;border:0;background:${active ? "" : "transparent"};text-align:left"><span>${Math.floor(index / 2) + 1}${record.color === "w" ? "." : "..."}</span><strong>${record.notation}</strong><span class="row review-quality-label">${qualityMarkerHTML(record.classification)}<span>${record.classification}</span></span></button>`;
   }).join("");
 }
 
@@ -1234,7 +1272,23 @@ function analysisProgressView(board, index) {
 
 function reviewSummaryTable(analysis) {
   const categories = ["Brilliant", "Great Move", "Best Move", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder", "Missed Win"];
-  return `<section class="card card-pad classification-summary"><div class="summary-table-head"><strong>Move quality</strong><span>White</span><span>Black</span></div>${categories.map(category => `<div class="summary-table-row"><span>${category}</span>${["w","b"].map(color => { const count = analysis.counts[color]?.[category] || 0; return `<button data-review-category="${category}" data-review-color="${color}" ${count ? "" : "disabled"}>${count}</button>`; }).join("")}</div>`).join("")}</section>`;
+  return `<section class="card card-pad classification-summary"><div class="summary-table-head"><strong>Move quality</strong><span>White</span><span>Black</span></div>${categories.map(category => `<div class="summary-table-row"><span class="summary-quality-name">${qualityMarkerHTML(category)}${category}</span>${["w","b"].map(color => { const count = analysis.counts[color]?.[category] || 0; return `<button data-review-category="${category}" data-review-color="${color}" ${count ? "" : "disabled"}>${count}</button>`; }).join("")}</div>`).join("")}</section>`;
+}
+
+function phaseIndicator(metrics) {
+  if (!metrics) return `<span class="phase-indicator none" title="This phase did not occur">—</span>`;
+  const symbol = metrics.score >= 90 ? "★" : metrics.score >= 75 ? "✓" : "!";
+  const level = metrics.score >= 90 ? "strong" : metrics.score >= 75 ? "good" : "weak";
+  return `<span class="phase-indicator ${level}" title="${metrics.accuracy}% accuracy · ${metrics.averageCentipawnLoss} average centipawn loss">${symbol}<small>${metrics.score}</small></span>`;
+}
+
+function gameRatingHTML(analysis) {
+  const whiteName = state.playerColor === "w" ? state.user.username : opponent().username;
+  const blackName = state.playerColor === "b" ? state.user.username : opponent().username;
+  return `<section class="card card-pad game-rating-card"><div class="section-head"><div><div class="eyebrow">Engine performance</div><h2>Game Rating</h2></div><span class="badge">Analysis based</span></div>
+    <div class="game-rating-players"><div class="white">${profileName(whiteName)}<small>White</small><strong>${analysis.gameRating.w}</strong><span>${analysis.accuracy.w}% accuracy · ${analysis.averageCentipawnLoss.w} ACPL</span></div><div class="black">${profileName(blackName)}<small>Black</small><strong>${analysis.gameRating.b}</strong><span>${analysis.accuracy.b}% accuracy · ${analysis.averageCentipawnLoss.b} ACPL</span></div></div>
+    <div class="phase-rating-table"><div class="phase-rating-head"><strong>Phase</strong><span>White</span><span>Black</span></div>${[["opening","Opening"],["middlegame","Middlegame"],["endgame","Endgame"]].map(([phase,label]) => `<div class="phase-rating-row"><strong>${label}</strong>${phaseIndicator(analysis.phases.w?.[phase])}${phaseIndicator(analysis.phases.b?.[phase])}</div>`).join("")}</div>
+  </section>`;
 }
 
 function engineRecommendationHTML(record) {
@@ -1265,6 +1319,7 @@ function reviewView() {
   const recommendedPosition = state.reviewMode === "best" ? bestMovePosition(index, record) : null;
   const reviewBoard = recommendedPosition?.board || board;
   const reviewHighlight = recommendedPosition?.lastMove || (record ? { from:record.from, to:record.to } : null);
+  const reviewMarker = reviewHighlight ? { to: reviewHighlight.to, label: recommendedPosition ? "Best Move" : label } : null;
   const trialBoard = trial ? boardHTML(trial.game.board, {
     interactive: !trial.complete,
     review: false,
@@ -1279,15 +1334,16 @@ function reviewView() {
     <section class="review-board">
       <div class="review-position-head"><div><span class="eyebrow">Position</span><strong>${trial ? `Try again before ${trial.targetRecord.notation}` : index ? `Move ${index} of ${state.game.history.length}` : "Starting position"}</strong></div><button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} Flip board</button></div>
       ${trial ? `<div class="review-trial-banner"><div><strong>Find a better move as ${trial.targetRecord.color === "w" ? "White" : "Black"}</strong><p>${trial.complete ? trial.feedback : "Select a piece, then choose a legal destination."}</p></div><div class="trial-actions">${trial.complete ? '<button class="btn btn-light btn-sm" data-action="reset-review-trial">Reset</button>' : ""}${trial.targetRecord.suggestion ? '<button class="btn btn-dark btn-sm" data-action="show-review-answer">Show suggestion</button>' : ""}<button class="btn btn-ghost btn-sm" data-action="exit-review-trial">Exit</button></div></div>` : ""}
-      <div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><span class="eval-score top">${evaluation.score < 0 ? evaluation.text : ""}</span><div class="eval-white" style="height:${whiteShare}%"></div><span class="eval-score bottom">${evaluation.score >= 0 ? evaluation.text : ""}</span></div><span>White</span></div>${trial ? trialBoard : boardHTML(reviewBoard,{ interactive:false, review:true, orientation:state.boardOrientation, highlightMove:reviewHighlight })}</div>
+      <div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><span class="eval-score top">${evaluation.score < 0 ? evaluation.text : ""}</span><div class="eval-white" style="height:${whiteShare}%"></div><span class="eval-score bottom">${evaluation.score >= 0 ? evaluation.text : ""}</span></div><span>White</span></div>${trial ? trialBoard : boardHTML(reviewBoard,{ interactive:false, review:true, orientation:state.boardOrientation, highlightMove:reviewHighlight, reviewMarker })}</div>
       <div class="review-controls"><button class="btn btn-light" data-action="review-start" aria-label="First move" ${index === 0 || trial ? "disabled" : ""}>${icon("skipBack",16)}</button><button class="btn btn-light" data-action="review-prev" aria-label="Previous move" ${index === 0 || trial ? "disabled" : ""}>${icon("chevronLeft",18)}</button><input class="move-slider" aria-label="Move in game" type="range" min="0" max="${state.game.history.length}" value="${index}" id="review-slider" ${trial ? "disabled" : ""}><button class="btn btn-light" data-action="review-next" aria-label="Next move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("chevronRight",18)}</button><button class="btn btn-light" data-action="review-end" aria-label="Last move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("skipForward",16)}</button></div>${reviewTimeline(analysis.records)}
     </section>
     <aside class="stack">
       ${reviewSummaryTable(analysis)}
       ${engineRecommendationHTML(record)}
-      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">${analysis.result}</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>${escapeHTML(state.user.username)} · ${playerColorName} · You</small><strong>${playerAccuracy}%</strong><div class="accuracy-bar"><span style="width:${playerAccuracy}%"></span></div></div><div class="accuracy-card"><small>${escapeHTML(opponent().username)} · ${opponentColorName}</small><strong>${opponentAccuracy}%</strong><div class="accuracy-bar"><span style="width:${opponentAccuracy}%"></span></div></div></div><div class="stats-row" style="margin-top:12px"><div class="stat"><small>Your blunders</small><strong>${analysis.blunders}</strong></div><div class="stat"><small>Your mistakes</small><strong>${analysis.mistakes}</strong></div><div class="stat"><small>Your best move</small><strong style="font-size:16px">${analysis.bestMove}</strong></div></div></section>
-      <section class="review-callout ${label === "Brilliant Move" ? "brilliant" : ""} ${record?.notation?.endsWith("#") ? "success" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy","Missed Win"].includes(label) && record ? `<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move${record.bestAlternative ? ` · ${record.bestAlternative}` : ""}</button>` : ""}</section>
-      <section class="card card-pad review-insights"><div><small>Turning point</small><strong>${analysis.turningPoint?.notation || "No major swing"}</strong></div><div><small>Biggest miss</small><strong>${analysis.biggestMiss ? `${analysis.biggestMiss.notation} · ${analysis.biggestMiss.classification}` : "None"}</strong></div></section>
+      ${gameRatingHTML(analysis)}
+      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">${analysis.result}</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>${escapeHTML(state.user.username)} · ${playerColorName} · You</small><strong>${playerAccuracy}%</strong><div class="accuracy-bar"><span style="width:${playerAccuracy}%"></span></div></div><div class="accuracy-card"><small>${escapeHTML(opponent().username)} · ${opponentColorName}</small><strong>${opponentAccuracy}%</strong><div class="accuracy-bar"><span style="width:${opponentAccuracy}%"></span></div></div></div><div class="review-stat-grid"><div class="stat"><small>Blunders</small><strong>${analysis.counts[state.playerColor]?.Blunder || 0}</strong></div><div class="stat"><small>Mistakes</small><strong>${analysis.counts[state.playerColor]?.Mistake || 0}</strong></div><div class="stat"><small>Inaccuracies</small><strong>${analysis.counts[state.playerColor]?.Inaccuracy || 0}</strong></div><div class="stat"><small>Best moves</small><strong>${analysis.counts[state.playerColor]?.["Best Move"] || 0}</strong></div><div class="stat"><small>Brilliant</small><strong>${analysis.counts[state.playerColor]?.Brilliant || 0}</strong></div><div class="stat"><small>Your best move</small><strong class="compact-value">${analysis.bestMove}</strong></div></div></section>
+    <section class="review-callout ${["Brilliant", "Brilliant Move"].includes(label) ? "brilliant" : ""} ${record?.notation?.endsWith("#") ? "success" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy","Missed Win"].includes(label) && record ? `<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move${record.bestAlternative ? ` · ${record.bestAlternative}` : ""}</button>` : ""}</section>
+      <section class="card card-pad review-insights"><div><small>Biggest turning point</small><strong>${analysis.turningPoint ? `${analysis.turningPoint.notation} · ${analysis.turningPoint.classification}` : "No major swing"}</strong></div><div><small>Biggest missed win</small><strong>${analysis.biggestMiss ? `${analysis.biggestMiss.notation} · ${analysis.biggestMiss.classification}` : "None"}</strong></div></section>
       <section class="card card-pad"><div class="section-head"><div><h3>Move by move</h3><p class="muted">Select any move to inspect it</p></div></div><div class="review-list">${effectiveReviewMoveList(analysis)}</div></section>
       <div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-light grow" data-view="home">Back home</button></div>
     </aside>
@@ -1299,7 +1355,7 @@ function resultOverlay() {
   const draw = !state.game?.winner;
   const practice = state.setup.type === "practice";
   const reason = state.game?.status === "resigned" ? "by resignation" : state.game?.status === "timeout" ? "on time" : state.game?.status === "checkmate" ? "by checkmate" : state.game?.status === "stalemate" ? "by stalemate" : "by draw";
-  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${avatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${escapeHTML(won ? state.user.username : opponent().username)} wins ${reason}.`}</p></div><div class="result-body stack">
+  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${escapeHTML(won ? state.user.username : opponent().username)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${escapeHTML(opponent().username)}'s profile</button>`}</div><div class="result-body stack">
     ${practice ? `<div class="rating-change"><div><small class="muted">Practice game</small><strong>${escapeHTML(state.practice.bot?.name || "Bot")}</strong></div><span class="badge">No rating change</span></div>` : state.setup.rated === false ? `<div class="rating-change"><div><small class="muted">Casual game</small><strong>No rating impact</strong></div><span class="badge">±0</span></div>` : `<div class="rating-change"><div><small class="muted">Rapid rating</small><strong>${state.user.rating}</strong></div>${icon("arrow",20)}<div><small class="muted">Rating updates</small><strong>After result sync</strong></div></div>`}
     <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
     <div class="row"><button class="btn btn-primary grow" data-action="${practice ? "practice-rematch" : "rematch"}">${icon("rotate",16)} ${practice ? "Rematch Bot" : "Rematch"}</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>${practice ? `<div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
@@ -1308,14 +1364,14 @@ function resultOverlay() {
 
 function friendsView() {
   const friendCards = state.friends.length
-    ? state.friends.map(friend => `<article class="friend-card" data-friend-name="${escapeHTML(friend.username.toLowerCase())}">${avatar(friend.username, "", friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow"><strong>${escapeHTML(friend.username)}</strong><div class="muted" style="font-size:11px">${friend.rating} rating · ${friend.inGame ? "In a game" : friend.online ? "Online" : "Offline"}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-friend" data-friend-id="${friend.id}" ${friend.online && !friend.inGame ? "" : "disabled"}>${icon("play",13)} ${friend.inGame ? "In game" : "Challenge"}</button><button class="btn btn-light btn-sm" data-action="remove-friend" data-friend-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Remove</button><button class="btn btn-ghost btn-sm" data-action="block-user" data-user-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Block</button></div></article>`).join("")
+    ? state.friends.map(friend => `<article class="friend-card" data-friend-name="${escapeHTML(friend.username.toLowerCase())}">${profileAvatar(friend.username, "", friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow">${profileName(friend.username)}<div class="muted" style="font-size:11px">${friend.rating} rating · ${friend.inGame ? "In a game" : friend.online ? "Online" : "Offline"}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-friend" data-friend-id="${friend.id}" ${friend.online && !friend.inGame ? "" : "disabled"}>${icon("play",13)} ${friend.inGame ? "In game" : "Challenge"}</button><button class="btn btn-light btn-sm" data-action="remove-friend" data-friend-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Remove</button><button class="btn btn-ghost btn-sm" data-action="block-user" data-user-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Block</button></div></article>`).join("")
     : `<div class="empty-state">${icon("users",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">0 friends</h3><p>Your account starts with no friends. Add a registered BoardCall player by their exact username.</p></div>`;
-  const requests = state.friendRequests.length ? `<section class="card card-pad"><div class="section-head"><div><h2>Friend Requests</h2><p class="muted">Accept, decline, or block the sender</p></div><span class="badge">${state.friendRequests.length}</span></div><div class="stack">${state.friendRequests.map(request => `<article class="friend-card">${avatar(request.player.username,"",request.player.avatar)}<div class="grow"><strong>${escapeHTML(request.player.username)}</strong><div class="muted" style="font-size:11px">${request.player.rating} rating</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">Decline</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">Block</button></div></article>`).join("")}</div></section>` : "";
-  const outgoing = state.outgoingRequests.length ? `<section class="card card-pad"><h3>Sent requests</h3>${state.outgoingRequests.map(request => `<div class="friend-row">${avatar(request.player.username,"",request.player.avatar)}<div class="grow"><strong>${escapeHTML(request.player.username)}</strong><div class="muted" style="font-size:11px">Awaiting response</div></div><span class="badge">Pending</span></div>`).join("")}</section>` : "";
-  const challengeCards = state.challenges.length ? `<section class="card card-pad"><div class="section-head"><div><h2>Game challenges</h2><p class="muted">Challenges expire after 60 seconds</p></div></div>${state.challenges.map(challenge => `<article class="friend-card">${avatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow"><strong>${escapeHTML(challenge.player?.username || "Player")}</strong><div class="muted" style="font-size:11px">${challenge.settings.minutes} min · ${challenge.settings.mode === "call" ? "Call Mode" : "Chat Only"} · ${challenge.settings.rated ? "Rated" : "Casual"}</div></div><div class="actions">${challenge.direction === "incoming" ? `<button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">Decline</button>` : `<button class="btn btn-light btn-sm" data-action="cancel-challenge" data-challenge-id="${challenge.id}">Cancel challenge</button>`}</div></article>`).join("")}</section>` : "";
+  const requests = state.friendRequests.length ? `<section class="card card-pad"><div class="section-head"><div><h2>Friend Requests</h2><p class="muted">Accept, decline, or block the sender</p></div><span class="badge">${state.friendRequests.length}</span></div><div class="stack">${state.friendRequests.map(request => `<article class="friend-card">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username)}<div class="muted" style="font-size:11px">${request.player.rating} rating</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">Decline</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">Block</button></div></article>`).join("")}</div></section>` : "";
+  const outgoing = state.outgoingRequests.length ? `<section class="card card-pad"><h3>Sent requests</h3>${state.outgoingRequests.map(request => `<div class="friend-row">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username)}<div class="muted" style="font-size:11px">Awaiting response</div></div><span class="badge">Pending</span></div>`).join("")}</section>` : "";
+  const challengeCards = state.challenges.length ? `<section class="card card-pad"><div class="section-head"><div><h2>Game challenges</h2><p class="muted">Challenges expire after 60 seconds</p></div></div>${state.challenges.map(challenge => `<article class="friend-card">${profileAvatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow">${profileName(challenge.player?.username || "Player")}<div class="muted" style="font-size:11px">${challenge.settings.minutes} min · ${challenge.settings.mode === "call" ? "Call Mode" : "Chat Only"} · ${challenge.settings.rated ? "Rated" : "Casual"}</div></div><div class="actions">${challenge.direction === "incoming" ? `<button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">Decline</button>` : `<button class="btn btn-light btn-sm" data-action="cancel-challenge" data-challenge-id="${challenge.id}">Cancel challenge</button>`}</div></article>`).join("")}</section>` : "";
   return shell(`<div class="page-grid"><div class="stack">
     ${requests}${challengeCards}<section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Only accepted friends appear in this list.</p></div><span class="badge">${state.friendsOnline} online · ${state.friends.length} total</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends" ${state.friends.length ? "" : "disabled"}></div><div id="friend-list" class="stack" style="margin-top:17px">${friendCards}</div></section>
-  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Real accounts only</div><h2 style="margin-bottom:7px">Build your friend list</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Search a registered username and send a request. Friendships are mutual.</p></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Enter the exact username of a real BoardCall account.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" autocomplete="off" required></div><button class="btn btn-primary wide">${icon("plus",14)} Send friend request</button></form></section>${outgoing}</aside></div>`);
+  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Real accounts only</div><h2 style="margin-bottom:7px">Build your friend list</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Search a registered username and send a request. Friendships are mutual.</p></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Enter the exact username of a real BoardCall account.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} Send request</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">View profile</button></div></form></section>${outgoing}</aside></div>`);
 }
 
 const practiceBots = [
@@ -1347,7 +1403,7 @@ function gameHistoryRows(games, { compact = false } = {}) {
   if (!games.length) return `<div class="empty-state" style="padding:${compact ? "26px 10px" : "34px 12px"}">${icon("barChart",30)}<h3 style="margin:10px 0 4px;color:var(--ink)">No completed games yet</h3><p>Your real matches will appear here after they finish.</p><button class="btn btn-primary btn-sm" data-action="quick-match">Play your first game</button></div>`;
   return games.map(game => {
     const label = game.result === "win" ? "Won" : game.result === "loss" ? "Lost" : "Draw";
-    return `<div class="match-row">${avatar(game.opponent.username, "", game.opponent.avatar)}<div class="grow"><strong>${escapeHTML(game.opponent.username)}</strong><div class="muted" style="font-size:11px">${game.minutes} min · ${game.moveCount} ${game.moveCount === 1 ? "move" : "moves"} · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${label}</span>${game.plies ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="Review game against ${escapeHTML(game.opponent.username)}">${icon("barChart",17)}</button>` : ""}</div>`;
+    return `<div class="match-row">${profileAvatar(game.opponent.username, "", game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.moveCount} ${game.moveCount === 1 ? "move" : "moves"} · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${label}</span>${game.plies ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="Review game against ${escapeHTML(game.opponent.username)}">${icon("barChart",17)}</button>` : ""}</div>`;
   }).join("");
 }
 
@@ -1368,6 +1424,45 @@ function profileView() {
   </aside></div>`);
 }
 
+function publicProfileFrame(content) {
+  if (state.user.id) return shell(content);
+  return `<header class="legal-header"><div class="legal-header-inner"><a class="brand" href="/" data-route="welcome" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></a><button class="btn btn-primary btn-sm" data-view="login">Log in</button></div></header><main class="public-profile-public">${content}</main>`;
+}
+
+function publicProfileActions(profile) {
+  const status = profile.relationship?.status;
+  if (!state.user.id || status === "guest") return `<button class="btn btn-primary" data-view="login">Log in to interact</button>`;
+  if (status === "self") return `<button class="btn btn-light" data-action="edit-profile">${icon("edit",15)} Edit Profile</button>`;
+  if (status === "unavailable") return "";
+  if (status === "blocked") {
+    const blocked = state.blockedUsers.find(player => player.username.toLowerCase() === profile.username.toLowerCase());
+    return `<button class="btn btn-light" data-action="unblock-user" data-user-id="${blocked?.id || ""}" ${blocked ? "" : "disabled"}>Unblock</button>`;
+  }
+  if (status === "incoming-request") return `<button class="btn btn-primary" data-action="friend-request" data-request-id="${profile.relationship.requestId}" data-response="accept">Accept</button><button class="btn btn-light" data-action="friend-request" data-request-id="${profile.relationship.requestId}" data-response="decline">Decline</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>`;
+  if (status === "outgoing-request") return `<button class="btn btn-light" disabled>Request sent</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>`;
+  if (status === "friends") {
+    const friend = state.friends.find(player => player.username.toLowerCase() === profile.username.toLowerCase());
+    return `<button class="btn btn-primary" data-action="challenge-friend" data-friend-id="${friend?.id || ""}" ${profile.online && !profile.inGame && friend ? "" : "disabled"}>${icon("play",14)} ${profile.inGame ? "Already in game" : profile.online ? "Challenge" : "Offline"}</button><button class="btn btn-light" data-action="remove-friend" data-friend-id="${friend?.id || ""}" data-name="${escapeHTML(profile.username)}">Remove Friend</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>`;
+  }
+  return `<button class="btn btn-primary" data-action="profile-add-friend" data-username="${escapeHTML(profile.username)}">${icon("plus",14)} Add Friend</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>`;
+}
+
+function publicProfileGames(games = []) {
+  if (!games.length) return `<div class="empty-state">${icon("barChart",30)}<h3>No public matches yet</h3><p>Completed online games will appear here.</p></div>`;
+  return games.map(game => `<div class="match-row">${profileAvatar(game.opponent.username,"",game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.rated ? "Rated" : "Casual"} · ${game.moveCount} moves · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? "Won" : game.result === "loss" ? "Lost" : "Draw"}</span></div>`).join("");
+}
+
+function publicProfileView() {
+  if (state.publicProfileStatus === "loading") return publicProfileFrame(`<section class="card public-profile-card profile-skeleton" aria-label="Loading player profile"><span></span><div><i></i><i></i><i></i></div></section>`);
+  if (state.publicProfileStatus === "error" || !state.publicProfile) return publicProfileFrame(`<section class="card card-pad public-profile-error">${icon("user",36)}<h2>${escapeHTML(state.publicProfileError || "Player not found.")}</h2><p>${state.publicProfileError === "Player not found." ? "Check the username and try again." : "Could not load profile. Please try again."}</p><button class="btn btn-light" data-action="profile-back">Back</button></section>`);
+  const profile = state.publicProfile;
+  const unavailable = profile.relationship?.status === "unavailable";
+  return publicProfileFrame(`<div class="public-profile-layout"><div class="stack"><section class="card profile-hero public-profile-hero"><div class="profile-user">${avatar(profile.username,"lg",profile.avatar)}<div><div class="row public-profile-name-row"><h2>${escapeHTML(profile.username)}</h2>${!profile.limited ? `<span class="status ${profile.online ? "online" : ""}"></span><span class="profile-presence">${profile.inGame ? "In a game" : profile.online ? "Online" : "Offline"}</span>` : ""}</div><p>${profile.createdAt ? `Member since ${new Date(profile.createdAt).toLocaleDateString([], { month: "long", year: "numeric" })}` : "BoardCall player"}</p></div><button class="btn btn-light btn-sm public-profile-back" data-action="profile-back">${icon("chevronLeft",14)} Back</button></div>${!profile.limited ? `<div class="profile-stats"><div class="profile-stat"><small>Rapid rating</small><strong>${profile.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${profile.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${profile.losses}</strong></div><div class="profile-stat"><small>Win rate</small><strong>${profile.winRate}%</strong></div></div>` : ""}</section>
+    ${unavailable ? `<section class="card card-pad interaction-limited">${icon("shield",30)}<h3>You cannot interact with this user.</h3><p>BoardCall limits profile details and actions for this account.</p></section>` : `<section class="card card-pad"><div class="section-head"><div><h3>Player actions</h3><p class="muted">${profile.relationship?.status === "friends" ? "You are friends on BoardCall." : "Relationship-aware actions"}</p></div></div><div class="public-profile-actions">${publicProfileActions(profile)}</div></section>`}
+    ${!profile.limited ? `<section class="card card-pad"><div class="section-head"><div><h3>Recent public matches</h3><p class="muted">Online games only · Practice is kept separate</p></div><span class="badge">${profile.totalGames} total</span></div>${publicProfileGames(profile.recentGames)}</section>` : ""}</div>
+    ${!profile.limited ? `<aside class="stack"><section class="card card-pad public-profile-record"><div class="eyebrow">Public record</div><strong>${profile.rating}</strong><span>Current rapid rating</span><div class="stats-row"><div class="stat"><small>Games</small><strong>${profile.totalGames}</strong></div><div class="stat"><small>Draws</small><strong>${profile.draws}</strong></div><div class="stat"><small>Win rate</small><strong>${profile.winRate}%</strong></div></div></section><section class="card card-pad"><h3>Share profile</h3><p class="muted">This profile has a direct BoardCall URL.</p><button class="btn btn-light wide" data-action="copy-profile-link" data-username="${escapeHTML(profile.username)}">${icon("copy",15)} Copy profile link</button></section></aside>` : ""}</div>`);
+}
+
 const settingsSections = [
   ["Account","user"],["Gameplay","play"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
 ];
@@ -1378,7 +1473,7 @@ function settingsContent() {
   if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
   if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for games and Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Chess move sounds</h4><p>Move, capture, check, checkmate, start, and end cues.</p></div><button class="btn btn-light btn-sm" data-action="toggle-sounds" aria-pressed="${state.soundsEnabled}">${state.soundsEnabled ? "Turn off" : "Turn on"}</button></div><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
   if (state.settingsTab === "Privacy") return `<h2>Privacy</h2><p class="muted">Control who can contact you and view your activity.</p>${[["Show online status","Friends can see when you're available",true],["Allow friend requests","Players can add you by username",true],["Show match history","Other players can see your recent games",true],["Messages from non-friends","Allow post-game messages from opponents",false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}<div class="setting-row"><div><h4>Privacy Policy</h4><p>See how BoardCall collects, uses, and protects your information.</p></div><a class="btn btn-light btn-sm" href="/privacy-policy" data-route="privacyPolicy">View policy</a></div>`;
-  return `<h2>Blocked users</h2><p class="muted">Blocked players cannot message, call, invite, or add you.</p>${state.blockedUsers.length ? `<div class="stack">${state.blockedUsers.map(player => `<div class="friend-card">${avatar(player.username,"",player.avatar)}<div class="grow"><strong>${escapeHTML(player.username)}</strong><div class="muted" style="font-size:11px">Blocked</div></div><button class="btn btn-light btn-sm" data-action="unblock-user" data-user-id="${player.id}">Unblock</button></div>`).join("")}</div>` : `<div class="empty-state">${icon("shield",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">Your block list is empty</h3><p>You can block someone from their friend card or a friend request.</p></div>`}`;
+  return `<h2>Blocked users</h2><p class="muted">Blocked players cannot message, call, invite, or add you.</p>${state.blockedUsers.length ? `<div class="stack">${state.blockedUsers.map(player => `<div class="friend-card">${profileAvatar(player.username,"",player.avatar)}<div class="grow">${profileName(player.username)}<div class="muted" style="font-size:11px">Blocked</div></div><button class="btn btn-light btn-sm" data-action="unblock-user" data-user-id="${player.id}">Unblock</button></div>`).join("")}</div>` : `<div class="empty-state">${icon("shield",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">Your block list is empty</h3><p>You can block someone from their friend card or a friend request.</p></div>`}`;
 }
 
 function settingsView() {
@@ -1401,7 +1496,7 @@ function modalView() {
     return `<div class="modal-backdrop"><section class="modal"><h2>Block this user?</h2><p class="muted">${escapeHTML(state.modalData?.name || "This player")} will be removed from your friends, and pending requests or challenges will be cancelled.</p><div class="modal-actions"><button class="btn btn-light" data-action="close-modal">Cancel</button><button class="btn btn-danger" data-action="confirm-block-user">Block user</button></div></section></div>`;
   }
   if (state.modal === "notifications") {
-    const entries = state.notifications.length ? state.notifications.map(entry => `<article class="notification-item ${entry.read ? "" : "unread"}"><div class="grow"><strong>${escapeHTML(entry.message)}</strong><small>${gameWhen(entry.createdAt)}</small></div>${entry.type === "challenge" && state.challenges.some(challenge => challenge.id === entry.entityId && challenge.direction === "incoming") ? `<div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${entry.entityId}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${entry.entityId}" data-response="decline">Decline</button></div>` : entry.type === "friend-request" && state.friendRequests.some(request => request.id === entry.entityId) ? `<div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${entry.entityId}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${entry.entityId}" data-response="decline">Decline</button></div>` : ""}</article>`).join("") : `<div class="empty-state">${icon("bell",30)}<h3>No notifications</h3><p>Friend requests and game challenges will appear here.</p></div>`;
+    const entries = state.notifications.length ? state.notifications.map(entry => `<article class="notification-item ${entry.read ? "" : "unread"}">${entry.actor?.username ? profileAvatar(entry.actor.username,"",entry.actor.avatar) : ""}<div class="grow"><strong>${escapeHTML(entry.message)}</strong>${entry.actor?.username ? profileName(entry.actor.username) : ""}<small>${gameWhen(entry.createdAt)}</small></div>${entry.type === "challenge" && state.challenges.some(challenge => challenge.id === entry.entityId && challenge.direction === "incoming") ? `<div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${entry.entityId}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${entry.entityId}" data-response="decline">Decline</button></div>` : entry.type === "friend-request" && state.friendRequests.some(request => request.id === entry.entityId) ? `<div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${entry.entityId}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${entry.entityId}" data-response="decline">Decline</button></div>` : ""}</article>`).join("") : `<div class="empty-state">${icon("bell",30)}<h3>No notifications</h3><p>Friend requests and game challenges will appear here.</p></div>`;
     return `<div class="modal-backdrop"><section class="modal notification-modal"><div class="row between"><div><h2>Notifications</h2><p class="muted">Saved for you when you are offline</p></div><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><div class="notification-list">${entries}</div>${state.unreadNotifications ? `<button class="btn btn-light wide btn-sm" data-action="mark-notifications-read">Mark all as read</button>` : ""}</section></div>`;
   }
   if (state.modal === "password") {
@@ -1430,11 +1525,13 @@ function render() {
     welcome: welcomeView, signup: signupView, login: loginView,
     forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
     home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
-    friends: friendsView, practice: practiceView, profile: profileView, settings: settingsView,
+    friends: friendsView, practice: practiceView, profile: profileView, publicProfile: publicProfileView, settings: settingsView,
     privacyPolicy: privacyPolicyView, termsOfPlay: termsOfPlayView
   };
   const pageTitles = { privacyPolicy: "Privacy Policy — BoardCall", termsOfPlay: "Terms of Play — BoardCall" };
-  document.title = pageTitles[state.view] || "BoardCall — Play. Talk. Improve.";
+  document.title = state.view === "publicProfile" && state.publicProfile?.username
+    ? `${state.publicProfile.username} — BoardCall`
+    : pageTitles[state.view] || "BoardCall — Play. Talk. Improve.";
   app.innerHTML = (views[state.view] || welcomeView)();
   requestAnimationFrame(() => {
     const messages = document.querySelector("#message-list");
@@ -1509,7 +1606,8 @@ function connectSocialRealtime() {
           return;
         } catch {}
       }
-      if (["home","friends","settings"].includes(state.view) || state.modal === "notifications") render();
+      if (state.view === "publicProfile") await refreshCurrentPublicProfile();
+      else if (["home","friends","settings"].includes(state.view) || state.modal === "notifications") render();
     }
   };
   socket.onclose = () => {
@@ -2387,6 +2485,41 @@ const publicRoutes = {
 };
 const appRoutes = { "/practice": "practice", "/classes": "practice" };
 
+function profileUsernameFromPath(pathname = window.location.pathname) {
+  const match = /^\/(?:u|profile)\/([^/]+)\/?$/.exec(pathname);
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch { return match[1]; }
+}
+
+async function loadPublicProfile(username, { navigate = true } = {}) {
+  const clean = String(username || "").trim();
+  if (!clean) return;
+  state.publicProfile = null;
+  state.publicProfileStatus = "loading";
+  state.publicProfileError = "";
+  state.view = "publicProfile";
+  state.modal = null;
+  if (navigate) {
+    const path = `/u/${encodeURIComponent(clean)}`;
+    if (window.location.pathname !== path) window.history.pushState({ view: "publicProfile", username: clean }, "", path);
+  }
+  render();
+  try {
+    const result = await apiRequest(`/api/public-profiles/${encodeURIComponent(clean)}`);
+    state.publicProfile = result.profile;
+    state.publicProfileStatus = "complete";
+  } catch (error) {
+    state.publicProfileStatus = "error";
+    state.publicProfileError = error.code === "PLAYER_NOT_FOUND" || /not found/i.test(error.message) ? "Player not found." : "Could not load profile. Please try again.";
+  }
+  render();
+}
+
+async function refreshCurrentPublicProfile() {
+  const username = state.publicProfile?.username || profileUsernameFromPath();
+  if (state.view === "publicProfile" && username) await loadPublicProfile(username, { navigate: false });
+}
+
 function routePath(view) {
   return Object.entries({ ...publicRoutes, ...appRoutes }).find(([, routeView]) => routeView === view)?.[0] || "/";
 }
@@ -2716,6 +2849,13 @@ app.addEventListener("click", async event => {
     return;
   }
 
+  const profileTarget = event.target.closest("[data-profile]");
+  if (profileTarget) {
+    event.preventDefault();
+    await loadPublicProfile(profileTarget.dataset.profile);
+    return;
+  }
+
   const viewTarget = event.target.closest("[data-view]");
   if (viewTarget) {
     const view = viewTarget.dataset.view;
@@ -2866,10 +3006,41 @@ app.addEventListener("click", async event => {
   if (action === "exit-review-trial") { state.reviewTrial = null; render(); }
   if (action === "reset-review-trial") { createReviewTrial(state.reviewTrial.targetIndex); render(); }
   if (action === "challenge-friend") { state.modal = "challenge"; state.modalData = { friendId: actionEl.dataset.friendId }; render(); return; }
+  if (action === "profile-back") {
+    if (window.history.length > 1) window.history.back();
+    else { window.history.replaceState({ view: state.user.id ? "home" : "welcome" }, "", "/"); setView(state.user.id ? "home" : "welcome"); }
+    return;
+  }
+  if (action === "copy-profile-link") {
+    const url = `${window.location.origin}/u/${encodeURIComponent(actionEl.dataset.username || state.publicProfile?.username || "")}`;
+    await navigator.clipboard?.writeText(url).catch(() => {});
+    toast("Profile link copied");
+    return;
+  }
+  if (action === "profile-add-friend") {
+    try {
+      applySocial(await apiRequest("/api/friends", { method: "POST", body: { username: actionEl.dataset.username } }));
+      await refreshCurrentPublicProfile();
+      toast("Friend request sent");
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === "view-profile-search") {
+    const username = document.querySelector('#find-friend-form input[name="username"]')?.value.trim();
+    if (!validateUsername(username || "").valid) { toast("Enter a valid BoardCall username"); return; }
+    await loadPublicProfile(username);
+    return;
+  }
+  if (action === "profile-block") {
+    state.modal = "block-user";
+    state.modalData = { username: actionEl.dataset.username, name: actionEl.dataset.username || "this user" };
+    render();
+    return;
+  }
   if (action === "friend-request") {
     try {
       applySocial(await apiRequest(`/api/friend-requests/${actionEl.dataset.requestId}/${actionEl.dataset.response}`, { method: "POST", body: {} }));
-      render();
+      if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render();
       toast(actionEl.dataset.response === "accept" ? "Friend request accepted" : actionEl.dataset.response === "decline" ? "Friend request declined" : "User blocked");
     } catch (error) { toast(error.message); }
     return;
@@ -2915,7 +3086,7 @@ app.addEventListener("click", async event => {
     try {
       const name = state.modalData?.name || "Friend";
       applySocial(await apiRequest(`/api/friends/${state.modalData?.friendId}`, { method: "DELETE" }));
-      state.modal = null; state.modalData = null; render(); toast(`${name} removed from your friends`);
+      state.modal = null; state.modalData = null; if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast(`${name} removed from your friends`);
     } catch (error) { toast(error.message); }
     return;
   }
@@ -2926,12 +3097,18 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "confirm-block-user") {
-    try { applySocial(await apiRequest(`/api/users/${state.modalData?.userId}/block`, { method: "POST", body: {} })); state.modal = null; state.modalData = null; render(); toast("User blocked"); }
+    try {
+      const path = state.modalData?.userId
+        ? `/api/users/${state.modalData.userId}/block`
+        : `/api/users/by-username/${encodeURIComponent(state.modalData?.username || "")}/block`;
+      applySocial(await apiRequest(path, { method: "POST", body: {} }));
+      state.modal = null; state.modalData = null; if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast("User blocked");
+    }
     catch (error) { toast(error.message); }
     return;
   }
   if (action === "unblock-user") {
-    try { applySocial(await apiRequest(`/api/blocked-users/${actionEl.dataset.userId}`, { method: "DELETE" })); render(); toast("User unblocked"); }
+    try { applySocial(await apiRequest(`/api/blocked-users/${actionEl.dataset.userId}`, { method: "DELETE" })); if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast("User unblocked"); }
     catch (error) { toast(error.message); }
     return;
   }
@@ -3249,6 +3426,7 @@ document.addEventListener("visibilitychange", () => {
 async function initializeApp() {
   const initialPublicView = publicRoutes[window.location.pathname];
   const initialAppView = appRoutes[window.location.pathname];
+  const initialProfileUsername = profileUsernameFromPath();
   if (window.location.pathname === "/classes") window.history.replaceState({ view: "practice" }, "", "/practice");
   try {
     const config = await apiRequest("/api/config");
@@ -3262,6 +3440,10 @@ async function initializeApp() {
       if (result.user.username && !initialPublicView) {
         await refreshAccountData({ rerender: false });
         connectSocialRealtime();
+        if (initialProfileUsername) {
+          await loadPublicProfile(initialProfileUsername, { navigate: false });
+          return;
+        }
         try {
           const matchStatus = await apiRequest("/api/matchmaking/status");
           if (matchStatus.status === "matched") {
@@ -3284,11 +3466,20 @@ async function initializeApp() {
   } catch {
     state.view = "welcome";
   }
+  if (initialProfileUsername) {
+    await loadPublicProfile(initialProfileUsername, { navigate: false });
+    return;
+  }
   if (initialPublicView) state.view = initialPublicView;
   render();
 }
 
-window.addEventListener("popstate", () => {
+window.addEventListener("popstate", async () => {
+  const profileUsername = profileUsernameFromPath();
+  if (profileUsername) {
+    await loadPublicProfile(profileUsername, { navigate: false });
+    return;
+  }
   const publicView = publicRoutes[window.location.pathname];
   const appView = appRoutes[window.location.pathname];
   state.view = publicView || (state.user.id ? (state.user.username ? (appView || "home") : "username") : "welcome");

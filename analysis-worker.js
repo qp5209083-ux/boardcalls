@@ -23,6 +23,9 @@ const CONFIG = {
   uniqueMoveGap: .075
 };
 
+export const REVIEW_CATEGORIES = ["Brilliant", "Great Move", "Best Move", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder", "Missed Win"];
+export const REVIEW_PHASES = ["opening", "middlegame", "endgame"];
+
 function cloneGame(game) {
   return structuredClone(game);
 }
@@ -195,23 +198,101 @@ function accuracyFor(records, color) {
   return Math.round(1000 * Math.max(0, Math.min(1, Math.exp(-3.4 * averageImpact)))) / 10;
 }
 
-function summaryFor(records) {
-  const categories = ["Brilliant", "Great Move", "Best Move", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder", "Missed Win"];
-  const counts = color => Object.fromEntries(categories.map(category => [category, records.filter(move => move.color === color && move.classification === category).length]));
+function phaseFor(game, plyIndex, book) {
+  if (book || plyIndex < 20) return "opening";
+  const pieces = game.board.flat().filter(Boolean);
+  const queens = pieces.filter(piece => piece.type === "q").length;
+  const nonPawnValue = pieces.reduce((total, piece) => total + ({ q: 9, r: 5, b: 3.2, n: 3, p: 0, k: 0 }[piece.type] || 0), 0);
+  return queens === 0 || nonPawnValue <= 22 ? "endgame" : "middlegame";
+}
+
+function centipawnLoss(beforeScore, afterScore, color) {
+  if (Math.abs(beforeScore) >= MATE_SCORE - 1000 || Math.abs(afterScore) >= MATE_SCORE - 1000) {
+    return Math.round(Math.max(0, moverProbability(beforeScore, color) - moverProbability(afterScore, color)) * 1000);
+  }
+  const signedLoss = color === "w" ? beforeScore - afterScore : afterScore - beforeScore;
+  return Math.round(Math.max(0, Math.min(20, signedLoss)) * 100);
+}
+
+function countsFor(records) {
+  return Object.fromEntries(REVIEW_CATEGORIES.map(category => [category, records.filter(move => move.classification === category).length]));
+}
+
+function phaseMetrics(records, color, phase) {
+  const moves = records.filter(move => move.color === color && move.phase === phase);
+  if (!moves.length) return null;
+  const accuracy = accuracyFor(moves, color);
+  const averageCentipawnLoss = Math.round(moves.reduce((sum, move) => sum + move.centipawnLoss, 0) / moves.length);
+  const counts = countsFor(moves);
+  const score = Math.round(Math.max(0, Math.min(100,
+    accuracy
+    + counts.Brilliant * 2.5
+    + counts["Great Move"] * 1.5
+    - counts.Inaccuracy * 3
+    - counts.Mistake * 7
+    - counts.Blunder * 15
+    - counts["Missed Win"] * 12
+    - Math.min(20, averageCentipawnLoss / 12)
+  )));
+  return { moves: moves.length, accuracy, averageCentipawnLoss, counts, score };
+}
+
+export function estimatePerformanceRating({ currentRating = 1200, opponentRating = 1200, accuracy = 0, averageCentipawnLoss = 0, counts = {} }) {
+  const qualityBonus = (counts.Brilliant || 0) * 35 + (counts["Great Move"] || 0) * 20 + (counts["Best Move"] || 0) * 7;
+  const errorPenalty = (counts.Inaccuracy || 0) * 14 + (counts.Mistake || 0) * 45 + (counts.Blunder || 0) * 105 + (counts["Missed Win"] || 0) * 85;
+  const estimate = opponentRating
+    + (accuracy - 70) * 14
+    - Math.min(350, averageCentipawnLoss * 1.35)
+    + qualityBonus
+    - errorPenalty
+    + (currentRating - opponentRating) * .12;
+  return Math.round(Math.max(100, Math.min(3200, estimate)) / 10) * 10;
+}
+
+function performanceFor(records, ratings = {}) {
+  const output = {};
+  for (const color of ["w", "b"]) {
+    const moves = records.filter(move => move.color === color);
+    const accuracy = accuracyFor(records, color);
+    const averageCentipawnLoss = moves.length ? Math.round(moves.reduce((sum, move) => sum + move.centipawnLoss, 0) / moves.length) : 0;
+    const counts = countsFor(moves);
+    output[color] = {
+      accuracy,
+      averageCentipawnLoss,
+      counts,
+      rating: estimatePerformanceRating({
+        currentRating: Number(ratings[color]) || 1200,
+        opponentRating: Number(ratings[color === "w" ? "b" : "w"]) || 1200,
+        accuracy,
+        averageCentipawnLoss,
+        counts
+      }),
+      phases: Object.fromEntries(REVIEW_PHASES.map(phase => [phase, phaseMetrics(records, color, phase)]))
+    };
+  }
+  return output;
+}
+
+export function summaryFor(records, ratings = {}) {
+  const counts = color => countsFor(records.filter(move => move.color === color));
   const severity = move => move.winProbabilityLoss + (move.classification === "Missed Win" ? .3 : 0);
   const turningPoint = records.reduce((best, move) => !best || severity(move) > severity(best) ? move : best, null);
   const bestMove = records.reduce((best, move) => !best || move.uniqueGap > best.uniqueGap ? move : best, null);
   const missed = records.filter(move => move.classification === "Missed Win").sort((a, b) => b.winProbabilityLoss - a.winProbabilityLoss)[0] || null;
+  const performance = performanceFor(records, ratings);
   return {
     accuracy: { w: accuracyFor(records, "w"), b: accuracyFor(records, "b") },
     counts: { w: counts("w"), b: counts("b") },
+    averageCentipawnLoss: { w: performance.w.averageCentipawnLoss, b: performance.b.averageCentipawnLoss },
+    gameRating: { w: performance.w.rating, b: performance.b.rating },
+    phases: { w: performance.w.phases, b: performance.b.phases },
     turningPointIndex: turningPoint?.index ?? null,
     bestMoveIndex: bestMove?.index ?? null,
     missedOpportunityIndex: missed?.index ?? null
   };
 }
 
-async function analyzeGame(payload) {
+export async function analyzeGame(payload) {
   const game = createGame(payload.minutes || 10);
   const records = [];
   const playedPrefix = [];
@@ -225,6 +306,7 @@ async function analyzeGame(payload) {
     const afterAnalysis = analyzePosition(game);
     playedPrefix.push(playedKey);
     const book = isBookMove(playedPrefix);
+    const phase = phaseFor(before, index, book);
     const immediateMaterial = materialSwing(before, game, source.color);
     const classified = classifyMove({
       color: source.color,
@@ -248,21 +330,23 @@ async function analyzeGame(payload) {
       evaluationBefore: scorePayload(beforeAnalysis.score),
       evaluationAfter: scorePayload(afterAnalysis.score),
       winProbabilityLoss: classified.loss,
+      centipawnLoss: centipawnLoss(beforeAnalysis.score, afterAnalysis.score, source.color),
       moveAccuracy: Math.round(1000 * Math.exp(-3.4 * Math.pow(classified.loss, 1.35))) / 10,
       classification: classified.classification,
+      phase,
       uniqueGap: beforeAnalysis.uniqueGap,
       immediateMaterialSwing: immediateMaterial,
       explanation: ""
     };
     record.explanation = explanationFor(record);
     records.push(record);
-    self.postMessage({ type: "progress", progress: Math.round(((index + 1) / payload.moves.length) * 100), partial: record });
+    if (typeof self !== "undefined") self.postMessage({ type: "progress", progress: Math.round(((index + 1) / payload.moves.length) * 100), partial: record });
     await new Promise(resolve => setTimeout(resolve, 0));
   }
-  return { version: 1, engine: "BoardCall Search 1.0", depth: CONFIG.depth, records, summary: summaryFor(records) };
+  return { version: 2, engine: "BoardCall Search 2.0", depth: CONFIG.depth, records, summary: summaryFor(records, payload.ratings) };
 }
 
-self.addEventListener("message", async event => {
+if (typeof self !== "undefined") self.addEventListener("message", async event => {
   if (event.data?.type !== "analyze") return;
   try {
     const analysis = await analyzeGame(event.data);

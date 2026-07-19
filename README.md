@@ -77,6 +77,18 @@ Practice supports no timer or 1/3/5/10/custom minutes, random/White/Black color,
 
 The Gameplay settings page stores the Premove On/Off preference on the account, so it follows the user across refreshes and devices. When enabled, the browser can queue up to five private premoves. Each executes at most once after a new opponent move, is revalidated against the authoritative position, and clears the remaining queue if it becomes illegal. Promotion choice is stored with the queued move. Escape and the visible **Clear premoves** control cancel the queue.
 
+## Public player profiles
+
+Every registered username has a shareable `/u/:username` page (the `/profile/:username` alias also works). Opponents, friends, requests, challenges, notifications, match history, results, and Game Review link to the same profile view. The server returns only public-safe fields: username, avatar, rating, public results, presence, and relationship state. It never returns email, password data, session tokens, settings, notifications, blocked-user lists, or internal user IDs.
+
+Profile actions reuse the real friends and challenge services. The page shows Add Friend, request acceptance, Challenge, Remove, Block, Unblock, or Edit Profile according to the signed-in viewer's relationship. A user who was blocked receives a neutral limited response and cannot infer or invoke private interaction actions. Practice games are kept out of public ranked history.
+
+## Engine-powered Game Review
+
+Game Review analyzes saved online and Practice moves in `analysis-worker.js`. Each move receives an engine-derived BoardCall quality classification, explanation, recommendation, and target-square marker that follows board orientation. The review summary calculates accuracy, average centipawn loss, error counts, biggest turning point, and missed wins from the analyzed positions.
+
+Estimated Game Ratings are calculated from actual accuracy, centipawn loss, classification distribution, and both players' ratings. Opening, middlegame, and endgame scores use a modular phase heuristic; a phase that did not occur displays a dash instead of an invented score. Review results use a versioned local cache so an older or incomplete analysis is recalculated.
+
 ## Deploy the GitHub repository on Render
 
 Repository: `https://github.com/qp5209083-ux/boardcalls`
@@ -189,4 +201,6 @@ Then verify on desktop and mobile:
 - a new account displays zero friends; request/accept/decline/remove/block/unblock update both accounts, persist offline notifications, and synchronize without refresh;
 - online friends can send, cancel, decline, expire, and accept configured challenges; accepted Call Mode and Chat Only games open the same private match for both players;
 - all six Practice bots return legal engine moves, no-timer and timed games start, undo/rematch/resign work, `/classes` redirects, and Practice history never changes ranked rating;
+- `/u/:username` and `/profile/:username` open directly, expose no private account fields, respect block state, and reuse real friend/challenge actions;
+- Game Review quality markers follow the selected move and flipped board, while ratings and phase scores come from engine data for online and Practice games;
 - timers, friends, connection-quality status, ratings, username setup, and game review.

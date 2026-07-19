@@ -39,6 +39,28 @@ function publicPlayer(user, isOnline, inGame = false) {
   };
 }
 
+function publicGame(record, userId, database) {
+  const color = record.players?.w?.id === userId ? "w" : record.players?.b?.id === userId ? "b" : null;
+  if (!color) return null;
+  const opponentColor = color === "w" ? "b" : "w";
+  const savedOpponent = record.players[opponentColor];
+  const currentOpponent = database.users.find(user => user.id === savedOpponent.id);
+  return {
+    playerColor: color,
+    opponent: {
+      username: currentOpponent?.username || savedOpponent.username || "Former player",
+      avatar: currentOpponent?.avatar || null,
+      rating: Number(savedOpponent.rating) || Number(currentOpponent?.rating) || 1200
+    },
+    result: record.winner == null ? "draw" : record.winner === color ? "win" : "loss",
+    minutes: Number(record.minutes) || 5,
+    mode: record.mode === "call" ? "call" : "chat",
+    rated: record.rated !== false,
+    moveCount: Math.ceil((record.moves?.length || 0) / 2),
+    completedAt: record.completedAt
+  };
+}
+
 function notification(database, userId, type, message, actor = null, entityId = null, data = {}) {
   const entry = {
     id: randomUUID(), userId, type, message, actorId: actor?.id || null,
@@ -115,6 +137,61 @@ export class SocialService {
         friends, onlineCount: friends.filter(friend => friend.online).length,
         incomingRequests, outgoingRequests, blocked, challenges,
         notifications, unreadCount: notifications.filter(entry => !entry.read).length
+      };
+    });
+  }
+
+  async publicProfile(viewerId, inputUsername) {
+    const username = String(inputUsername || "").trim().toLowerCase();
+    return this.store.read(database => {
+      ensure(database);
+      database.games ||= [];
+      const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);
+      if (!target?.username) throw new AccountError(404, "Player not found.", "PLAYER_NOT_FOUND");
+      const viewer = viewerId ? database.users.find(candidate => candidate.id === viewerId) : null;
+      const viewerBlockedTarget = Boolean(viewer && database.blocks.some(block => block.blockerId === viewer.id && block.blockedId === target.id));
+      const targetBlockedViewer = Boolean(viewer && database.blocks.some(block => block.blockerId === target.id && block.blockedId === viewer.id));
+      let relationship = "guest";
+      let requestId = null;
+      if (viewer?.id === target.id) relationship = "self";
+      else if (viewerBlockedTarget) relationship = "blocked";
+      else if (targetBlockedViewer) relationship = "unavailable";
+      else if (viewer && database.friendships.some(friendship => hasPair(friendship, viewer.id, target.id))) relationship = "friends";
+      else if (viewer) {
+        const outgoing = database.friendRequests.find(request => request.fromUserId === viewer.id && request.toUserId === target.id && request.status === "pending");
+        const incoming = database.friendRequests.find(request => request.fromUserId === target.id && request.toUserId === viewer.id && request.status === "pending");
+        if (outgoing) { relationship = "outgoing-request"; requestId = outgoing.id; }
+        else if (incoming) { relationship = "incoming-request"; requestId = incoming.id; }
+        else relationship = "none";
+      }
+      if (targetBlockedViewer) {
+        return {
+          username: target.username,
+          avatar: target.avatar || null,
+          limited: true,
+          relationship: { status: relationship, requestId: null, canInteract: false }
+        };
+      }
+      const games = database.games.map(record => publicGame(record, target.id, database)).filter(Boolean)
+        .sort((left, right) => right.completedAt - left.completedAt);
+      const wins = games.filter(game => game.result === "win").length;
+      const losses = games.filter(game => game.result === "loss").length;
+      const draws = games.filter(game => game.result === "draw").length;
+      return {
+        username: target.username,
+        avatar: target.avatar || null,
+        rating: Number(target.rating) || 1200,
+        wins,
+        losses,
+        draws,
+        totalGames: games.length,
+        winRate: games.length ? Math.round((wins / games.length) * 100) : 0,
+        online: Boolean(this.isOnline(target.id)),
+        inGame: this.activeMatchFor(target.id)?.game?.status === "active",
+        createdAt: target.createdAt,
+        recentGames: games.slice(0, 10),
+        limited: false,
+        relationship: { status: relationship, requestId, canInteract: !["blocked", "unavailable", "guest"].includes(relationship) }
       };
     });
   }
@@ -210,6 +287,13 @@ export class SocialService {
     });
     await this.publish([userId, result.otherId], { type: "user-blocked" });
     return this.overview(userId);
+  }
+
+  async blockByUsername(userId, inputUsername) {
+    const username = String(inputUsername || "").trim().toLowerCase();
+    const blockedId = await this.store.read(database => database.users.find(candidate => candidate.username?.toLowerCase() === username)?.id || null);
+    if (!blockedId) throw new AccountError(404, "Player not found.", "PLAYER_NOT_FOUND");
+    return this.blockUser(userId, blockedId);
   }
 
   async unblockUser(userId, blockedId) {

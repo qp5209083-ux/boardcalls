@@ -220,6 +220,12 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, { privacyContactEmail });
       }
 
+      const publicProfileRoute = /^\/api\/public-profiles\/([^/]+)$/.exec(url.pathname);
+      if (req.method === "GET" && publicProfileRoute) {
+        const viewer = await accounts.session(rawToken);
+        return sendJSON(res, 200, { profile: await social.publicProfile(viewer?.id || null, decodeURIComponent(publicProfileRoute[1])) });
+      }
+
       if (req.method === "GET" && url.pathname === "/api/rtc-config") {
         const user = await authenticated();
         const match = matches.activeMatchFor(user.id);
@@ -327,6 +333,11 @@ export async function createBoardCallServer(options = {}) {
       const blockRoute = /^\/api\/users\/([0-9a-f-]+)\/block$/.exec(url.pathname);
       if (req.method === "POST" && blockRoute) {
         return sendJSON(res, 200, await social.blockUser((await authenticated()).id, blockRoute[1]));
+      }
+
+      const blockByUsernameRoute = /^\/api\/users\/by-username\/([^/]+)\/block$/.exec(url.pathname);
+      if (req.method === "POST" && blockByUsernameRoute) {
+        return sendJSON(res, 200, await social.blockByUsername((await authenticated()).id, decodeURIComponent(blockByUsernameRoute[1])));
       }
 
       const unblockRoute = /^\/api\/blocked-users\/([0-9a-f-]+)$/.exec(url.pathname);
