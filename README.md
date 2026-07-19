@@ -82,6 +82,7 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `EMAIL_PROVIDER_API_KEY` | Yes for password email | Secret Resend API key |
 | `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCall` |
 | `EMAIL_FROM_ADDRESS` | Yes for password email | Sender on a verified domain |
+| `PRIVACY_CONTACT_EMAIL` | No | Public privacy contact shown in the app; defaults to `privacy@boardcalls.com` |
 
 For compatibility with an existing Render service, `RESEND_API_KEY` and `EMAIL_FROM` are still accepted. New deployments should use the provider-neutral variable names above. BoardCall always applies the BoardCall sender name to the configured address.
 
@@ -109,6 +110,7 @@ node server.mjs
 
 Then verify on desktop and mobile:
 
+- `/privacy-policy` and `/terms-of-play` open directly, signup links reach them, and the agreement checkbox is enforced;
 - new signup, duplicate signup, missing-account login, existing-account login, remember me, refresh, and logout;
 - immediate signup and username setup without email verification;
 - correct, wrong, and expired password reset/change codes;

@@ -112,6 +112,8 @@ function apiError(res, error) {
 
 export async function createBoardCallServer(options = {}) {
   const environment = options.environment || process.env;
+  const configuredPrivacyEmail = String(environment.PRIVACY_CONTACT_EMAIL || "privacy@boardcalls.com").trim();
+  const privacyContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredPrivacyEmail) ? configuredPrivacyEmail : "privacy@boardcalls.com";
   const store = options.store || await new AccountStore(resolve(options.dataDir || environment.DATA_DIR || join(root, ".data"))).initialize();
   const accounts = options.accounts || new AccountService({
     store,
@@ -146,6 +148,10 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/health") {
         return sendJSON(res, 200, { status: "ok" });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/config") {
+        return sendJSON(res, 200, { privacyContactEmail });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/signup") {

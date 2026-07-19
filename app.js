@@ -63,6 +63,7 @@ const state = {
   authInfo: "",
   authBusy: false,
   passwordResetEmail: "",
+  privacyContactEmail: "privacy@boardcalls.com",
   soundsEnabled: initialSoundEnabled,
   audioContext: null,
   endSoundForGame: null
@@ -312,7 +313,7 @@ function welcomeView() {
         <div class="stat"><small>Active players</small><strong>2.1k</strong></div>
         <div class="stat"><small>Avg. rating</small><strong>1,284</strong></div>
       </div>
-      <p class="terms">By continuing, you agree to BoardCall's Terms and Privacy Policy.</p>
+      <p class="terms">By continuing, you agree to BoardCall's <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a>.</p>
     </div>
   </section></main>`;
 }
@@ -325,11 +326,100 @@ function signupView() {
       <div><div class="eyebrow">Start playing</div><h2>Create your account</h2><p class="lead">Just your email—no social login, no distractions.</p></div>
       <div class="field"><label for="signup-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
       <div class="field"><label for="signup-password">Create password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="signup-password" name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" minlength="8" required></div><span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
-      <label class="check-row"><input name="terms" type="checkbox" required> I agree to the Terms of Play and Privacy Policy</label>
+      <label class="check-row"><input name="terms" type="checkbox" aria-describedby="signup-agreement"><span id="signup-agreement" class="agreement-copy">I agree to the <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></span></label>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Creating account…" : `Continue ${icon("arrow",18)}`}</button>
       <p class="auth-foot">Already a member? <button class="link-button" type="button" data-view="login">Log in</button></p>
     </form>
   </section></main>`;
+}
+
+function legalHeader() {
+  return `<header class="legal-header"><div class="legal-header-inner"><a class="brand" href="/" data-route="welcome" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></a><a class="btn btn-light btn-sm legal-back" href="/" data-route="welcome">${icon("chevronLeft",16)} Back to BoardCall</a></div></header>`;
+}
+
+function policyList(items) {
+  return `<ul class="legal-list">${items.map(item => `<li>${item}</li>`).join("")}</ul>`;
+}
+
+function privacyPolicyView() {
+  const email = escapeHTML(state.privacyContactEmail || "privacy@boardcalls.com");
+  const emailLink = `<a href="mailto:${email}">${email}</a>`;
+  return `<div class="legal-page">
+    ${legalHeader()}
+    <main class="legal-main">
+      <section class="legal-hero">
+        <div class="eyebrow">Your privacy</div>
+        <h1>Privacy Policy</h1>
+        <p>How BoardCall collects, uses, and protects your information.</p>
+        <span class="legal-updated">Last updated: July 19, 2026</span>
+      </section>
+      <article class="legal-content">
+        <p>Welcome to <strong>BoardCall</strong>.</p>
+        <p>BoardCall is an online chess platform that allows users to create an account, play chess, communicate through chat, audio calls, optional video calls, add friends, view game history, and use chess learning features.</p>
+        <p>This Privacy Policy explains how BoardCall collects, uses, stores, and protects your personal information when you use our website or app.</p>
+        <p>By using BoardCall, you agree to the collection and use of information described in this Privacy Policy.</p>
+
+        <section class="legal-section"><h2>1. Who We Are</h2>
+          <p>BoardCall is the operator of the BoardCall website and app.</p>
+          <p><strong>Website:</strong> <a href="https://boardcalls.com/">https://boardcalls.com</a><br><strong>Contact email:</strong> ${emailLink}</p>
+        </section>
+
+        <section class="legal-section"><h2>2. Information We Collect</h2>
+          <p>We collect information that is necessary to create accounts, run online chess games, protect users, and improve the service.</p>
+          <h3>Account Information</h3><p>When you create an account, we may collect:</p>${policyList(["Email address","Password authentication data","Username","Account creation date","Login/session information"])}
+          <p>Passwords are never stored in plain text. BoardCall uses secure password hashing or the existing authentication provider.</p>
+          <h3>Profile Information</h3><p>If users choose to add profile details, we may collect:</p>${policyList(["Profile picture","Display name or username","Rating","Wins and losses","Match history","Friends list","Saved lessons or learning progress"])}
+          <h3>Chess Gameplay Information</h3><p>When users play chess, we may collect:</p>${policyList(["Moves played","Game result","Time controls","Match history","Rating changes","Game review data","Premove data","Draw offers","Resignations","Rematches"])}
+          <p>This is needed to run matches, prevent cheating, calculate ratings, and provide game review features.</p>
+          <h3>Communication Information</h3><p>BoardCall includes chat, audio call, and optional video call features. We may process:</p>${policyList(["Chat messages","Call connection status","Microphone/camera preference","Technical metadata needed to connect calls"])}
+          <p>If BoardCall uses real-time audio/video technology such as WebRTC, audio and video are transmitted only for the purpose of connecting players during a match.</p>
+          <p>BoardCall does not record or permanently store audio or video calls unless this is explicitly implemented and clearly disclosed to users.</p>
+          <h3>Technical Information</h3><p>When users access BoardCall, we may collect technical information such as:</p>${policyList(["IP address","Device type","Browser type","Operating system","Approximate location based on IP","Log data","Error reports","Security events","Performance data"])}
+          <p>This helps us keep the app secure, fix bugs, prevent abuse, and improve performance.</p>
+          <h3>Cookies and Local Storage</h3><p>BoardCall may use cookies or local storage to:</p>${policyList(["Keep users logged in","Remember login/session preferences","Store basic app settings","Improve security","Support analytics if enabled"])}
+          <p>If analytics or tracking tools are added later, this Privacy Policy will be updated and cookie consent will be added where required.</p>
+        </section>
+
+        <section class="legal-section"><h2>3. How We Use Your Information</h2><p>BoardCall uses personal information to:</p>${policyList(["Create and manage user accounts","Allow users to log in securely","Run online chess matches","Match players with opponents","Show usernames, ratings, profiles, and match history","Enable friends, chat, audio calls, and optional video calls","Provide chess game review and learning features","Prevent cheating, spam, fraud, and abuse","Improve app performance and reliability","Send account-related emails such as password reset and password change codes","Provide customer support","Comply with legal obligations"])}</section>
+
+        <section class="legal-section"><h2>4. Legal Basis for Processing</h2><p>Where required by privacy law, BoardCall processes personal data based on one or more of the following legal bases:</p>${policyList(["<strong>Contract:</strong> to provide the BoardCall service to users","<strong>Consent:</strong> when users choose optional features or agree to certain processing","<strong>Legitimate interests:</strong> to secure the app, prevent abuse, improve performance, and operate the platform","<strong>Legal obligation:</strong> when we must comply with applicable laws"])}</section>
+
+        <section class="legal-section"><h2>5. Password Reset and Account Emails</h2><p>BoardCall may send emails for:</p>${policyList(["Password reset","Password change verification","Security alerts","Important account notifications"])}<p>Verification codes are used to protect user accounts. Codes expire after a limited time and should not be shared with anyone.</p></section>
+
+        <section class="legal-section"><h2>6. Sharing of Information</h2><p>BoardCall does not sell personal information.</p><p>We may share limited information with trusted service providers only when needed to operate the app, such as:</p>${policyList(["Hosting providers","Database providers","Authentication services","Email delivery providers","Storage providers for profile pictures","Real-time communication services","Security and monitoring tools"])}<p>These providers should only process data as needed to provide their services.</p><p>We may also share information if required by law, court order, or to protect the rights, safety, and security of BoardCall, our users, or others.</p></section>
+
+        <section class="legal-section"><h2>7. Public Information</h2><p>Some information may be visible to other users, including:</p>${policyList(["Username","Profile picture","Rating","Online/offline status","Match results","Public game-related information","Chat messages sent during a match","Friend status where applicable"])}<p>Users should not share private or sensitive information in usernames, profile pictures, or chat.</p></section>
+
+        <section class="legal-section"><h2>8. Data Retention</h2><p>BoardCall keeps personal information only as long as needed for the purposes described in this Privacy Policy.</p><p>Examples:</p>${policyList(["Account information is kept while the account exists.","Match history may be kept to maintain ratings, game review, and fair-play records.","Security logs may be kept for a limited time to prevent abuse.","Password reset and change codes expire quickly and are deleted or invalidated after use."])}<p>If a user deletes their account, BoardCall should delete or anonymize personal data unless it must be kept for legal, security, fraud prevention, or legitimate operational reasons.</p></section>
+
+        <section class="legal-section"><h2>9. User Rights</h2><p>Depending on where the user lives, users may have rights over their personal data, including the right to:</p>${policyList(["Access their personal data","Correct inaccurate data","Delete their data","Restrict certain processing","Object to certain processing","Request a copy of their data","Withdraw consent where processing is based on consent"])}<p>Users can contact BoardCall at ${emailLink} to request help with privacy rights.</p></section>
+
+        <section class="legal-section"><h2>10. Account Deletion</h2><p>BoardCall will add or maintain an account deletion option where possible.</p><p>Users can request account deletion from settings or by contacting ${emailLink}.</p><p>When deleting an account:</p>${policyList(["Remove or anonymize personal profile data","Remove profile picture where possible","Keep only information legally or technically necessary","Do not break historical game integrity if old games need anonymous records"])}</section>
+
+        <section class="legal-section"><h2>11. Security</h2><p>BoardCall uses reasonable technical and organizational measures to protect user information.</p><p>Security measures include:</p>${policyList(["Secure authentication","Password hashing or secure auth provider","HTTPS","Server-side validation","Secure password recovery","Rate limiting for sensitive actions","Protection against unauthorized access","Safe file upload validation for profile pictures","Secure storage of API keys and environment variables"])}<p>No online service can guarantee 100% security, but BoardCall takes user protection seriously.</p></section>
+
+        <section class="legal-section"><h2>12. Children and Age Requirements</h2><p>BoardCall is intended for users who are old enough to use online services under the laws of their country.</p><p>If BoardCall allows younger users, proper parental consent and child privacy protections will be added where required by law.</p><p>BoardCall does not knowingly collect personal information from children where it is not legally allowed.</p></section>
+
+        <section class="legal-section"><h2>13. International Users</h2><p>BoardCall may be used by players in different countries.</p><p>User information may be processed or stored in countries where BoardCall or its service providers operate.</p><p>When required, BoardCall will use appropriate safeguards for international data transfers.</p></section>
+
+        <section class="legal-section"><h2>14. Changes to This Privacy Policy</h2><p>BoardCall may update this Privacy Policy from time to time.</p><p>When changes are made:</p>${policyList(["Update the “Last updated” date","Notify users if the changes are important","Keep the latest version available at <code>/privacy-policy</code>"])}</section>
+
+        <section class="legal-section"><h2>15. Contact</h2><p><strong>BoardCall Privacy Team</strong><br>Email: ${emailLink}<br>Website: <a href="https://boardcalls.com/">https://boardcalls.com</a></p></section>
+      </article>
+    </main>
+    <footer class="legal-footer"><span>© 2026 BoardCall</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></footer>
+  </div>`;
+}
+
+function termsOfPlayView() {
+  return `<div class="legal-page">
+    ${legalHeader()}
+    <main class="legal-main">
+      <section class="legal-hero"><div class="eyebrow">Playing together</div><h1>Terms of Play</h1><p>The rules and responsibilities for using BoardCall.</p><span class="legal-updated">Last updated: July 19, 2026</span></section>
+      <article class="legal-content legal-content-short"><p><strong>BoardCall Terms of Play will explain the rules for using the platform, fair play, accounts, chess games, communication features, and user responsibilities.</strong></p><p>A complete version will be published here. Until then, use BoardCall respectfully, play fairly, and protect your account information.</p><a class="inline-legal-link" href="/privacy-policy" data-route="privacyPolicy">Read the Privacy Policy ${icon("arrow",16)}</a></article>
+    </main>
+    <footer class="legal-footer"><span>© 2026 BoardCall</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></footer>
+  </div>`;
 }
 
 function loginView() {
@@ -1056,7 +1146,7 @@ function settingsContent() {
   if (state.settingsTab === "Account") return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Password</h4><p>Last changed 3 months ago</p></div><button class="btn btn-light btn-sm" data-action="change-password">Update</button></div><div class="setting-row"><div><h4>Username</h4><p>${state.user.username} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
   if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
   if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for games and Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Chess move sounds</h4><p>Move, capture, check, checkmate, start, and end cues.</p></div><button class="btn btn-light btn-sm" data-action="toggle-sounds" aria-pressed="${state.soundsEnabled}">${state.soundsEnabled ? "Turn off" : "Turn on"}</button></div><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
-  if (state.settingsTab === "Privacy") return `<h2>Privacy</h2><p class="muted">Control who can contact you and view your activity.</p>${[["Show online status","Friends can see when you're available",true],["Allow friend requests","Players can add you by username",true],["Show match history","Other players can see your recent games",true],["Messages from non-friends","Allow post-game messages from opponents",false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
+  if (state.settingsTab === "Privacy") return `<h2>Privacy</h2><p class="muted">Control who can contact you and view your activity.</p>${[["Show online status","Friends can see when you're available",true],["Allow friend requests","Players can add you by username",true],["Show match history","Other players can see your recent games",true],["Messages from non-friends","Allow post-game messages from opponents",false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}<div class="setting-row"><div><h4>Privacy Policy</h4><p>See how BoardCall collects, uses, and protects your information.</p></div><a class="btn btn-light btn-sm" href="/privacy-policy" data-route="privacyPolicy">View policy</a></div>`;
   return `<h2>Blocked users</h2><p class="muted">Blocked players cannot message, call, invite, or add you.</p><div class="empty-state">${icon("shield",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">Your block list is empty</h3><p>You can block someone from their profile or the safety menu in a game.</p></div>`;
 }
 
@@ -1088,8 +1178,11 @@ function render() {
     welcome: welcomeView, signup: signupView, login: loginView,
     forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
     home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
-    friends: friendsView, classes: classesView, profile: profileView, settings: settingsView
+    friends: friendsView, classes: classesView, profile: profileView, settings: settingsView,
+    privacyPolicy: privacyPolicyView, termsOfPlay: termsOfPlayView
   };
+  const pageTitles = { privacyPolicy: "Privacy Policy — BoardCall", termsOfPlay: "Terms of Play — BoardCall" };
+  document.title = pageTitles[state.view] || "BoardCall — Play. Talk. Improve.";
   app.innerHTML = (views[state.view] || welcomeView)();
   requestAnimationFrame(() => {
     const messages = document.querySelector("#message-list");
@@ -1206,6 +1299,21 @@ function queuePremove(move) {
   state.premoveLegal = [];
   state.promotion = null;
   render();
+}
+
+const publicRoutes = {
+  "/privacy-policy": "privacyPolicy",
+  "/terms-of-play": "termsOfPlay"
+};
+
+function routePath(view) {
+  return Object.entries(publicRoutes).find(([, routeView]) => routeView === view)?.[0] || "/";
+}
+
+function navigateToRoute(view) {
+  const path = routePath(view);
+  if (window.location.pathname !== path) window.history.pushState({ view }, "", path);
+  setView(view === "welcome" && state.user.id ? "home" : view);
 }
 
 function handleSquare(row, col) {
@@ -1370,6 +1478,13 @@ function updateReviewIndex(value) {
 }
 
 app.addEventListener("click", async event => {
+  const routeTarget = event.target.closest("[data-route]");
+  if (routeTarget) {
+    event.preventDefault();
+    navigateToRoute(routeTarget.dataset.route);
+    return;
+  }
+
   const viewTarget = event.target.closest("[data-view]");
   if (viewTarget) {
     const view = viewTarget.dataset.view;
@@ -1514,6 +1629,7 @@ app.addEventListener("submit", async event => {
   if (form.id === "signup-form") {
     const email = String(data.get("email") || "").trim();
     const password = String(data.get("password") || "");
+    if (data.get("terms") !== "on") { state.authError = "You must agree to the Terms of Play and Privacy Policy to continue."; render(); return; }
     if (password.length < 8) { state.authError = "Password must be at least 8 characters."; render(); return; }
     state.authBusy = true;
     state.authError = "";
@@ -1710,6 +1826,11 @@ setInterval(() => {
 document.addEventListener("pointerdown", () => { audioContext(); }, { once: true, passive: true });
 
 async function initializeApp() {
+  const initialPublicView = publicRoutes[window.location.pathname];
+  try {
+    const config = await apiRequest("/api/config");
+    if (typeof config.privacyContactEmail === "string" && config.privacyContactEmail) state.privacyContactEmail = config.privacyContactEmail;
+  } catch {}
   try {
     const result = await apiRequest("/api/auth/session");
     if (result.authenticated && result.user) {
@@ -1719,7 +1840,17 @@ async function initializeApp() {
   } catch {
     state.view = "welcome";
   }
+  if (initialPublicView) state.view = initialPublicView;
   render();
 }
+
+window.addEventListener("popstate", () => {
+  const publicView = publicRoutes[window.location.pathname];
+  state.view = publicView || (state.user.id ? (state.user.username ? "home" : "username") : "welcome");
+  state.modal = null;
+  state.authError = "";
+  state.authInfo = "";
+  render();
+});
 
 void initializeApp();
