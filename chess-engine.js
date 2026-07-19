@@ -221,6 +221,32 @@ export function legalMovesFor(state, row, col) {
   return pseudoMoves(state, row, col).filter(move => !isInCheck(boardAfterMove(state.board, move), piece.color));
 }
 
+export function premoveMovesFor(state, row, col) {
+  const piece = state.board[row]?.[col];
+  if (!piece) return [];
+  const moves = pseudoMoves(state, row, col);
+  if (piece.type === "p") {
+    const direction = piece.color === "w" ? -1 : 1;
+    const promotionRow = piece.color === "w" ? 0 : 7;
+    for (const dc of [-1, 1]) {
+      const to = { row: row + direction, col: col + dc };
+      if (!inside(to.row, to.col) || state.board[to.row][to.col]) continue;
+      if (to.row === promotionRow) {
+        for (const promotion of ["q", "r", "b", "n"]) moves.push({ from: { row, col }, to, promotion, anticipatedCapture: true });
+      } else {
+        moves.push({ from: { row, col }, to, anticipatedCapture: true });
+      }
+    }
+  }
+  const seen = new Set();
+  return moves.filter(move => {
+    const key = `${move.to.row},${move.to.col},${move.promotion || ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function allLegalMoves(state, color = state.turn) {
   const result = [];
   for (let row = 0; row < 8; row++) {

@@ -1,5 +1,4 @@
 import {
-  allLegalMoves,
   capturedPieces,
   cloneBoard,
   createGame,
@@ -10,17 +9,26 @@ import {
   pieceSymbols,
   playCoordinateMove,
   playMove,
+  premoveMovesFor,
   resignGame,
   timeoutGame,
   toAlgebraic
 } from "./chess-engine.js";
+import {
+  BOARD_DRAWING_COLOR,
+  boardDrawingOverlayHTML,
+  toggleBoardDrawing
+} from "./board-drawing.js";
 
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
+const initialSoundEnabled = (() => {
+  try { return localStorage.getItem("boardcall:sounds") !== "off"; } catch { return true; }
+})();
 
 const state = {
   view: "welcome",
-  user: { username: "rookie_mia", email: "mia@boardcall.app", rating: 1268, wins: 48, losses: 31 },
+  user: { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0, createdAt: null, preferences: { premove: true, maxPremoves: 5 } },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
   playerColor: "w",
@@ -28,13 +36,38 @@ const state = {
   selected: null,
   legal: [],
   promotion: null,
+  premoves: [],
+  premoveSelection: null,
+  premoveLegal: [],
+  boardDrawings: [],
+  boardDrawMode: false,
   moveSubmitting: false,
   gameId: null,
+  opponent: null,
+  matchRevision: -1,
+  matchRatingStart: null,
+  ratingResult: null,
+  matchPollTimer: null,
+  matchPollInFlight: false,
+  drawOfferPending: false,
+  incomingDrawOffer: false,
   gamePanel: "moves",
   messages: [
     { mine: false, text: "Good luck — have fun!", time: "Now" }
   ],
-  call: { mic: true, camera: false },
+  call: {
+    mic: false,
+    camera: false,
+    remoteCamera: false,
+    peerPresent: false,
+    status: "idle",
+    error: "",
+    needsPlayback: false,
+    endedByUser: false,
+    turnAvailable: false
+  },
+  realtime: { status: "offline", latency: null },
+  clockSync: null,
   reviewIndex: 0,
   reviewTrial: null,
   reviewAnalysis: null,
@@ -43,44 +76,101 @@ const state = {
   reviewWorker: null,
   reviewMode: "played",
   modal: null,
+  modalData: null,
   resultVisible: false,
   matchmaking: false,
   matchmakingStep: 0,
-  thinking: false,
-  lessonLevel: "All lessons",
+  practice: {
+    bot: null, setup: { time: "none", custom: 15, color: "random", showLegal: true, allowUndo: true, coachHints: false },
+    thinking: false, savedId: null, noTimer: true
+  },
   settingsTab: "Account",
-  favorites: new Set([2]),
-  completed: new Set([1, 4]),
   usernameDraft: "",
-  authEmail: ""
+  authError: "",
+  authInfo: "",
+  authBusy: false,
+  passwordResetEmail: "",
+  passwordResetStep: "code",
+  passwordResetProof: "",
+  passwordResetCooldownUntil: 0,
+  passwordChangeStep: "current",
+  passwordChangeProof: "",
+  passwordChangeCooldownUntil: 0,
+  privacyContactEmail: "privacy@boardcalls.com",
+  friends: [],
+  friendsOnline: 0,
+  friendRequests: [],
+  outgoingRequests: [],
+  blockedUsers: [],
+  notifications: [],
+  unreadNotifications: 0,
+  challenges: [],
+  publicProfile: null,
+  publicProfileStatus: "idle",
+  publicProfileError: "",
+  recentGames: [],
+  practiceHistory: [],
+  historySyncedGameId: null,
+  soundsEnabled: initialSoundEnabled,
+  audioContext: null,
+  endSoundForGame: null
 };
 
-const gameSync = "BroadcastChannel" in globalThis ? new BroadcastChannel("boardcall-live-games") : null;
+let recoveryCooldownTimer = null;
 
-function publishMove(record) {
-  if (!record || !state.gameId) return;
-  gameSync?.postMessage({
-    type: "move",
-    gameId: state.gameId,
-    color: record.color,
-    from: record.from,
-    to: record.to,
-    promotion: record.promotion || null
-  });
-}
+const realtimeRuntime = {
+  socket: null,
+  matchId: null,
+  generation: 0,
+  reconnectTimer: null,
+  heartbeatTimer: null,
+  reconnectAttempts: 0,
+  lastPongAt: 0,
+  pending: new Map()
+};
 
-gameSync?.addEventListener("message", event => {
-  const payload = event.data;
-  if (payload?.type !== "move" || payload.gameId !== state.gameId || !state.game || state.game.status !== "active") return;
-  if (payload.color !== state.game.turn || payload.color === state.playerColor) return;
-  const record = playMove(state.game, payload);
-  if (!record) return;
-  state.promotion = null;
-  state.selected = null;
-  state.legal = [];
-  render();
-  checkGameComplete();
-});
+const socialRuntime = { socket: null, reconnectTimer: null, generation: 0, heartbeatTimer: null };
+const practiceRuntime = { worker: null, requestId: 0, pending: null };
+
+const callRuntime = {
+  peer: null,
+  localStream: null,
+  remoteStream: null,
+  videoSender: null,
+  rtcConfig: null,
+  pendingCandidates: [],
+  reconnectTimer: null,
+  starting: null
+};
+
+const dragRuntime = {
+  pointerId: null,
+  from: null,
+  startX: 0,
+  startY: 0,
+  sourcePiece: null,
+  ghost: null,
+  moved: false,
+  suppressClickUntil: 0
+};
+
+const drawingRuntime = {
+  pointerId: null,
+  pointerType: null,
+  from: null,
+  to: null,
+  board: null,
+  active: false,
+  cancelled: false,
+  timer: null,
+  startX: 0,
+  startY: 0,
+  lastX: 0,
+  lastY: 0,
+  suppressClickUntil: 0
+};
+
+const BOARD_DRAWING_LONG_PRESS_MS = 340;
 
 const iconPaths = {
   home: '<path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/>',
@@ -135,7 +225,7 @@ function icon(name, size = 20) {
 }
 
 function brandMark() {
-  return `<img class="brand-mark" src="/assets/boardcall-app-icon.png" alt="" aria-hidden="true">`;
+  return `<img class="brand-mark" src="/assets/boardcall-app-icon.svg" alt="" aria-hidden="true">`;
 }
 
 function brandLogo(light = false, large = false) {
@@ -154,7 +244,23 @@ function escapeHTML(value = "") {
   return String(value).replace(/[&<>'"]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#039;", '"': "&quot;" }[char]));
 }
 
-function avatar(name, extra = "") { return `<span class="avatar ${extra}">${initials(name)}</span>`; }
+function avatar(name, extra = "", source = undefined) {
+  const avatarSource = source === undefined && name === state.user.username ? state.user.avatar : source;
+  const content = avatarSource
+    ? `<img src="${escapeHTML(avatarSource)}" alt="" loading="lazy" decoding="async">`
+    : `<span class="avatar-default" aria-hidden="true">♜</span><span class="sr-only">Default BoardCall avatar</span>`;
+  return `<span class="avatar ${extra}" title="${escapeHTML(name)}">${content}</span>`;
+}
+
+function profileAvatar(name, extra = "", source = undefined) {
+  if (!name || /\bBot$/.test(name)) return avatar(name || "Player", extra, source);
+  return `<button type="button" class="profile-trigger avatar-trigger" data-profile="${escapeHTML(name)}" aria-label="View ${escapeHTML(name)}'s profile">${avatar(name, extra, source)}</button>`;
+}
+
+function profileName(name, className = "") {
+  if (!name || /\bBot$/.test(name)) return `<span class="player-name ${escapeHTML(className)}">${escapeHTML(name || "Player")}</span>`;
+  return `<button type="button" class="profile-trigger player-name ${escapeHTML(className)}" data-profile="${escapeHTML(name)}">${escapeHTML(name)}</button>`;
+}
 
 function toast(message) {
   const el = document.createElement("div");
@@ -164,12 +270,196 @@ function toast(message) {
   setTimeout(() => el.remove(), 2800);
 }
 
+async function apiRequest(path, { method = "GET", body } = {}) {
+  const response = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  let payload = {};
+  try { payload = await response.json(); } catch {}
+  if (!response.ok) {
+    const error = new Error(payload.error || "BoardCall could not complete that request.");
+    error.code = payload.code;
+    error.retryAfter = payload.retryAfter;
+    throw error;
+  }
+  return payload;
+}
+
+function applyFriends(result) {
+  state.friends = Array.isArray(result?.friends) ? result.friends : [];
+  state.friendsOnline = Number(result?.onlineCount) || 0;
+}
+
+function applySocial(result) {
+  if (!result) return;
+  applyFriends(result);
+  state.friendRequests = Array.isArray(result.incomingRequests) ? result.incomingRequests : [];
+  state.outgoingRequests = Array.isArray(result.outgoingRequests) ? result.outgoingRequests : [];
+  state.blockedUsers = Array.isArray(result.blocked) ? result.blocked : [];
+  state.notifications = Array.isArray(result.notifications) ? result.notifications : [];
+  state.unreadNotifications = Number(result.unreadCount) || 0;
+  state.challenges = Array.isArray(result.challenges) ? result.challenges : [];
+}
+
+async function refreshFriends({ rerender = true } = {}) {
+  if (!state.user.id) {
+    applyFriends({ friends: [], onlineCount: 0 });
+    return;
+  }
+  try {
+    applySocial(await apiRequest("/api/social"));
+  } catch (error) {
+    if (error.code === "AUTH_REQUIRED") applyFriends({ friends: [], onlineCount: 0 });
+  }
+  if (rerender && ["home", "friends"].includes(state.view)) render();
+}
+
+function applyGameHistory(result) {
+  state.recentGames = Array.isArray(result?.games) ? result.games : [];
+  if (result?.stats) {
+    state.user.wins = Number(result.stats.wins) || 0;
+    state.user.losses = Number(result.stats.losses) || 0;
+    if (Number.isFinite(Number(result.stats.rating))) state.user.rating = Number(result.stats.rating);
+  }
+}
+
+async function refreshGameHistory({ rerender = true } = {}) {
+  if (!state.user.id) {
+    applyGameHistory({ games: [], stats: { wins: 0, losses: 0 } });
+    return;
+  }
+  try {
+    applyGameHistory(await apiRequest("/api/games?limit=30"));
+  } catch (error) {
+    if (error.code === "AUTH_REQUIRED") applyGameHistory({ games: [], stats: { wins: 0, losses: 0 } });
+  }
+  if (rerender && ["home", "profile"].includes(state.view)) render();
+}
+
+async function refreshPracticeHistory({ rerender = true } = {}) {
+  if (!state.user.id) { state.practiceHistory = []; return; }
+  try { state.practiceHistory = (await apiRequest("/api/practice-games?limit=20")).games || []; }
+  catch (error) { if (error.code === "AUTH_REQUIRED") state.practiceHistory = []; }
+  if (rerender && ["practice", "profile"].includes(state.view)) render();
+}
+
+async function refreshAccountData({ rerender = true } = {}) {
+  await Promise.all([refreshFriends({ rerender: false }), refreshGameHistory({ rerender: false }), refreshPracticeHistory({ rerender: false })]);
+  if (rerender && ["home", "friends", "profile", "practice"].includes(state.view)) render();
+}
+
+function applyUser(user) {
+  if (!user) return;
+  state.user = {
+    id: user.id,
+    username: user.username || "Player",
+    email: user.email || "",
+    avatar: user.avatar || null,
+    rating: Number(user.rating) || 1200,
+    wins: Number(user.wins) || 0,
+    losses: Number(user.losses) || 0,
+    createdAt: Number(user.createdAt) || null,
+    preferences: { premove: user.preferences?.premove !== false, maxPremoves: 5 }
+  };
+}
+
+function authFeedback() {
+  if (state.authError) return `<div class="form-message error" role="alert">${escapeHTML(state.authError)}</div>`;
+  if (state.authInfo) return `<div class="form-message success" role="status">${escapeHTML(state.authInfo)}</div>`;
+  return "";
+}
+
+function cooldownSeconds(field) {
+  return Math.max(0, Math.ceil((Number(state[field]) - Date.now()) / 1000));
+}
+
+function startRecoveryCooldown(field, seconds = 60) {
+  state[field] = Date.now() + Math.max(1, Number(seconds) || 60) * 1000;
+  clearTimeout(recoveryCooldownTimer);
+  recoveryCooldownTimer = setTimeout(() => {
+    state[field] = 0;
+    if (state.view === "reset" || state.modal === "password") render();
+  }, Math.max(1, Number(seconds) || 60) * 1000 + 50);
+}
+
+function audioContext() {
+  if (!state.soundsEnabled) return null;
+  const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!AudioContext) return null;
+  if (!state.audioContext) state.audioContext = new AudioContext();
+  if (state.audioContext.state === "suspended") state.audioContext.resume().catch(() => {});
+  return state.audioContext;
+}
+
+function playSound(kind) {
+  const context = audioContext();
+  if (!context) return;
+  const notes = {
+    move: [[220, .045], [165, .055]],
+    capture: [[150, .055], [105, .08]],
+    check: [[330, .055], [440, .08]],
+    checkmate: [[440, .07], [330, .07], [220, .13]],
+    start: [[220, .06], [330, .07], [440, .1]],
+    end: [[330, .08], [247, .08], [196, .13]]
+  }[kind] || [[220, .06]];
+  let start = context.currentTime;
+  for (const [frequency, duration] of notes) {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(frequency, start);
+    gain.gain.setValueAtTime(.0001, start);
+    gain.gain.exponentialRampToValueAtTime(.075, start + .008);
+    gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start(start);
+    oscillator.stop(start + duration + .01);
+    start += duration * .72;
+  }
+}
+
+function playMoveSound(record) {
+  if (!record) return;
+  if (record.notation?.endsWith("#")) playSound("checkmate");
+  else if (record.notation?.endsWith("+")) playSound("check");
+  else if (record.capture) playSound("capture");
+  else playSound("move");
+}
+
+function updateSoundPreference(enabled) {
+  state.soundsEnabled = Boolean(enabled);
+  try { localStorage.setItem("boardcall:sounds", state.soundsEnabled ? "on" : "off"); } catch {}
+  if (state.soundsEnabled) playSound("move");
+}
+
 function setView(view) {
+  if (["game", "review"].includes(state.view) && view !== state.view) {
+    clearBoardDrawings({ disableMode: true });
+  }
+  if (state.view === "game" && view !== "game") {
+    cleanupCall({ notify: true });
+    disconnectRealtime({ reconnect: false });
+    if (state.setup.type === "practice" && practiceRuntime.worker) {
+      practiceRuntime.worker.terminate();
+      practiceRuntime.worker = null;
+      practiceRuntime.pending = null;
+      state.practice.thinking = false;
+    }
+  }
   state.view = view;
   state.modal = null;
   state.resultVisible = false;
+  state.authError = "";
+  state.authInfo = "";
+  if (view === "practice" && window.location.pathname !== "/practice") window.history.pushState({ view }, "", "/practice");
+  else if (view !== "practice" && ["/practice", "/classes"].includes(window.location.pathname)) window.history.pushState({ view }, "", "/");
+  else if (view !== "publicProfile" && profileUsernameFromPath()) window.history.pushState({ view }, "", "/");
   window.scrollTo({ top: 0, behavior: "smooth" });
   render();
+  if (state.user.id && ["home", "friends", "profile"].includes(view)) void refreshAccountData();
 }
 
 function authVisual() {
@@ -202,7 +492,7 @@ function welcomeView() {
         <div class="stat"><small>Active players</small><strong>2.1k</strong></div>
         <div class="stat"><small>Avg. rating</small><strong>1,284</strong></div>
       </div>
-      <p class="terms">By continuing, you agree to BoardCall's Terms and Privacy Policy.</p>
+      <p class="terms">By continuing, you agree to BoardCall's <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a>.</p>
     </div>
   </section></main>`;
 }
@@ -211,25 +501,155 @@ function signupView() {
   return `<main class="auth-page">${authVisual()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} Back</button>
     <form class="auth-card stack" id="signup-form">
+      ${authFeedback()}
       <div><div class="eyebrow">Start playing</div><h2>Create your account</h2><p class="lead">Just your email—no social login, no distractions.</p></div>
       <div class="field"><label for="signup-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
       <div class="field"><label for="signup-password">Create password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="signup-password" name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" minlength="8" required></div><span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
-      <label class="check-row"><input name="terms" type="checkbox" required> I agree to the Terms of Play and Privacy Policy</label>
-      <button class="btn btn-primary wide" type="submit">Continue ${icon("arrow",18)}</button>
+      <label class="check-row"><input name="terms" type="checkbox" aria-describedby="signup-agreement"><span id="signup-agreement" class="agreement-copy">I agree to the <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></span></label>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Creating account…" : `Continue ${icon("arrow",18)}`}</button>
       <p class="auth-foot">Already a member? <button class="link-button" type="button" data-view="login">Log in</button></p>
     </form>
   </section></main>`;
+}
+
+function legalHeader() {
+  return `<header class="legal-header"><div class="legal-header-inner"><a class="brand" href="/" data-route="welcome" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></a><a class="btn btn-light btn-sm legal-back" href="/" data-route="welcome">${icon("chevronLeft",16)} Back to BoardCall</a></div></header>`;
+}
+
+function policyList(items) {
+  return `<ul class="legal-list">${items.map(item => `<li>${item}</li>`).join("")}</ul>`;
+}
+
+function privacyPolicyView() {
+  const email = escapeHTML(state.privacyContactEmail || "privacy@boardcalls.com");
+  const emailLink = `<a href="mailto:${email}">${email}</a>`;
+  return `<div class="legal-page">
+    ${legalHeader()}
+    <main class="legal-main">
+      <section class="legal-hero">
+        <div class="eyebrow">Your privacy</div>
+        <h1>Privacy Policy</h1>
+        <p>How BoardCall collects, uses, and protects your information.</p>
+        <span class="legal-updated">Last updated: July 19, 2026</span>
+      </section>
+      <article class="legal-content">
+        <p>Welcome to <strong>BoardCall</strong>.</p>
+        <p>BoardCall is an online chess platform that allows users to create an account, play chess, communicate through chat, audio calls, optional video calls, add friends, view game history, and use chess learning features.</p>
+        <p>This Privacy Policy explains how BoardCall collects, uses, stores, and protects your personal information when you use our website or app.</p>
+        <p>By using BoardCall, you agree to the collection and use of information described in this Privacy Policy.</p>
+
+        <section class="legal-section"><h2>1. Who We Are</h2>
+          <p>BoardCall is the operator of the BoardCall website and app.</p>
+          <p><strong>Website:</strong> <a href="https://boardcalls.com/">https://boardcalls.com</a><br><strong>Contact email:</strong> ${emailLink}</p>
+        </section>
+
+        <section class="legal-section"><h2>2. Information We Collect</h2>
+          <p>We collect information that is necessary to create accounts, run online chess games, protect users, and improve the service.</p>
+          <h3>Account Information</h3><p>When you create an account, we may collect:</p>${policyList(["Email address","Password authentication data","Username","Account creation date","Login/session information"])}
+          <p>Passwords are never stored in plain text. BoardCall uses secure password hashing or the existing authentication provider.</p>
+          <h3>Profile Information</h3><p>If users choose to add profile details, we may collect:</p>${policyList(["Profile picture","Display name or username","Rating","Wins and losses","Match history","Friends list","Practice history or learning progress"])}
+          <h3>Chess Gameplay Information</h3><p>When users play chess, we may collect:</p>${policyList(["Moves played","Game result","Time controls","Match history","Rating changes","Game review data","Premove data","Draw offers","Resignations","Rematches"])}
+          <p>This is needed to run matches, prevent cheating, calculate ratings, and provide game review features.</p>
+          <h3>Communication Information</h3><p>BoardCall includes chat, audio call, and optional video call features. We may process:</p>${policyList(["Chat messages","Call connection status","Microphone/camera preference","Technical metadata needed to connect calls"])}
+          <p>If BoardCall uses real-time audio/video technology such as WebRTC, audio and video are transmitted only for the purpose of connecting players during a match.</p>
+          <p>BoardCall does not record or permanently store audio or video calls unless this is explicitly implemented and clearly disclosed to users.</p>
+          <h3>Technical Information</h3><p>When users access BoardCall, we may collect technical information such as:</p>${policyList(["IP address","Device type","Browser type","Operating system","Approximate location based on IP","Log data","Error reports","Security events","Performance data"])}
+          <p>This helps us keep the app secure, fix bugs, prevent abuse, and improve performance.</p>
+          <h3>Cookies and Local Storage</h3><p>BoardCall may use cookies or local storage to:</p>${policyList(["Keep users logged in","Remember login/session preferences","Store basic app settings","Improve security","Support analytics if enabled"])}
+          <p>If analytics or tracking tools are added later, this Privacy Policy will be updated and cookie consent will be added where required.</p>
+        </section>
+
+        <section class="legal-section"><h2>3. How We Use Your Information</h2><p>BoardCall uses personal information to:</p>${policyList(["Create and manage user accounts","Allow users to log in securely","Run online chess matches","Match players with opponents","Show usernames, ratings, profiles, and match history","Enable friends, chat, audio calls, and optional video calls","Provide chess game review and learning features","Prevent cheating, spam, fraud, and abuse","Improve app performance and reliability","Send account-related emails such as welcome messages and password reset/change codes","Provide customer support","Comply with legal obligations"])}</section>
+
+        <section class="legal-section"><h2>4. Legal Basis for Processing</h2><p>Where required by privacy law, BoardCall processes personal data based on one or more of the following legal bases:</p>${policyList(["<strong>Contract:</strong> to provide the BoardCall service to users","<strong>Consent:</strong> when users choose optional features or agree to certain processing","<strong>Legitimate interests:</strong> to secure the app, prevent abuse, improve performance, and operate the platform","<strong>Legal obligation:</strong> when we must comply with applicable laws"])}</section>
+
+        <section class="legal-section"><h2>5. Password Reset and Account Emails</h2><p>BoardCall may send emails for:</p>${policyList(["Welcome messages after account creation","Password reset","Password change confirmation","Security alerts","Important account notifications"])}<p>Welcome messages do not verify the account or block access. Password reset and change codes are used to protect user accounts, expire after a limited time, and should not be shared with anyone.</p></section>
+
+        <section class="legal-section"><h2>6. Sharing of Information</h2><p>BoardCall does not sell personal information.</p><p>We may share limited information with trusted service providers only when needed to operate the app, such as:</p>${policyList(["Hosting providers","Database providers","Authentication services","Email delivery providers","Storage providers for profile pictures","Real-time communication services","Security and monitoring tools"])}<p>These providers should only process data as needed to provide their services.</p><p>We may also share information if required by law, court order, or to protect the rights, safety, and security of BoardCall, our users, or others.</p></section>
+
+        <section class="legal-section"><h2>7. Public Information</h2><p>Some information may be visible to other users, including:</p>${policyList(["Username","Profile picture","Rating","Online/offline status","Match results","Public game-related information","Chat messages sent during a match","Friend status where applicable"])}<p>Users should not share private or sensitive information in usernames, profile pictures, or chat.</p></section>
+
+        <section class="legal-section"><h2>8. Data Retention</h2><p>BoardCall keeps personal information only as long as needed for the purposes described in this Privacy Policy.</p><p>Examples:</p>${policyList(["Account information is kept while the account exists.","Match history may be kept to maintain ratings, game review, and fair-play records.","Security logs may be kept for a limited time to prevent abuse.","Password reset and change codes expire quickly and are deleted or invalidated after use."])}<p>If a user deletes their account, BoardCall should delete or anonymize personal data unless it must be kept for legal, security, fraud prevention, or legitimate operational reasons.</p></section>
+
+        <section class="legal-section"><h2>9. User Rights</h2><p>Depending on where the user lives, users may have rights over their personal data, including the right to:</p>${policyList(["Access their personal data","Correct inaccurate data","Delete their data","Restrict certain processing","Object to certain processing","Request a copy of their data","Withdraw consent where processing is based on consent"])}<p>Users can contact BoardCall at ${emailLink} to request help with privacy rights.</p></section>
+
+        <section class="legal-section"><h2>10. Account Deletion</h2><p>BoardCall will add or maintain an account deletion option where possible.</p><p>Users can request account deletion from settings or by contacting ${emailLink}.</p><p>When deleting an account:</p>${policyList(["Remove or anonymize personal profile data","Remove profile picture where possible","Keep only information legally or technically necessary","Do not break historical game integrity if old games need anonymous records"])}</section>
+
+        <section class="legal-section"><h2>11. Security</h2><p>BoardCall uses reasonable technical and organizational measures to protect user information.</p><p>Security measures include:</p>${policyList(["Secure authentication","Password hashing or secure auth provider","HTTPS","Server-side validation","Secure password recovery","Rate limiting for sensitive actions","Protection against unauthorized access","Safe file upload validation for profile pictures","Secure storage of API keys and environment variables"])}<p>No online service can guarantee 100% security, but BoardCall takes user protection seriously.</p></section>
+
+        <section class="legal-section"><h2>12. Children and Age Requirements</h2><p>BoardCall is intended for users who are old enough to use online services under the laws of their country.</p><p>If BoardCall allows younger users, proper parental consent and child privacy protections will be added where required by law.</p><p>BoardCall does not knowingly collect personal information from children where it is not legally allowed.</p></section>
+
+        <section class="legal-section"><h2>13. International Users</h2><p>BoardCall may be used by players in different countries.</p><p>User information may be processed or stored in countries where BoardCall or its service providers operate.</p><p>When required, BoardCall will use appropriate safeguards for international data transfers.</p></section>
+
+        <section class="legal-section"><h2>14. Changes to This Privacy Policy</h2><p>BoardCall may update this Privacy Policy from time to time.</p><p>When changes are made:</p>${policyList(["Update the “Last updated” date","Notify users if the changes are important","Keep the latest version available at <code>/privacy-policy</code>"])}</section>
+
+        <section class="legal-section"><h2>15. Contact</h2><p><strong>BoardCall Privacy Team</strong><br>Email: ${emailLink}<br>Website: <a href="https://boardcalls.com/">https://boardcalls.com</a></p></section>
+      </article>
+    </main>
+    <footer class="legal-footer"><span>© 2026 BoardCall</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></footer>
+  </div>`;
+}
+
+function termsOfPlayView() {
+  return `<div class="legal-page">
+    ${legalHeader()}
+    <main class="legal-main">
+      <section class="legal-hero"><div class="eyebrow">Playing together</div><h1>Terms of Play</h1><p>The rules and responsibilities for using BoardCall.</p><span class="legal-updated">Last updated: July 19, 2026</span></section>
+      <article class="legal-content legal-content-short"><p><strong>BoardCall Terms of Play will explain the rules for using the platform, fair play, accounts, chess games, communication features, and user responsibilities.</strong></p><p>A complete version will be published here. Until then, use BoardCall respectfully, play fairly, and protect your account information.</p><a class="inline-legal-link" href="/privacy-policy" data-route="privacyPolicy">Read the Privacy Policy ${icon("arrow",16)}</a></article>
+    </main>
+    <footer class="legal-footer"><span>© 2026 BoardCall</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></footer>
+  </div>`;
 }
 
 function loginView() {
   return `<main class="auth-page">${authVisual()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} Back</button>
     <form class="auth-card stack" id="login-form">
+      ${authFeedback()}
       <div><div class="eyebrow">Welcome back</div><h2>Ready for your next game?</h2><p class="lead">Log in with the email you used to create your account.</p></div>
       <div class="field"><label for="login-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
       <div class="field"><div class="row between"><label for="login-password">Password</label><button class="link-button" type="button" data-action="forgot">Forgot password?</button></div><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" required></div></div>
-      <button class="btn btn-primary wide" type="submit">Log in ${icon("arrow",18)}</button>
+      <label class="check-row"><input name="remember" type="checkbox"> Remember me on this device</label>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Logging in…" : `Log in ${icon("arrow",18)}`}</button>
       <p class="auth-foot">New to BoardCall? <button class="link-button" type="button" data-view="signup">Create an account</button></p>
+    </form>
+  </section></main>`;
+}
+
+function forgotPasswordView() {
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="login">${icon("chevronLeft",16)} Back</button>
+    <form class="auth-card stack" id="forgot-form">
+      <div><div class="eyebrow">Account recovery</div><h2>Reset your password</h2><p class="lead">We’ll email a secure 4-digit code if an account uses this address.</p></div>
+      ${authFeedback()}
+      <div class="field"><label for="forgot-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="forgot-email" name="email" type="email" autocomplete="email" value="${escapeHTML(state.passwordResetEmail)}" required></div></div>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Sending…" : "Send reset code"}</button>
+    </form>
+  </section></main>`;
+}
+
+function resetPasswordView() {
+  if (state.passwordResetStep === "success") return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <section class="auth-card stack recovery-success"><span class="recovery-success-icon">${icon("check",28)}</span><div><div class="eyebrow">Password updated</div><h2>You’re ready to play</h2><p class="lead">Your BoardCall password was updated successfully. Log in with your new password.</p></div><button class="btn btn-primary wide" data-view="login">Back to login ${icon("arrow",18)}</button></section>
+  </section></main>`;
+  if (state.passwordResetStep === "password") return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} Start over</button>
+    <form class="auth-card stack" id="reset-password-form">
+      <div><div class="eyebrow">Code confirmed</div><h2>Create a new password</h2><p class="lead">Use at least 8 characters. Your other signed-in sessions will be ended for security.</p></div>
+      ${authFeedback()}
+      <div class="field"><label for="reset-password">New password</label><div class="input-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="reset-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div></div>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Updating…" : "Set new password"}</button>
+    </form>
+  </section></main>`;
+  const resetCooldown = cooldownSeconds("passwordResetCooldownUntil");
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} Back</button>
+    <form class="auth-card stack" id="reset-code-form">
+      <div><div class="eyebrow">Check your email</div><h2>Enter your 4-digit code</h2><p class="lead">Enter the password reset code sent to ${escapeHTML(state.passwordResetEmail)}. It expires in 10 minutes.</p></div>
+      ${authFeedback()}
+      <div class="field"><label for="reset-code">Password reset code</label><input id="reset-code" name="code" class="code-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required></div>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Checking…" : "Continue"}</button>
+      <div class="recovery-actions"><span>Didn’t receive it?</span><button class="link-button" type="button" data-action="resend-reset-code" ${resetCooldown ? "disabled" : ""}>${resetCooldown ? `Resend in ${resetCooldown}s` : "Resend Code"}</button></div>
     </form>
   </section></main>`;
 }
@@ -271,21 +691,21 @@ function usernameView() {
 
 const navItems = [
   ["home", "home", "Home"], ["gameSetup", "play", "Play"], ["friends", "users", "Friends"],
-  ["classes", "book", "Classes"], ["profile", "user", "Profile"], ["settings", "settings", "Settings"]
+  ["practice", "book", "Practice"], ["profile", "user", "Profile"], ["settings", "settings", "Settings"]
 ];
 
 function pageMeta() {
   const data = {
     home: [`Good afternoon, ${state.user.username}`, "Ready to make your next move?"], gameSetup: ["Find a game", "Choose your pace and how you connect"],
-    game: ["Live match", "Ranked rapid · Fair-play monitored"], review: ["Game review", "Replay the game and learn from every move"],
-    friends: ["Friends", "Find players and start a private game"], classes: ["Chess classes", "Build your skills one clear lesson at a time"],
-    profile: [state.user.username, "Your rating, results, and progress"], settings: ["Settings", "Manage your BoardCall experience"]
+    game: state.setup.type === "practice" ? ["Practice game", `${state.practice.bot?.name || "BoardCall Bot"} · No rating impact`] : ["Live match", "Ranked rapid · Fair-play monitored"], review: ["Game review", "Replay the game and learn from every move"],
+    friends: ["Friends", "Find players and start a private game"], practice: ["BoardCall Practice", "Train against bots, improve your skills, and review your games."],
+    profile: [state.user.username, "Your rating, results, and progress"], publicProfile: [state.publicProfile?.username || "Player profile", "Public BoardCall player profile"], settings: ["Settings", "Manage your BoardCall experience"]
   };
   return data[state.view] || ["BoardCall", "Play. Talk. Improve."];
 }
 
 function activeNav(view) {
-  if (["game", "review"].includes(state.view)) return view === "gameSetup";
+  if (["game", "review"].includes(state.view)) return view === (state.setup.type === "practice" ? "practice" : "gameSetup");
   return state.view === view;
 }
 
@@ -298,19 +718,22 @@ function shell(content) {
       <div class="nav-spacer"></div>
       <div class="sidebar-rating"><small>Rapid rating</small><strong>${state.user.rating.toLocaleString()}</strong><div class="rating-progress"><span></span></div><small>32 pts to Silver II</small></div>
     </aside>
-    <header class="app-topbar"><div class="page-title"><h1>${escapeHTML(title)}</h1><p>${escapeHTML(subtitle)}</p></div><div class="top-actions"><span class="online-dot" title="Online"></span><button class="btn btn-light btn-icon" data-action="notifications" aria-label="Notifications">${icon("bell",18)}</button><button class="btn btn-light btn-sm desktop-only" data-view="profile">${avatar(state.user.username)} <span>${escapeHTML(state.user.username)}</span></button></div></header>
+    <header class="app-topbar"><div class="page-title"><h1>${escapeHTML(title)}</h1><p>${escapeHTML(subtitle)}</p></div><div class="top-actions"><span class="online-dot" title="Online"></span><button class="btn btn-light btn-icon notification-bell" data-action="notifications" aria-label="Notifications">${icon("bell",18)}${state.unreadNotifications ? `<span>${Math.min(99,state.unreadNotifications)}</span>` : ""}</button><button class="btn btn-light btn-sm desktop-only" data-view="profile">${avatar(state.user.username)} <span>${escapeHTML(state.user.username)}</span></button></div></header>
     <main class="content ${state.view === "game" ? "game-content" : ""}">${content}</main>
     <nav class="mobile-nav" aria-label="Mobile navigation">${navItems.slice(0,5).map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span></button>`).join("")}</nav>
   </div>${state.modal ? modalView() : ""}${state.resultVisible ? resultOverlay() : ""}`;
 }
 
-const friends = [
-  { name: "Mateo_K", rating: 1312, online: true, note: "In lobby" },
-  { name: "NoraKnight", rating: 1244, online: true, note: "Playing blitz" },
-  { name: "sam_rooks", rating: 1189, online: false, note: "2h ago" }
-];
-
 function homeView() {
+  const onlineFriends = state.friends.filter(friend => friend.online);
+  const finishedGames = state.user.wins + state.user.losses;
+  const winRate = finishedGames ? Math.round((state.user.wins / finishedGames) * 100) : 0;
+  const friendSummary = state.friends.length
+    ? `${state.friends.length} added · ${onlineFriends.length} online`
+    : "0 friends added";
+  const friendRows = onlineFriends.length
+    ? onlineFriends.slice(0, 2).map(friend => `<div class="friend-row">${profileAvatar(friend.username, "", friend.avatar)}<span class="status online"></span><div class="grow">${profileName(friend.username)}<div class="muted" style="font-size:10px">${friend.rating} · Online</div></div><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">View</button></div>`).join("")
+    : `<div class="empty-state" style="padding:22px 10px">${icon("users",28)}<h3 style="margin:10px 0 4px;color:var(--ink)">${state.friends.length ? "No friends online" : "Your friend list is empty"}</h3><p>${state.friends.length ? "Your added friends are offline right now." : "Add a registered player by username to see them here."}</p><button class="btn btn-light btn-sm" data-view="friends">${state.friends.length ? "View friends" : "Add a friend"}</button></div>`;
   return shell(`<section class="home-hero">
     <div class="home-hero-copy"><div class="eyebrow" style="color:#5ee2af">Your board is ready</div><h2>Every great game starts with a call.</h2><p>Match with a player near your rating, choose chat or call mode, and make the first move.</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} Play online</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} Play with a friend</button></div></div>${miniBoard()}
   </section>
@@ -320,16 +743,14 @@ function homeView() {
         <button class="play-mode" data-action="quick-match"><span class="play-mode-icon">${icon("globe",22)}</span><h3>Play online</h3><p>Ranked matchmaking near your level</p></button>
         <button class="play-mode" data-action="friend-setup"><span class="play-mode-icon">${icon("users",22)}</span><h3>Play with a friend</h3><p>Send an invite or private link</p></button>
       </div></section>
-      <section class="card card-pad"><div class="section-head"><div><h3>Recent games</h3><p class="muted">Your latest rated matches</p></div><button class="link-button" data-view="profile">See all</button></div>
-        ${[
-          ["TheoB", "Won", "+11", "24 moves · 8m ago"], ["endgame_em", "Lost", "−8", "41 moves · Yesterday"], ["AvaCastle", "Won", "+9", "32 moves · 2d ago"]
-        ].map(([name,result,change,note]) => `<div class="match-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:11px">${note}</div></div><span class="badge ${result === "Lost" ? "red" : ""}">${result}</span><strong class="${result === "Lost" ? "negative" : "positive"}" style="font-size:12px">${change}</strong><button class="btn btn-ghost btn-icon" data-action="demo-review" aria-label="Review game">${icon("barChart",17)}</button></div>`).join("")}
+      <section class="card card-pad"><div class="section-head"><div><h3>Recent games</h3><p class="muted">Games completed on your account</p></div><button class="link-button" data-view="profile">See all</button></div>
+        ${gameHistoryRows(state.recentGames.slice(0, 3), { compact: true })}
       </section>
     </div>
     <aside class="stack">
-      <section class="card card-pad"><div class="section-head"><div><h3>Your week</h3><p class="muted">Up 46 rating points</p></div><span class="badge">On form</span></div><div class="stats-row"><div class="stat"><small>Rating</small><strong>${state.user.rating}</strong></div><div class="stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="stat"><small>Win rate</small><strong>61%</strong></div></div></section>
-      <section class="card daily-lesson"><div class="lesson-art">${icon("play",32)}</div><div class="card-pad"><span class="badge orange">6 min lesson</span><h3 style="margin:12px 0 5px">Spot the fork</h3><p class="muted" style="font-size:12px">Learn how knights create two threats at once.</p><button class="btn btn-dark wide btn-sm" data-view="classes">Start lesson</button></div></section>
-      <section class="card card-pad"><div class="section-head"><div><h3>Friends online</h3><p class="muted">2 ready to play</p></div><button class="link-button" data-view="friends">View all</button></div>${friends.slice(0,2).map(friend => `<div class="friend-row">${avatar(friend.name)}<span class="status online"></span><div class="grow"><strong>${friend.name}</strong><div class="muted" style="font-size:10px">${friend.rating} · ${friend.note}</div></div><button class="btn btn-light btn-sm" data-action="invite" data-name="${friend.name}">Invite</button></div>`).join("")}</section>
+      <section class="card card-pad"><div class="section-head"><div><h3>Your record</h3><p class="muted">Based on saved completed games</p></div><span class="badge">${state.recentGames.length} saved</span></div><div class="stats-row"><div class="stat"><small>Rating</small><strong>${state.user.rating}</strong></div><div class="stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="stat"><small>Win rate</small><strong>${winRate}%</strong></div></div></section>
+      <section class="card daily-lesson"><div class="lesson-art">${icon("play",32)}</div><div class="card-pad"><span class="badge orange">Practice</span><h3 style="margin:12px 0 5px">Train against a bot</h3><p class="muted" style="font-size:12px">Choose a real engine difficulty and review the game afterward.</p><button class="btn btn-dark wide btn-sm" data-view="practice">Open Practice</button></div></section>
+      <section class="card card-pad"><div class="section-head"><div><h3>Friends</h3><p class="muted">${friendSummary}</p></div><button class="link-button" data-view="friends">View all</button></div>${friendRows}</section>
     </aside>
   </div>`);
 }
@@ -359,19 +780,19 @@ function setupView() {
       <div class="summary-line"><span>Time</span><strong>${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes} minutes</strong></div>
       <div class="summary-line"><span>Color</span><strong>Assigned randomly</strong></div>
       <div class="privacy-note">${icon("shield",17)}<span>${state.setup.mode === "call" ? "Your camera starts off. You choose when to turn it on." : "Chat is moderated to keep games respectful."}</span></div>
-      <button class="btn btn-primary wide" data-action="start-match">${state.setup.type === "online" ? `${icon("search",18)} Find my opponent` : `${icon("link",18)} Create private game`}</button>
+      <button class="btn btn-primary wide" data-action="start-match" ${state.setup.type === "online" ? "" : "disabled"}>${state.setup.type === "online" ? `${icon("search",18)} Find a real player` : `${icon("link",18)} Private invites coming soon`}</button>
       <button class="btn btn-ghost wide btn-sm" data-view="home">Cancel</button>
     </aside>
   </div>${state.matchmaking ? matchmakingOverlay() : ""}`);
 }
 
 function matchmakingOverlay() {
-  const friend = state.setup.type === "friend";
   return `<div class="matchmaking"><div class="matchmaking-card">
-    <div class="radar">${icon(friend ? "link" : "search",34)}</div>
-    <h2>${friend ? "Private game created" : state.matchmakingStep ? "Opponent found!" : "Finding your match…"}</h2>
-    <p class="muted">${friend ? "Your invite is ready. For this prototype, we'll connect a demo opponent." : state.matchmakingStep ? "AlexRook · 1,274 · Great connection" : `Searching for a ${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes}-minute player near your rating.`}</p>
-    ${state.matchmakingStep ? `<div class="badge" style="margin:5px auto 15px">${icon("shield",13)} Fair-play verified</div>` : `<div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">Usually under 10 seconds</small></div>`}
+    <div class="radar">${icon("search",34)}</div>
+    <div class="matchmaking-avatars">${avatar(state.user.username, "lg")}${avatar("Registered player", "lg dark", null)}</div>
+    <h2>Waiting for a real player…</h2>
+    <p class="muted">Searching for a signed-in BoardCall member who chose the same ${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes}-minute game.</p>
+    <div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">No computer opponent will be added</small></div>
     <button class="btn btn-ghost btn-sm" data-action="cancel-match">Cancel</button>
   </div></div>`;
 }
@@ -383,18 +804,32 @@ function formatClock(total) {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-function opponent() { return { username: "AlexRook", rating: 1274 }; }
+function visibleClock(color) {
+  if (!state.game) return 0;
+  if (state.game.status !== "active" || state.game.turn !== color || !state.clockSync?.turnDeadlineAt) {
+    return state.game.clocks[color];
+  }
+  const serverNow = Date.now() + state.clockSync.offsetMs;
+  return Math.max(0, (state.clockSync.turnDeadlineAt - serverNow) / 1000);
+}
+
+function opponent() { return state.opponent || { username: "Opponent", avatar: null, rating: "—" }; }
 
 function playerRow(color, isOpponent = false) {
   const data = isOpponent ? opponent() : state.user;
   const game = state.game;
   const active = game?.turn === color && game.status === "active";
   const caps = capturedPieces(game.history)[color];
-  return `<div class="card player-card">
-    ${avatar(data.username, isOpponent ? "dark" : "")}
-    <div class="player-meta"><strong>${escapeHTML(data.username)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
-    <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${formatClock(game.clocks[color])}</time>
+  return `<div class="card player-card" data-player-color="${color}">
+    ${isOpponent && state.setup.type !== "practice" ? profileAvatar(data.username, "dark", data.avatar) : avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
+    <div class="player-meta"><strong>${isOpponent && state.setup.type !== "practice" ? profileName(data.username) : escapeHTML(data.username)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${state.setup.type === "practice" && state.practice.noTimer ? "∞" : formatClock(visibleClock(color))}</time>
   </div>`;
+}
+
+function boardDrawingButtonsHTML() {
+  const count = state.boardDrawings.length;
+  return `<button class="btn ${state.boardDrawMode ? "btn-primary" : "btn-light"} btn-sm draw-mode-toggle" data-action="toggle-draw-mode" aria-pressed="${state.boardDrawMode}" title="Draw arrows and circles">${icon("edit",14)} Draw</button><button class="btn btn-light btn-sm clear-drawings" data-action="clear-drawings" ${count ? "" : "hidden"}>Clear drawings${count ? ` (${count})` : ""}</button>`;
 }
 
 function boardHTML(board, {
@@ -402,10 +837,11 @@ function boardHTML(board, {
   orientation = state.boardOrientation,
   review = false,
   interactionAttr = "data-square",
-  selection = state.selected,
-  legalMoves = state.legal,
+  selection = state.game?.turn === state.playerColor ? state.selected : state.premoveSelection,
+  legalMoves = state.game?.turn === state.playerColor ? state.legal : state.premoveLegal,
   gameContext = state.game,
-  highlightMove = null
+  highlightMove = null,
+  reviewMarker = null
 } = {}) {
   const rowOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
   const colOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
@@ -416,16 +852,159 @@ function boardHTML(board, {
     const piece = board[row][col];
     const isDark = (row + col) % 2 === 1;
     const selected = !review && selection?.row === row && selection?.col === col;
-    const legal = !review && legalMoves.find(move => move.to.row === row && move.to.col === col);
+    const legal = !review && legalMoves.find(move => move.to.row === row && move.to.col === col)
+      && (state.setup.type !== "practice" || state.practice.setup.showLegal);
     const last = markedMove && ((markedMove.from.row === row && markedMove.from.col === col) || (markedMove.to.row === row && markedMove.to.col === col));
+    const premoveFromIndex = !review ? state.premoves.findIndex(move => move.from.row === row && move.from.col === col) : -1;
+    const premoveToIndex = !review ? state.premoves.findIndex(move => move.to.row === row && move.to.col === col) : -1;
+    const premoveFrom = premoveFromIndex >= 0;
+    const premoveTo = premoveToIndex >= 0;
     const inCheck = currentCheck && piece?.type === "k" && piece.color === currentCheck;
     const rankCoord = displayCol === 0 ? `<span class="coord rank">${8 - row}</span>` : "";
     const fileCoord = displayRow === 7 ? `<span class="coord file">${files[col]}</span>` : "";
-    html += `<button class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""}" ${interactive ? `${interactionAttr}="${row},${col}"` : "disabled"} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
-      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}
+    const marker = reviewMarker?.to?.row === row && reviewMarker?.to?.col === col ? qualityMarkerHTML(reviewMarker.label, true) : "";
+    html += `<button type="button" class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""} ${premoveFrom ? "premove-from" : ""} ${premoveTo ? "premove-to" : ""}" data-board-square="${row},${col}" ${interactive ? `${interactionAttr}="${row},${col}"` : 'tabindex="-1" aria-disabled="true"'} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
+      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""} ${state.game?.turn !== state.playerColor ? "premove-dot" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"} ${last && markedMove?.to.row === row && markedMove?.to.col === col ? "just-moved" : ""}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}${premoveTo ? `<span class="premove-number">${premoveToIndex + 1}</span>` : ""}${marker}
     </button>`;
   }));
-  return `<div class="chess-board">${html}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
+  return `<div class="chess-board ${state.boardDrawMode ? "draw-mode" : ""}">${html}${boardDrawingOverlayHTML(state.boardDrawings, orientation)}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
+}
+
+function drawingSquareFromElement(element) {
+  const square = element?.closest?.("[data-board-square]");
+  if (!square) return null;
+  const [row, col] = String(square.dataset.boardSquare || "").split(",").map(Number);
+  if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
+  return { row, col };
+}
+
+function drawingSquareAtPoint(x, y) {
+  return drawingSquareFromElement(document.elementFromPoint(x, y));
+}
+
+function renderBoardDrawingLayer(preview = null) {
+  const current = document.querySelector(".board-drawing-layer");
+  if (!current) return;
+  const replacement = elementFromHTML(boardDrawingOverlayHTML(state.boardDrawings, state.boardOrientation, preview), ".board-drawing-layer");
+  if (replacement) current.replaceWith(replacement);
+}
+
+function syncBoardDrawingControls() {
+  const count = state.boardDrawings.length;
+  document.querySelectorAll('[data-action="clear-drawings"]').forEach(button => {
+    button.hidden = count === 0;
+    button.textContent = count ? `Clear drawings (${count})` : "Clear drawings";
+  });
+  document.querySelectorAll('[data-action="toggle-draw-mode"]').forEach(button => {
+    button.setAttribute("aria-pressed", String(state.boardDrawMode));
+    button.classList.toggle("btn-primary", state.boardDrawMode);
+    button.classList.toggle("btn-light", !state.boardDrawMode);
+  });
+  document.querySelector(".chess-board")?.classList.toggle("draw-mode", state.boardDrawMode);
+}
+
+function resetDrawingGesture({ refresh = true } = {}) {
+  if (drawingRuntime.timer) clearTimeout(drawingRuntime.timer);
+  drawingRuntime.timer = null;
+  if (drawingRuntime.pointerId !== null && drawingRuntime.board?.hasPointerCapture?.(drawingRuntime.pointerId)) {
+    try { drawingRuntime.board.releasePointerCapture(drawingRuntime.pointerId); } catch {}
+  }
+  drawingRuntime.board?.classList.remove("drawing-active");
+  drawingRuntime.pointerId = null;
+  drawingRuntime.pointerType = null;
+  drawingRuntime.from = null;
+  drawingRuntime.to = null;
+  drawingRuntime.board = null;
+  drawingRuntime.active = false;
+  drawingRuntime.cancelled = false;
+  if (refresh) renderBoardDrawingLayer();
+}
+
+function clearBoardDrawings({ disableMode = false, refresh = true } = {}) {
+  state.boardDrawings = [];
+  if (disableMode) state.boardDrawMode = false;
+  resetDrawingGesture({ refresh: false });
+  if (refresh) {
+    renderBoardDrawingLayer();
+    syncBoardDrawingControls();
+  }
+}
+
+function activateBoardDrawing() {
+  if (drawingRuntime.pointerId === null || drawingRuntime.cancelled) return;
+  drawingRuntime.active = true;
+  drawingRuntime.to = drawingSquareAtPoint(drawingRuntime.lastX, drawingRuntime.lastY) || drawingRuntime.from;
+  drawingRuntime.board?.classList.add("drawing-active");
+  renderBoardDrawingLayer({ from: drawingRuntime.from, to: drawingRuntime.to, color: BOARD_DRAWING_COLOR });
+}
+
+function beginBoardDrawing(event) {
+  if (!["game", "review"].includes(state.view) || !state.game || drawingRuntime.pointerId !== null) return;
+  const from = drawingSquareFromElement(event.target);
+  if (!from) return;
+  const rightMouse = event.pointerType === "mouse" && event.button === 2;
+  const drawModePress = state.boardDrawMode && event.button === 0;
+  if (!rightMouse && !drawModePress) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  drawingRuntime.pointerId = event.pointerId;
+  drawingRuntime.pointerType = event.pointerType || "mouse";
+  drawingRuntime.from = from;
+  drawingRuntime.to = from;
+  drawingRuntime.board = event.target.closest(".chess-board");
+  drawingRuntime.startX = event.clientX;
+  drawingRuntime.startY = event.clientY;
+  drawingRuntime.lastX = event.clientX;
+  drawingRuntime.lastY = event.clientY;
+  drawingRuntime.active = false;
+  drawingRuntime.cancelled = false;
+  drawingRuntime.suppressClickUntil = Date.now() + (drawingRuntime.pointerType === "mouse" ? 0 : 550);
+  try { drawingRuntime.board?.setPointerCapture?.(event.pointerId); } catch {}
+  if (rightMouse) activateBoardDrawing();
+  else drawingRuntime.timer = setTimeout(activateBoardDrawing, BOARD_DRAWING_LONG_PRESS_MS);
+}
+
+function moveBoardDrawing(event) {
+  if (event.pointerId !== drawingRuntime.pointerId) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  drawingRuntime.lastX = event.clientX;
+  drawingRuntime.lastY = event.clientY;
+  if (!drawingRuntime.active) {
+    if (Math.hypot(event.clientX - drawingRuntime.startX, event.clientY - drawingRuntime.startY) > 12) {
+      drawingRuntime.cancelled = true;
+      if (drawingRuntime.timer) clearTimeout(drawingRuntime.timer);
+      drawingRuntime.timer = null;
+    }
+    return;
+  }
+  const target = drawingSquareAtPoint(event.clientX, event.clientY);
+  if (!target || (drawingRuntime.to?.row === target.row && drawingRuntime.to?.col === target.col)) return;
+  drawingRuntime.to = target;
+  renderBoardDrawingLayer({ from: drawingRuntime.from, to: target, color: BOARD_DRAWING_COLOR });
+}
+
+function finishBoardDrawing(event) {
+  if (event.pointerId !== drawingRuntime.pointerId) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const active = drawingRuntime.active;
+  const pointerType = drawingRuntime.pointerType;
+  const from = drawingRuntime.from;
+  const to = drawingSquareAtPoint(event.clientX, event.clientY) || drawingRuntime.to || from;
+  drawingRuntime.suppressClickUntil = Date.now() + (pointerType === "mouse" ? 0 : 550);
+  resetDrawingGesture({ refresh: false });
+  if (active && from && to) state.boardDrawings = toggleBoardDrawing(state.boardDrawings, from, to, BOARD_DRAWING_COLOR);
+  renderBoardDrawingLayer();
+  syncBoardDrawingControls();
+}
+
+function cancelBoardDrawing(event) {
+  if (event.pointerId !== drawingRuntime.pointerId) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  drawingRuntime.suppressClickUntil = Date.now() + (drawingRuntime.pointerType === "mouse" ? 0 : 550);
+  resetDrawingGesture();
 }
 
 function promotionSelectorHTML() {
@@ -445,20 +1024,43 @@ function moveHistoryHTML() {
 }
 
 function chatHTML() {
-  return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div>`).join("")}</div>
+  return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message-row ${message.mine ? "mine" : ""}">${message.mine ? avatar(state.user.username, "chat-avatar", state.user.avatar) : profileAvatar(opponent().username, "chat-avatar", opponent().avatar)}<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div></div>`).join("")}</div>
   <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder="Write a respectful message…" aria-label="Chat message"><button class="btn btn-primary" aria-label="Send">${icon("send",16)}</button></form>`;
 }
 
 function callHTML() {
+  const statusLabel = {
+    idle: "Call unavailable",
+    connecting: "Connecting…",
+    connected: "Connected",
+    reconnecting: "Reconnecting…",
+    unavailable: "Call unavailable"
+  }[state.call.status] || "Call unavailable";
+  const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
   return `<div class="panel-body"><div class="call-view">
-    <div class="video-tile">${avatar(opponent().username,"dark")}<span class="video-label">${opponent().username} · camera off</span></div>
-    <div class="video-tile you">${state.call.camera ? `<div style="font-size:11px;text-align:center">${icon("video",28)}<br>Your video preview</div>` : avatar(state.user.username)}<span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
-    <div class="call-controls"><button class="btn btn-icon ${state.call.mic ? "btn-dark" : "off"}" data-action="toggle-mic" aria-label="Toggle microphone">${icon(state.call.mic ? "mic" : "micOff",18)}</button><button class="btn btn-icon ${state.call.camera ? "btn-dark" : "off"}" data-action="toggle-camera" aria-label="Toggle camera">${icon(state.call.camera ? "video" : "videoOff",18)}</button><button class="btn btn-icon btn-light" data-action="report" aria-label="Safety options">${icon("shield",18)}</button></div>
-    <div class="privacy-note">${icon("shield",16)} <span>Audio and video controls remain private to you. Safety tools are always available.</span></div>
+    <div class="call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for your opponent’s call</small>"}</div>
+    <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
+    <div class="video-tile you ${state.call.camera ? "has-video" : ""}"><video id="local-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
+    ${state.call.needsPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to hear your opponent</button>` : ""}
+    ${state.call.error ? `<div class="call-error" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
+    ${state.call.endedByUser ? `<button class="btn btn-primary wide btn-sm" data-action="rejoin-call">Rejoin call</button>` : `<div class="call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",18)}<small>${state.call.mic ? "Mic On" : "Mic Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.camera}">${icon(state.call.camera ? "video" : "videoOff",18)}<small>${state.call.camera ? "Camera On" : "Camera Off"}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",18)}<small>Leave Call</small></button></div>`}
+    <div class="privacy-note">${icon("shield",16)} <span>Media is peer-to-peer and is not recorded or stored by BoardCall.</span></div>
   </div></div>`;
 }
 
+function connectionIndicatorHTML() {
+  let label = "Reconnecting";
+  let quality = "reconnecting";
+  if (state.realtime.status === "connected") {
+    const unstable = Number.isFinite(state.realtime.latency) && state.realtime.latency > 500;
+    label = unstable ? "Unstable" : "Good";
+    quality = unstable ? "unstable" : "good";
+  }
+  return `<span class="connection-quality ${quality}" title="Game connection: ${label}"><span></span>${label}</span>`;
+}
+
 function gamePanelHTML() {
+  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} Moves</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} Coach hints are enabled. Review highlights appear after the game.</div>` : ""}</div></section>`;
   const commLabel = state.setup.mode === "call" ? "Call" : "Chat";
   return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab ${state.gamePanel === "moves" ? "active" : ""}" data-game-panel="moves">${icon("clock",14)} Moves</button><button class="panel-tab ${state.gamePanel === "comm" ? "active" : ""}" data-game-panel="comm">${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${commLabel}</button></div>
     ${state.gamePanel === "moves" ? `<div class="panel-body">${moveHistoryHTML()}</div>` : (state.setup.mode === "call" ? callHTML() : chatHTML())}
@@ -470,7 +1072,14 @@ function gameStatusText() {
   if (state.game.status !== "active") return "Game complete";
   const check = isInCheck(state.game.board, state.game.turn);
   if (check) return `${state.game.turn === state.playerColor ? "Your king" : "Opponent's king"} is in check`;
+  if (state.premoves.length) return `${state.premoves.length} premove${state.premoves.length === 1 ? "" : "s"} queued`;
   return state.game.turn === state.playerColor ? "Your turn — take your time" : `${opponent().username} is thinking…`;
+}
+
+function turnBannerContentHTML() {
+  if (state.setup.type === "practice") return `<span><strong>${state.practice.thinking ? `${escapeHTML(opponent().username)} is thinking…` : gameStatusText()}</strong></span><span class="game-live-states"><span class="connection-quality good"><span></span>Practice</span>${icon("sparkles",14)} ${escapeHTML(state.practice.bot?.level || "Bot")}</span>`;
+  const callLabel = { connecting: "Connecting…", connected: "Connected", reconnecting: "Reconnecting…", unavailable: "Call unavailable", idle: "Call unavailable" }[state.call.status];
+  return `<span><strong>${gameStatusText()}</strong></span><span class="game-live-states">${connectionIndicatorHTML()}${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${state.setup.mode === "call" ? callLabel : "Chat only"}</span>`;
 }
 
 function gameView() {
@@ -479,13 +1088,55 @@ function gameView() {
   return shell(`<div class="game-layout">
     <aside class="game-info">
       ${playerRow(otherColor, true)}
-      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">Match</strong><span class="badge">${state.setup.type === "online" ? "Rated" : "Private"}</span></div><div class="summary-line"><span>Mode</span><strong>${state.setup.mode === "call" ? "Voice + optional video" : "Text chat"}</strong></div><div class="summary-line"><span>Color</span><strong>You play ${state.playerColor === "w" ? "White" : "Black"}</strong></div><button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} Safety tools</button></div>
+      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">Match</strong><span class="badge">${state.setup.type === "online" ? "Rated" : state.setup.type === "practice" ? "Practice" : "Private"}</span></div><div class="summary-line"><span>Mode</span><strong>${state.setup.type === "practice" ? `${escapeHTML(state.practice.bot?.level || "Bot")} training` : state.setup.mode === "call" ? "Voice + optional video" : "Text chat"}</strong></div><div class="summary-line"><span>Color</span><strong>You play ${state.playerColor === "w" ? "White" : "Black"}</strong></div>${state.setup.type === "practice" ? `<div class="summary-line"><span>Rating impact</span><strong>None</strong></div>` : `<button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} Safety tools</button>`}</div>
       <div class="game-status">${gameStatusText()}</div>
       ${playerRow(state.playerColor, false)}
     </aside>
-    <section class="board-wrap"><div class="turn-banner"><span><strong>${gameStatusText()}</strong></span><span>${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${state.setup.mode === "call" ? "Call connected" : "Chat only"}</span></div>${boardHTML(state.game.board)}<div class="board-actions"><button class="btn btn-light btn-sm" data-action="offer-draw">½ Offer draw</button><button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} Resign</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
-    ${gamePanelHTML()}
+    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>Undo</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? "Draw offered" : "½ Offer draw"}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">Clear premoves (${state.premoves.length})</button>` : ""}${boardDrawingButtonsHTML()}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} Resign</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
+    ${gamePanelHTML()}${state.setup.type !== "practice" && state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay></audio>' : ""}
   </div>`);
+}
+
+function elementFromHTML(markup, selector) {
+  const template = document.createElement("template");
+  template.innerHTML = markup.trim();
+  return selector ? template.content.querySelector(selector) : template.content.firstElementChild;
+}
+
+function renderGameLiveUpdate() {
+  if (state.view !== "game" || !state.game || !document.querySelector(".game-layout")) {
+    render();
+    return;
+  }
+  const currentBoard = document.querySelector(".chess-board");
+  const boardMarkup = boardHTML(state.game.board);
+  const replacementBoard = elementFromHTML(boardMarkup, ".chess-board");
+  if (currentBoard && replacementBoard) currentBoard.replaceWith(replacementBoard);
+  document.querySelector(".promotion-backdrop")?.remove();
+  const promotion = elementFromHTML(boardMarkup, ".promotion-backdrop");
+  if (promotion) document.querySelector(".board-wrap")?.append(promotion);
+
+  for (const [color, isOpponent] of [[state.playerColor === "w" ? "b" : "w", true], [state.playerColor, false]]) {
+    const current = document.querySelector(`[data-player-color="${color}"]`);
+    const replacement = elementFromHTML(playerRow(color, isOpponent));
+    if (current && replacement) current.replaceWith(replacement);
+  }
+  const status = document.querySelector(".game-status");
+  if (status) status.textContent = gameStatusText();
+  const banner = document.querySelector(".turn-banner");
+  if (banner) banner.innerHTML = turnBannerContentHTML();
+  if (state.gamePanel !== "comm" || state.setup.mode !== "call") {
+    const panel = document.querySelector(".game-panel");
+    const replacement = elementFromHTML(gamePanelHTML());
+    if (panel && replacement) panel.replaceWith(replacement);
+  }
+  const draw = document.querySelector('[data-action="offer-draw"]');
+  if (draw) {
+    draw.disabled = state.drawOfferPending;
+    draw.textContent = state.drawOfferPending ? "Draw offered" : "½ Offer draw";
+  }
+  syncBoardDrawingControls();
+  syncCallMediaElements();
 }
 
 function ensureDemoGame() {
@@ -523,13 +1174,23 @@ function ensureDemoGame() {
 
 function classificationMeta(label) {
   const map = {
-    "Great Move": ["!", "#12a88b"], "Brilliant": ["!!", "#9561d1"],
-    "Excellent": ["★", "#18a9a0"], "Good": ["✓", "#74a34b"], "Book": ["B", "#6b7fba"],
-    "Best Move": ["✓", "#0aa36c"], "Excellent Move": ["★", "#18a9a0"], "Good Move": ["✓", "#74a34b"],
-    "Inaccuracy": ["?!", "#e1ad31"], "Mistake": ["?", "#e9873b"], "Blunder": ["??", "#df504c"],
-    "Missed Win": ["!", "#d69037"], "Brilliant Move": ["!!", "#9561d1"]
+    "Brilliant": ["✦", "#8b5bd6"], "Brilliant Move": ["✦", "#8b5bd6"],
+    "Great Move": ["▲", "#0c9f88"], "Best Move": ["★", "#079864"],
+    "Excellent": ["✓+", "#18a9a0"], "Excellent Move": ["✓+", "#18a9a0"],
+    "Good": ["✓", "#5f9740"], "Good Move": ["✓", "#5f9740"], "Book": ["B", "#6175b5"],
+    "Inaccuracy": ["?!", "#d8a021"], "Mistake": ["!", "#e1782c"], "Blunder": ["×", "#d94743"],
+    "Missed Win": ["◇", "#bd741f"]
   };
-  return map[label] || ["✓", "#74a34b"];
+  return map[label] || ["✓", "#5f9740"];
+}
+
+function classificationSlug(label = "Good") {
+  return label.toLowerCase().replace(/\s+/g, "-");
+}
+
+function qualityMarkerHTML(label, board = false) {
+  const [symbol, color] = classificationMeta(label);
+  return `<span class="quality-marker quality-${classificationSlug(label)} ${board ? "on-board" : ""}" style="--quality-color:${color}" title="${escapeHTML(label)}" aria-label="${escapeHTML(label)}">${symbol}</span>`;
 }
 
 function reviewExplanation(record, index) {
@@ -537,7 +1198,7 @@ function reviewExplanation(record, index) {
   const label = record.classification;
   if (label === "Blunder") return ["A costly blunder", "This move leaves a piece undefended and gives the opponent a strong tactical chance."];
   if (label === "Mistake") return ["This loses momentum", "A quieter developing move would keep the position balanced and your king safer."];
-  if (label === "Brilliant Move") return ["Brilliant idea!", "This move offers material to unlock a much stronger attack. Great tactical awareness."];
+  if (["Brilliant", "Brilliant Move"].includes(label)) return ["Brilliant idea!", "This move offers material to unlock a much stronger attack. Great tactical awareness."];
   if (record.capture) return [`${label}: ${record.notation}`, "You improved the material balance while keeping your position coordinated."];
   if (index === 8) return ["King safety secured", "Castling brings your rook into the game and moves the king away from the center."];
   return [`${label}: ${record.notation}`, "A sensible move that supports your position. Look for forcing checks and captures next."];
@@ -564,10 +1225,10 @@ function legacyReviewView() {
       <div class="review-controls"><button class="btn btn-light" data-action="review-start" aria-label="First move">${icon("skipBack",16)}</button><button class="btn btn-light" data-action="review-prev" aria-label="Previous move">${icon("chevronLeft",18)}</button><input class="move-slider" aria-label="Move in game" type="range" min="0" max="${state.game.history.length}" value="${index}" id="review-slider"><button class="btn btn-light" data-action="review-next" aria-label="Next move">${icon("chevronRight",18)}</button><button class="btn btn-light" data-action="review-end" aria-label="Last move">${icon("skipForward",16)}</button></div>
     </section>
     <aside class="stack">
-      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">1–0</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>You · White</small><strong>89.4%</strong><div class="accuracy-bar"><span style="width:89.4%"></span></div></div><div class="accuracy-card"><small>AlexRook · Black</small><strong>81.7%</strong><div class="accuracy-bar"><span style="width:81.7%"></span></div></div></div><div class="stats-row" style="margin-top:12px"><div class="stat"><small>Blunders</small><strong>1</strong></div><div class="stat"><small>Mistakes</small><strong>2</strong></div><div class="stat"><small>Best move</small><strong style="font-size:16px">Re1</strong></div></div></section>
-      <section class="review-callout ${record?.classification === "Brilliant Move" ? "brilliant" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy"].includes(record?.classification) ? '<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move</button>' : ""}</section>
+      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">1–0</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>You · White</small><strong>89.4%</strong><div class="accuracy-bar"><span style="width:89.4%"></span></div></div><div class="accuracy-card"><small>${escapeHTML(opponent().username)} · Black</small><strong>81.7%</strong><div class="accuracy-bar"><span style="width:81.7%"></span></div></div></div><div class="stats-row" style="margin-top:12px"><div class="stat"><small>Blunders</small><strong>1</strong></div><div class="stat"><small>Mistakes</small><strong>2</strong></div><div class="stat"><small>Best move</small><strong style="font-size:16px">Re1</strong></div></div></section>
+      <section class="review-callout ${["Brilliant", "Brilliant Move"].includes(record?.classification) ? "brilliant" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy"].includes(record?.classification) ? '<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move</button>' : ""}</section>
       <section class="card card-pad"><div class="section-head"><div><h3>Move by move</h3><p class="muted">Select any move to inspect it</p></div></div><div class="review-list">${reviewMoveList()}</div></section>
-      <div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-light grow" data-view="home">Back home</button></div>
+      <div class="row"><button class="btn btn-primary grow" data-action="${state.setup.type === "practice" ? "practice-rematch" : "rematch"}">${icon("rotate",16)} ${state.setup.type === "practice" ? "Rematch Bot" : "Rematch"}</button><button class="btn btn-light grow" data-view="${state.setup.type === "practice" ? "practice" : "home"}">${state.setup.type === "practice" ? "Back to Practice" : "Back home"}</button></div>
     </aside>
   </div>`);
 }
@@ -584,7 +1245,7 @@ function reviewGameSignature() {
 function analysisCacheKey(signature) {
   let hash = 2166136261;
   for (let index = 0; index < signature.length; index++) hash = Math.imul(hash ^ signature.charCodeAt(index), 16777619);
-  return `boardcall-review-v1-${(hash >>> 0).toString(16)}`;
+  return `boardcall-review-v2-${(hash >>> 0).toString(16)}`;
 }
 
 function startReviewAnalysis(force = false) {
@@ -594,7 +1255,7 @@ function startReviewAnalysis(force = false) {
   if (!force) {
     try {
       const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
-      if (cached?.signature === signature && cached.analysis?.version === 1) {
+      if (cached?.signature === signature && cached.analysis?.version === 2) {
         state.reviewAnalysis = cached.analysis;
         state.reviewProgress = 100;
         state.reviewStatus = "complete";
@@ -604,7 +1265,7 @@ function startReviewAnalysis(force = false) {
     } catch {}
   }
   state.reviewWorker?.terminate();
-  state.reviewAnalysis = { records: [], summary: null, engine: "BoardCall Search 1.0" };
+  state.reviewAnalysis = { records: [], summary: null, engine: "BoardCall Search 2.0" };
   state.reviewProgress = 0;
   state.reviewStatus = "analyzing";
   const worker = new Worker(new URL("./analysis-worker.js", import.meta.url), { type: "module" });
@@ -634,7 +1295,10 @@ function startReviewAnalysis(force = false) {
       if (state.view === "review") render();
     }
   });
-  worker.postMessage({ type: "analyze", signature, minutes: 10, moves: state.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null, color: move.color })) });
+  const ratings = state.playerColor === "w"
+    ? { w: Number(state.user.rating) || 1200, b: Number(opponent().rating) || 1200 }
+    : { w: Number(opponent().rating) || 1200, b: Number(state.user.rating) || 1200 };
+  worker.postMessage({ type: "analyze", signature, minutes: 10, ratings, moves: state.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null, color: move.color })) });
   render();
 }
 
@@ -662,15 +1326,18 @@ function reviewAnalytics() {
       records,
       accuracy: summary.accuracy,
       counts: summary.counts,
+      averageCentipawnLoss: summary.averageCentipawnLoss,
+      gameRating: summary.gameRating,
+      phases: summary.phases,
       result: state.game.winner === "w" ? "1–0" : state.game.winner === "b" ? "0–1" : "½–½",
       blunders: summary.counts[state.playerColor].Blunder,
       mistakes: summary.counts[state.playerColor].Mistake,
       bestMove: playerMoves.find(move => move.analysis?.index === summary.bestMoveIndex)?.notation || playerMoves.find(move => ["Brilliant", "Great Move", "Best Move"].includes(move.classification))?.notation || "—",
       turningPoint: records[summary.turningPointIndex] || null,
-      biggestMiss: records[summary.missedOpportunityIndex] || records.filter(move => ["Blunder", "Mistake"].includes(move.classification)).sort((a,b) => (b.analysis?.winProbabilityLoss || 0) - (a.analysis?.winProbabilityLoss || 0))[0] || null
+      biggestMiss: records[summary.missedOpportunityIndex] || null
     };
   }
-  const weights = { "Brilliant Move": 100, "Best Move": 100, "Excellent Move": 96, "Good Move": 88, Inaccuracy: 67, Mistake: 42, Blunder: 12, "Missed Win": 30 };
+  const weights = { Brilliant: 100, "Brilliant Move": 100, "Great Move": 100, "Best Move": 100, Excellent: 96, "Excellent Move": 96, Good: 88, "Good Move": 88, Book: 96, Inaccuracy: 67, Mistake: 42, Blunder: 12, "Missed Win": 30 };
   const records = state.game.history.map(record => ({ ...record, classification: effectiveReviewClassification(record) }));
   const accuracy = color => {
     const moves = records.filter(move => move.color === color);
@@ -678,7 +1345,7 @@ function reviewAnalytics() {
     return Math.round((moves.reduce((sum, move) => sum + (weights[move.classification] ?? 82), 0) / moves.length) * 10) / 10;
   };
   const playerMoves = records.filter(move => move.color === state.playerColor);
-  const biggestMiss = records.find(move => ["Blunder", "Mistake", "Missed Win"].includes(move.classification));
+  const biggestMiss = records.find(move => move.classification === "Missed Win");
   let turningPoint = null;
   let largestSwing = 0;
   records.forEach((move, index) => {
@@ -692,6 +1359,13 @@ function reviewAnalytics() {
   return {
     records,
     accuracy: { w: accuracy("w"), b: accuracy("b") },
+    counts: {
+      w: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent","Good","Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "w" && move.classification === category).length])),
+      b: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent","Good","Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "b" && move.classification === category).length]))
+    },
+    averageCentipawnLoss: { w: 0, b: 0 },
+    gameRating: { w: Number(state.playerColor === "w" ? state.user.rating : opponent().rating) || 1200, b: Number(state.playerColor === "b" ? state.user.rating : opponent().rating) || 1200 },
+    phases: { w: {}, b: {} },
     result: state.game.winner === "w" ? "1–0" : state.game.winner === "b" ? "0–1" : "½–½",
     blunders: playerMoves.filter(move => move.classification === "Blunder").length,
     mistakes: playerMoves.filter(move => move.classification === "Mistake").length,
@@ -717,9 +1391,8 @@ function effectiveReviewExplanation(record) {
 
 function effectiveReviewMoveList(analysis) {
   return analysis.records.map((record, index) => {
-    const [symbol,color] = classificationMeta(record.classification);
     const active = !state.reviewTrial && state.reviewIndex === index + 1;
-    return `<button class="review-move ${active ? "active" : ""}" data-review-index="${index + 1}" style="width:100%;border:0;background:${active ? "" : "transparent"};text-align:left"><span>${Math.floor(index / 2) + 1}${record.color === "w" ? "." : "..."}</span><strong>${record.notation}</strong><span class="row"><span class="classification" style="background:${color};width:20px;height:20px;font-size:9px">${symbol}</span>${record.classification}</span></button>`;
+    return `<button class="review-move ${active ? "active" : ""}" data-review-index="${index + 1}" style="width:100%;border:0;background:${active ? "" : "transparent"};text-align:left"><span>${Math.floor(index / 2) + 1}${record.color === "w" ? "." : "..."}</span><strong>${record.notation}</strong><span class="row review-quality-label">${qualityMarkerHTML(record.classification)}<span>${record.classification}</span></span></button>`;
   }).join("");
 }
 
@@ -736,6 +1409,7 @@ function handleReviewTrialSquare(row, col) {
   if (!trial || trial.complete) return;
   const chosen = trial.legal.find(move => move.to.row === row && move.to.col === col);
   if (trial.selected && chosen) {
+    clearBoardDrawings({ refresh: false });
     const played = playMove(trial.game, chosen);
     const repeated = chosen.from.row === trial.targetRecord.from.row && chosen.from.col === trial.targetRecord.from.col && chosen.to.row === trial.targetRecord.to.row && chosen.to.col === trial.targetRecord.to.col;
     const suggestion = trial.targetRecord.suggestion;
@@ -772,6 +1446,7 @@ function playReviewSuggestion() {
   const targetIndex = state.reviewTrial?.targetIndex ?? state.reviewIndex - 1;
   const targetRecord = reviewAnalytics().records[targetIndex];
   if (!targetRecord?.suggestion) return;
+  clearBoardDrawings({ refresh: false });
   createReviewTrial(targetIndex);
   const played = playCoordinateMove(state.reviewTrial.game, targetRecord.suggestion.from, targetRecord.suggestion.to, targetRecord.suggestion.promotion);
   if (!played) return;
@@ -801,12 +1476,28 @@ function reviewTimeline(records) {
 
 function analysisProgressView(board, index) {
   const failed = state.reviewStatus === "error";
-  return shell(`<div class="review-layout"><section class="review-board"><div class="review-position-head"><div><span class="eyebrow">Position</span><strong>Move ${index} of ${state.game.history.length}</strong></div></div><div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><div class="eval-white" style="height:50%"></div></div><span>White</span></div>${boardHTML(board,{ interactive:false, review:true, orientation:state.boardOrientation })}</div></section><aside class="stack"><section class="card analysis-progress-card"><div class="analysis-orb">${failed ? icon("x",24) : icon("sparkles",24)}</div><div><div class="eyebrow">BoardCall engine</div><h2>${failed ? "Analysis interrupted" : `Analyzing game… ${state.reviewProgress}%`}</h2><p>${failed ? "The saved game is intact. You can safely start the analysis again." : "Evaluating every position, best move, tactical consequence, and continuation in a background worker."}</p></div><div class="analysis-progress"><span style="width:${state.reviewProgress}%"></span></div>${failed ? '<button class="btn btn-primary wide" data-action="retry-analysis">Retry analysis</button>' : '<small>You can leave this screen; completed analysis is cached on this device.</small>'}</section></aside></div>`);
+  return shell(`<div class="review-layout"><section class="review-board"><div class="review-position-head"><div><span class="eyebrow">Position</span><strong>Move ${index} of ${state.game.history.length}</strong></div><span class="review-board-tools">${boardDrawingButtonsHTML()}<button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} Flip board</button></span></div><div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><div class="eval-white" style="height:50%"></div></div><span>White</span></div>${boardHTML(board,{ interactive:false, review:true, orientation:state.boardOrientation })}</div></section><aside class="stack"><section class="card analysis-progress-card"><div class="analysis-orb">${failed ? icon("x",24) : icon("sparkles",24)}</div><div><div class="eyebrow">BoardCall engine</div><h2>${failed ? "Analysis interrupted" : `Analyzing game… ${state.reviewProgress}%`}</h2><p>${failed ? "The saved game is intact. You can safely start the analysis again." : "Evaluating every position, best move, tactical consequence, and continuation in a background worker."}</p></div><div class="analysis-progress"><span style="width:${state.reviewProgress}%"></span></div>${failed ? '<button class="btn btn-primary wide" data-action="retry-analysis">Retry analysis</button>' : '<small>You can leave this screen; completed analysis is cached on this device.</small>'}</section></aside></div>`);
 }
 
 function reviewSummaryTable(analysis) {
   const categories = ["Brilliant", "Great Move", "Best Move", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder", "Missed Win"];
-  return `<section class="card card-pad classification-summary"><div class="summary-table-head"><strong>Move quality</strong><span>White</span><span>Black</span></div>${categories.map(category => `<div class="summary-table-row"><span>${category}</span>${["w","b"].map(color => { const count = analysis.counts[color]?.[category] || 0; return `<button data-review-category="${category}" data-review-color="${color}" ${count ? "" : "disabled"}>${count}</button>`; }).join("")}</div>`).join("")}</section>`;
+  return `<section class="card card-pad classification-summary"><div class="summary-table-head"><strong>Move quality</strong><span>White</span><span>Black</span></div>${categories.map(category => `<div class="summary-table-row"><span class="summary-quality-name">${qualityMarkerHTML(category)}${category}</span>${["w","b"].map(color => { const count = analysis.counts[color]?.[category] || 0; return `<button data-review-category="${category}" data-review-color="${color}" ${count ? "" : "disabled"}>${count}</button>`; }).join("")}</div>`).join("")}</section>`;
+}
+
+function phaseIndicator(metrics) {
+  if (!metrics) return `<span class="phase-indicator none" title="This phase did not occur">—</span>`;
+  const symbol = metrics.score >= 90 ? "★" : metrics.score >= 75 ? "✓" : "!";
+  const level = metrics.score >= 90 ? "strong" : metrics.score >= 75 ? "good" : "weak";
+  return `<span class="phase-indicator ${level}" title="${metrics.accuracy}% accuracy · ${metrics.averageCentipawnLoss} average centipawn loss">${symbol}<small>${metrics.score}</small></span>`;
+}
+
+function gameRatingHTML(analysis) {
+  const whiteName = state.playerColor === "w" ? state.user.username : opponent().username;
+  const blackName = state.playerColor === "b" ? state.user.username : opponent().username;
+  return `<section class="card card-pad game-rating-card"><div class="section-head"><div><div class="eyebrow">Engine performance</div><h2>Game Rating</h2></div><span class="badge">Analysis based</span></div>
+    <div class="game-rating-players"><div class="white">${profileName(whiteName)}<small>White</small><strong>${analysis.gameRating.w}</strong><span>${analysis.accuracy.w}% accuracy · ${analysis.averageCentipawnLoss.w} ACPL</span></div><div class="black">${profileName(blackName)}<small>Black</small><strong>${analysis.gameRating.b}</strong><span>${analysis.accuracy.b}% accuracy · ${analysis.averageCentipawnLoss.b} ACPL</span></div></div>
+    <div class="phase-rating-table"><div class="phase-rating-head"><strong>Phase</strong><span>White</span><span>Black</span></div>${[["opening","Opening"],["middlegame","Middlegame"],["endgame","Endgame"]].map(([phase,label]) => `<div class="phase-rating-row"><strong>${label}</strong>${phaseIndicator(analysis.phases.w?.[phase])}${phaseIndicator(analysis.phases.b?.[phase])}</div>`).join("")}</div>
+  </section>`;
 }
 
 function engineRecommendationHTML(record) {
@@ -816,7 +1507,7 @@ function engineRecommendationHTML(record) {
 }
 
 function reviewView() {
-  ensureDemoGame();
+  if (!state.game?.history?.length) return shell(`<section class="card card-pad empty-state">${icon("barChart",36)}<h2 style="margin:12px 0 5px;color:var(--ink)">No saved moves to review</h2><p>Finish a game with at least one move and it will be available here.</p><button class="btn btn-primary btn-sm" data-view="home">Back home</button></section>`);
   const index = Math.min(state.reviewIndex, state.game.snapshots.length - 1);
   const board = state.game.snapshots[index];
   if (state.reviewStatus === "idle") queueMicrotask(() => startReviewAnalysis());
@@ -837,6 +1528,7 @@ function reviewView() {
   const recommendedPosition = state.reviewMode === "best" ? bestMovePosition(index, record) : null;
   const reviewBoard = recommendedPosition?.board || board;
   const reviewHighlight = recommendedPosition?.lastMove || (record ? { from:record.from, to:record.to } : null);
+  const reviewMarker = reviewHighlight ? { to: reviewHighlight.to, label: recommendedPosition ? "Best Move" : label } : null;
   const trialBoard = trial ? boardHTML(trial.game.board, {
     interactive: !trial.complete,
     review: false,
@@ -849,73 +1541,164 @@ function reviewView() {
   }) : "";
   return shell(`<div class="review-layout">
     <section class="review-board">
-      <div class="review-position-head"><div><span class="eyebrow">Position</span><strong>${trial ? `Try again before ${trial.targetRecord.notation}` : index ? `Move ${index} of ${state.game.history.length}` : "Starting position"}</strong></div><button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} Flip board</button></div>
+      <div class="review-position-head"><div><span class="eyebrow">Position</span><strong>${trial ? `Try again before ${trial.targetRecord.notation}` : index ? `Move ${index} of ${state.game.history.length}` : "Starting position"}</strong></div><span class="review-board-tools">${boardDrawingButtonsHTML()}<button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} Flip board</button></span></div>
       ${trial ? `<div class="review-trial-banner"><div><strong>Find a better move as ${trial.targetRecord.color === "w" ? "White" : "Black"}</strong><p>${trial.complete ? trial.feedback : "Select a piece, then choose a legal destination."}</p></div><div class="trial-actions">${trial.complete ? '<button class="btn btn-light btn-sm" data-action="reset-review-trial">Reset</button>' : ""}${trial.targetRecord.suggestion ? '<button class="btn btn-dark btn-sm" data-action="show-review-answer">Show suggestion</button>' : ""}<button class="btn btn-ghost btn-sm" data-action="exit-review-trial">Exit</button></div></div>` : ""}
-      <div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><span class="eval-score top">${evaluation.score < 0 ? evaluation.text : ""}</span><div class="eval-white" style="height:${whiteShare}%"></div><span class="eval-score bottom">${evaluation.score >= 0 ? evaluation.text : ""}</span></div><span>White</span></div>${trial ? trialBoard : boardHTML(reviewBoard,{ interactive:false, review:true, orientation:state.boardOrientation, highlightMove:reviewHighlight })}</div>
+      <div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><span class="eval-score top">${evaluation.score < 0 ? evaluation.text : ""}</span><div class="eval-white" style="height:${whiteShare}%"></div><span class="eval-score bottom">${evaluation.score >= 0 ? evaluation.text : ""}</span></div><span>White</span></div>${trial ? trialBoard : boardHTML(reviewBoard,{ interactive:false, review:true, orientation:state.boardOrientation, highlightMove:reviewHighlight, reviewMarker })}</div>
       <div class="review-controls"><button class="btn btn-light" data-action="review-start" aria-label="First move" ${index === 0 || trial ? "disabled" : ""}>${icon("skipBack",16)}</button><button class="btn btn-light" data-action="review-prev" aria-label="Previous move" ${index === 0 || trial ? "disabled" : ""}>${icon("chevronLeft",18)}</button><input class="move-slider" aria-label="Move in game" type="range" min="0" max="${state.game.history.length}" value="${index}" id="review-slider" ${trial ? "disabled" : ""}><button class="btn btn-light" data-action="review-next" aria-label="Next move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("chevronRight",18)}</button><button class="btn btn-light" data-action="review-end" aria-label="Last move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("skipForward",16)}</button></div>${reviewTimeline(analysis.records)}
     </section>
     <aside class="stack">
       ${reviewSummaryTable(analysis)}
       ${engineRecommendationHTML(record)}
-      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">${analysis.result}</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>${escapeHTML(state.user.username)} · ${playerColorName} · You</small><strong>${playerAccuracy}%</strong><div class="accuracy-bar"><span style="width:${playerAccuracy}%"></span></div></div><div class="accuracy-card"><small>${escapeHTML(opponent().username)} · ${opponentColorName}</small><strong>${opponentAccuracy}%</strong><div class="accuracy-bar"><span style="width:${opponentAccuracy}%"></span></div></div></div><div class="stats-row" style="margin-top:12px"><div class="stat"><small>Your blunders</small><strong>${analysis.blunders}</strong></div><div class="stat"><small>Your mistakes</small><strong>${analysis.mistakes}</strong></div><div class="stat"><small>Your best move</small><strong style="font-size:16px">${analysis.bestMove}</strong></div></div></section>
-      <section class="review-callout ${label === "Brilliant Move" ? "brilliant" : ""} ${record?.notation?.endsWith("#") ? "success" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy","Missed Win"].includes(label) && record ? `<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move${record.bestAlternative ? ` · ${record.bestAlternative}` : ""}</button>` : ""}</section>
-      <section class="card card-pad review-insights"><div><small>Turning point</small><strong>${analysis.turningPoint?.notation || "No major swing"}</strong></div><div><small>Biggest miss</small><strong>${analysis.biggestMiss ? `${analysis.biggestMiss.notation} · ${analysis.biggestMiss.classification}` : "None"}</strong></div></section>
+      ${gameRatingHTML(analysis)}
+      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">${analysis.result}</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>${escapeHTML(state.user.username)} · ${playerColorName} · You</small><strong>${playerAccuracy}%</strong><div class="accuracy-bar"><span style="width:${playerAccuracy}%"></span></div></div><div class="accuracy-card"><small>${escapeHTML(opponent().username)} · ${opponentColorName}</small><strong>${opponentAccuracy}%</strong><div class="accuracy-bar"><span style="width:${opponentAccuracy}%"></span></div></div></div><div class="review-stat-grid"><div class="stat"><small>Blunders</small><strong>${analysis.counts[state.playerColor]?.Blunder || 0}</strong></div><div class="stat"><small>Mistakes</small><strong>${analysis.counts[state.playerColor]?.Mistake || 0}</strong></div><div class="stat"><small>Inaccuracies</small><strong>${analysis.counts[state.playerColor]?.Inaccuracy || 0}</strong></div><div class="stat"><small>Best moves</small><strong>${analysis.counts[state.playerColor]?.["Best Move"] || 0}</strong></div><div class="stat"><small>Brilliant</small><strong>${analysis.counts[state.playerColor]?.Brilliant || 0}</strong></div><div class="stat"><small>Your best move</small><strong class="compact-value">${analysis.bestMove}</strong></div></div></section>
+    <section class="review-callout ${["Brilliant", "Brilliant Move"].includes(label) ? "brilliant" : ""} ${record?.notation?.endsWith("#") ? "success" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy","Missed Win"].includes(label) && record ? `<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move${record.bestAlternative ? ` · ${record.bestAlternative}` : ""}</button>` : ""}</section>
+      <section class="card card-pad review-insights"><div><small>Biggest turning point</small><strong>${analysis.turningPoint ? `${analysis.turningPoint.notation} · ${analysis.turningPoint.classification}` : "No major swing"}</strong></div><div><small>Biggest missed win</small><strong>${analysis.biggestMiss ? `${analysis.biggestMiss.notation} · ${analysis.biggestMiss.classification}` : "None"}</strong></div></section>
       <section class="card card-pad"><div class="section-head"><div><h3>Move by move</h3><p class="muted">Select any move to inspect it</p></div></div><div class="review-list">${effectiveReviewMoveList(analysis)}</div></section>
       <div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-light grow" data-view="home">Back home</button></div>
     </aside>
   </div>`);
 }
 
+function signedRatingChange(change) {
+  if (!change) return "No change";
+  return `${change > 0 ? "+" : "−"}${Math.abs(change)}`;
+}
+
+function ratedResultHTML() {
+  const current = Number(state.user.rating) || 1200;
+  const starting = Number(state.matchRatingStart) || current;
+  const result = state.ratingResult || { before: starting, after: current, change: current - starting };
+  const tone = result.change > 0 ? "gain" : result.change < 0 ? "loss" : "neutral";
+  return `<div class="rating-change rating-result">
+    <div class="rating-result-head"><small>Rapid rating</small><span class="rating-delta ${tone}">${signedRatingChange(result.change)}</span></div>
+    <div class="rating-result-values"><div><small>Before</small><strong>${result.before}</strong></div><span class="rating-result-arrow" aria-hidden="true">${icon("arrow",20)}</span><div><small>New rating</small><strong>${result.after}</strong></div></div>
+  </div>`;
+}
+
 function resultOverlay() {
   const won = state.game?.winner === state.playerColor;
   const draw = !state.game?.winner;
+  const practice = state.setup.type === "practice";
   const reason = state.game?.status === "resigned" ? "by resignation" : state.game?.status === "timeout" ? "on time" : state.game?.status === "checkmate" ? "by checkmate" : state.game?.status === "stalemate" ? "by stalemate" : "by draw";
-  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${won ? state.user.username : opponent().username} wins ${reason}.`}</p></div><div class="result-body stack">
-    <div class="rating-change"><div><small class="muted">Rapid rating</small><strong>${state.user.rating}</strong></div>${icon("arrow",20)}<div><small class="muted">New rating</small><strong class="${won ? "positive" : "negative"}">${draw ? state.user.rating : state.user.rating + (won ? 11 : -8)}</strong></div><span class="badge ${won ? "" : "red"}">${draw ? "±0" : won ? "+11" : "−8"}</span></div>
+  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${escapeHTML(won ? state.user.username : opponent().username)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${escapeHTML(opponent().username)}'s profile</button>`}</div><div class="result-body stack">
+    ${practice ? `<div class="rating-change"><div><small class="muted">Practice game</small><strong>${escapeHTML(state.practice.bot?.name || "Bot")}</strong></div><span class="badge">No rating change</span></div>` : state.setup.rated === false ? `<div class="rating-change"><div><small class="muted">Casual game</small><strong>No rating impact</strong></div><span class="badge">±0</span></div>` : ratedResultHTML()}
     <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
-    <div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div><button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>
+    <div class="row"><button class="btn btn-primary grow" data-action="${practice ? "practice-rematch" : "rematch"}">${icon("rotate",16)} ${practice ? "Rematch Bot" : "Rematch"}</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>${practice ? `<div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
   </div></section></div>`;
 }
 
 function friendsView() {
+  const friendCards = state.friends.length
+    ? state.friends.map(friend => `<article class="friend-card" data-friend-name="${escapeHTML(friend.username.toLowerCase())}">${profileAvatar(friend.username, "", friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow">${profileName(friend.username)}<div class="muted" style="font-size:11px">${friend.rating} rating · ${friend.inGame ? "In a game" : friend.online ? "Online" : "Offline"}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-friend" data-friend-id="${friend.id}" ${friend.online && !friend.inGame ? "" : "disabled"}>${icon("play",13)} ${friend.inGame ? "In game" : "Challenge"}</button><button class="btn btn-light btn-sm" data-action="remove-friend" data-friend-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Remove</button><button class="btn btn-ghost btn-sm" data-action="block-user" data-user-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Block</button></div></article>`).join("")
+    : `<div class="empty-state">${icon("users",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">0 friends</h3><p>Your account starts with no friends. Add a registered BoardCall player by their exact username.</p></div>`;
+  const requests = state.friendRequests.length ? `<section class="card card-pad"><div class="section-head"><div><h2>Friend Requests</h2><p class="muted">Accept, decline, or block the sender</p></div><span class="badge">${state.friendRequests.length}</span></div><div class="stack">${state.friendRequests.map(request => `<article class="friend-card">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username)}<div class="muted" style="font-size:11px">${request.player.rating} rating</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">Decline</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">Block</button></div></article>`).join("")}</div></section>` : "";
+  const outgoing = state.outgoingRequests.length ? `<section class="card card-pad"><h3>Sent requests</h3>${state.outgoingRequests.map(request => `<div class="friend-row">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username)}<div class="muted" style="font-size:11px">Awaiting response</div></div><span class="badge">Pending</span></div>`).join("")}</section>` : "";
+  const challengeCards = state.challenges.length ? `<section class="card card-pad"><div class="section-head"><div><h2>Game challenges</h2><p class="muted">Challenges expire after 60 seconds</p></div></div>${state.challenges.map(challenge => `<article class="friend-card">${profileAvatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow">${profileName(challenge.player?.username || "Player")}<div class="muted" style="font-size:11px">${challenge.settings.minutes} min · ${challenge.settings.mode === "call" ? "Call Mode" : "Chat Only"} · ${challenge.settings.rated ? "Rated" : "Casual"}</div></div><div class="actions">${challenge.direction === "incoming" ? `<button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">Decline</button>` : `<button class="btn btn-light btn-sm" data-action="cancel-challenge" data-challenge-id="${challenge.id}">Cancel challenge</button>`}</div></article>`).join("")}</section>` : "";
   return shell(`<div class="page-grid"><div class="stack">
-    <section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Invite someone online or manage your list.</p></div><span class="badge">${friends.filter(f=>f.online).length} online</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends"></div><div id="friend-list" class="stack" style="margin-top:17px">${friends.map(friend => `<article class="friend-card" data-friend-name="${friend.name.toLowerCase()}">${avatar(friend.name)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow"><strong>${friend.name}</strong><div class="muted" style="font-size:11px">${friend.rating} rating · ${friend.note}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="invite" data-name="${friend.name}" ${friend.online ? "" : "disabled"}>${icon("play",13)} Play</button><button class="btn btn-light btn-icon btn-sm" data-action="friend-menu" aria-label="Friend options">${icon("more",16)}</button></div></article>`).join("")}</div></section>
-    <section class="card card-pad"><div class="section-head"><div><h3>Recent players</h3><p class="muted">People from your latest games</p></div></div>${[["TheoB",1321],["AvaCastle",1255]].map(([name,rating]) => `<div class="friend-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:10px">${rating} · played recently</div></div><button class="btn btn-light btn-sm" data-action="add-friend" data-name="${name}">${icon("plus",14)} Add friend</button></div>`).join("")}</section>
-  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Private game</div><h2 style="margin-bottom:7px">Share a table</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Anyone with this one-time link can join your private game.</p><div class="invite-link"><input readonly value="boardcall.app/join/BC-84K2"><button class="btn btn-light btn-icon" data-action="copy-link" aria-label="Copy link">${icon("copy",16)}</button></div></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Usernames are unique, so you'll always reach the right player.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" required></div><button class="btn btn-primary wide">Send friend request</button></form></section></aside></div>`);
+    ${requests}${challengeCards}<section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Only accepted friends appear in this list.</p></div><span class="badge">${state.friendsOnline} online · ${state.friends.length} total</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends" ${state.friends.length ? "" : "disabled"}></div><div id="friend-list" class="stack" style="margin-top:17px">${friendCards}</div></section>
+  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Real accounts only</div><h2 style="margin-bottom:7px">Build your friend list</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Search a registered username and send a request. Friendships are mutual.</p></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Enter the exact username of a real BoardCall account.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} Send request</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">View profile</button></div></form></section>${outgoing}</aside></div>`);
 }
 
-const lessons = [
-  { id:1, level:"Beginner", title:"How every piece moves", desc:"A clear tour of the board and your six pieces.", minutes:8, piece:"♙", color:"", progress:100 },
-  { id:2, level:"Beginner", title:"Your first opening plan", desc:"Develop pieces, control the center, and castle.", minutes:11, piece:"♘", color:"blue", progress:45 },
-  { id:3, level:"Intermediate", title:"Tactical patterns: forks", desc:"Create two threats with one powerful move.", minutes:9, piece:"♞", color:"purple", progress:0 },
-  { id:4, level:"Intermediate", title:"Winning simple endgames", desc:"Turn an extra pawn into a confident win.", minutes:14, piece:"♔", color:"orange", progress:100 },
-  { id:5, level:"Advanced", title:"Positional sacrifices", desc:"Give material to seize long-term control.", minutes:16, piece:"♜", color:"purple", progress:20 },
-  { id:6, level:"Advanced", title:"Rook endgame technique", desc:"Cut off the king and activate your rook.", minutes:13, piece:"♖", color:"blue", progress:0 }
+const practiceBots = [
+  { id: "rookie", name: "Rookie Bot", level: "Beginner", elo: "400", desc: "Makes simple mistakes, good for learning piece movement.", piece: "♙" },
+  { id: "casual", name: "Casual Bot", level: "Easy", elo: "800", desc: "Plays basic chess but misses tactics.", piece: "♘" },
+  { id: "club", name: "Club Bot", level: "Intermediate", elo: "1200", desc: "Develops pieces and finds simple tactics.", piece: "♗" },
+  { id: "sharp", name: "Sharp Bot", level: "Strong", elo: "1600", desc: "Punishes blunders and plays solid openings.", piece: "♜" },
+  { id: "master", name: "Master Bot", level: "Advanced", elo: "2000", desc: "Strong tactical and positional play.", piece: "♛" },
+  { id: "engine", name: "Engine Bot", level: "Expert", elo: "2400+", desc: "Very strong engine-level opponent.", piece: "♚" }
 ];
 
-function classesView() {
-  const filtered = state.lessonLevel === "All lessons" ? lessons : lessons.filter(l => l.level === state.lessonLevel);
-  return shell(`<section class="card card-pad" style="margin-bottom:20px"><div class="section-head"><div><div class="eyebrow">BoardCall academy</div><h2>Small lessons. Stronger games.</h2><p class="muted">Beginner-friendly videos, practical positions, and progress you can see.</p></div><div class="desktop-only"><span class="badge">${state.completed.size} completed</span></div></div><div class="course-tabs">${["All lessons","Beginner","Intermediate","Advanced"].map(level => `<button class="course-tab ${state.lessonLevel === level ? "active" : ""}" data-lesson-level="${level}">${level}</button>`).join("")}</div><div class="course-grid">${filtered.map(lesson => `<article class="card course-card"><div class="course-cover ${lesson.color}"><span class="badge" style="background:rgba(255,255,255,.15);color:white">${lesson.level}</span><div class="play-button" style="margin-top:22px">${icon("play",16)}</div><span class="course-piece">${lesson.piece}</span></div><div class="course-body"><div class="row between"><small class="muted">${lesson.minutes} min · Video lesson</small><button class="link-button" data-action="favorite-lesson" data-id="${lesson.id}" aria-label="Save lesson" style="color:${state.favorites.has(lesson.id) ? "#e1514b" : "#87958f"}">${icon("heart",15)}</button></div><h3>${lesson.title}</h3><p>${lesson.desc}</p><div class="row between"><div class="progress-track grow"><span style="width:${lesson.progress}%"></span></div><small class="muted">${lesson.progress}%</small></div><button class="btn ${lesson.progress ? "btn-light" : "btn-primary"} wide btn-sm" style="margin-top:14px" data-action="start-lesson" data-id="${lesson.id}">${lesson.progress === 100 ? "Review lesson" : lesson.progress ? "Continue" : "Start lesson"}</button></div></article>`).join("")}</div></section>`);
+function practiceView() {
+  const history = state.practiceHistory.length ? `<section class="card card-pad practice-history"><div class="section-head"><div><h2>Practice history</h2><p class="muted">Saved separately from rated games</p></div></div>${state.practiceHistory.slice(0,6).map(game => `<div class="match-row"><span class="avatar">${escapeHTML(practiceBots.find(bot => bot.id === game.bot?.id)?.piece || "♟")}</span><div class="grow"><strong>${escapeHTML(game.bot?.name || "BoardCall Bot")}</strong><div class="muted" style="font-size:11px">${game.noTimer ? "No timer" : `${game.minutes} min`} · ${game.moveCount} moves · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? "Won" : game.result === "loss" ? "Lost" : "Draw"}</span><button class="btn btn-ghost btn-icon" data-action="review-practice" data-game-id="${game.id}" aria-label="Review practice game">${icon("barChart",17)}</button></div>`).join("")}</section>` : "";
+  return shell(`<section class="practice-hero"><div><div class="eyebrow">BoardCall Practice</div><h2>Train against a real chess engine.</h2><p>Choose a bot, set your board preferences, then review every move. Practice never changes your online rating.</p></div><div class="practice-shield">${icon("shield",34)}<strong>Training only</strong><span>No bots in ranked matchmaking</span></div></section><section class="practice-grid">${practiceBots.map(bot => `<article class="card practice-bot-card"><div class="practice-bot-art"><span>${bot.piece}</span><div><small>${escapeHTML(bot.level)}</small><strong>${escapeHTML(bot.name)}</strong></div></div><div class="card-pad"><div class="row between"><span class="badge">Estimated ELO ${escapeHTML(bot.elo)}</span><span class="engine-dot" title="Engine-powered"></span></div><p>${escapeHTML(bot.desc)}</p><button class="btn btn-primary wide" data-action="choose-practice-bot" data-bot-id="${bot.id}">Start Practice</button></div></article>`).join("")}</section>${history}`);
 }
 
-function matchRows() {
-  return [["TheoB","Win","+11","Today"],["endgame_em","Loss","−8","Yesterday"],["AvaCastle","Win","+9","Jul 15"],["KaiCheck","Win","+10","Jul 14"]].map(([name,result,change,date]) => `<div class="match-row">${avatar(name)}<div class="grow"><strong>${name}</strong><div class="muted" style="font-size:10px">5 min · ${date}</div></div><span class="badge ${result === "Loss" ? "red" : ""}">${result}</span><strong class="${result === "Loss" ? "negative" : "positive"}" style="font-size:11px">${change}</strong></div>`).join("");
+function gameWhen(value) {
+  const timestamp = Number(value);
+  if (!Number.isFinite(timestamp)) return "Completed";
+  const elapsed = Math.max(0, Date.now() - timestamp);
+  if (elapsed < 60_000) return "Just now";
+  if (elapsed < 60 * 60_000) return `${Math.floor(elapsed / 60_000)}m ago`;
+  if (elapsed < 24 * 60 * 60_000) return `${Math.floor(elapsed / (60 * 60_000))}h ago`;
+  if (elapsed < 7 * 24 * 60 * 60_000) return `${Math.floor(elapsed / (24 * 60 * 60_000))}d ago`;
+  return new Date(timestamp).toLocaleDateString([], { month: "short", day: "numeric", year: new Date(timestamp).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+}
+
+function gameHistoryRows(games, { compact = false } = {}) {
+  if (!games.length) return `<div class="empty-state" style="padding:${compact ? "26px 10px" : "34px 12px"}">${icon("barChart",30)}<h3 style="margin:10px 0 4px;color:var(--ink)">No completed games yet</h3><p>Your real matches will appear here after they finish.</p><button class="btn btn-primary btn-sm" data-action="quick-match">Play your first game</button></div>`;
+  return games.map(game => {
+    const label = game.result === "win" ? "Won" : game.result === "loss" ? "Lost" : "Draw";
+    return `<div class="match-row">${profileAvatar(game.opponent.username, "", game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.moveCount} ${game.moveCount === 1 ? "move" : "moves"} · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${label}</span>${game.plies ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="Review game against ${escapeHTML(game.opponent.username)}">${icon("barChart",17)}</button>` : ""}</div>`;
+  }).join("");
+}
+
+function memberSince() {
+  if (!state.user.createdAt) return "BoardCall member";
+  return `Member since ${new Date(state.user.createdAt).toLocaleDateString([], { month: "long", year: "numeric" })}`;
 }
 
 function profileView() {
-  return shell(`<div class="page-grid"><div class="stack"><section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${escapeHTML(state.user.username)}</h2><p>${escapeHTML(state.user.email)} · Member since April 2026</p><div class="row" style="margin-top:9px"><span class="badge">Silver II</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} Fair player</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} Edit</button></div><div class="profile-stats"><div class="profile-stat"><small>Rapid rating</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>Win rate</small><strong>61%</strong></div></div></section><section class="card card-pad"><div class="section-head"><div><h3>Match history</h3><p class="muted">Last 30 days · +46 rating</p></div><button class="btn btn-light btn-sm" data-action="demo-review">${icon("barChart",15)} Review a game</button></div>${matchRows()}</section></div><aside class="stack"><section class="card card-pad"><div class="section-head"><div><h3>Rating progress</h3><p class="muted">Last 10 games</p></div><span class="badge">+46</span></div><svg viewBox="0 0 300 120" width="100%" role="img" aria-label="Rating rose from 1222 to 1268"><defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#0aa36c" stop-opacity=".25"/><stop offset="1" stop-color="#0aa36c" stop-opacity="0"/></linearGradient></defs><path d="M5 102 37 92 70 97 103 69 136 79 169 55 202 61 235 32 268 42 295 18V115H5Z" fill="url(#area)"/><path d="M5 102 37 92 70 97 103 69 136 79 169 55 202 61 235 32 268 42 295 18" fill="none" stroke="#0aa36c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="295" cy="18" r="5" fill="#0aa36c"/></svg></section><section class="card card-pad"><div class="section-head"><div><h3>Saved lessons</h3><p class="muted">${state.favorites.size} favorites</p></div><button class="link-button" data-view="classes">Browse</button></div>${lessons.filter(l=>state.favorites.has(l.id)).map(l=>`<div class="lesson-row"><span class="play-mode-icon" style="width:39px;height:39px;margin:0">${l.piece}</span><div class="grow"><strong style="font-size:12px">${l.title}</strong><div class="muted" style="font-size:9px">${l.minutes} min · ${l.level}</div></div></div>`).join("") || '<div class="empty-state">No saved lessons yet.</div>'}</section></aside></div>`);
+  const finishedGames = state.user.wins + state.user.losses;
+  const winRate = finishedGames ? Math.round((state.user.wins / finishedGames) * 100) : 0;
+  return shell(`<div class="page-grid"><div class="stack">
+    <section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${escapeHTML(state.user.username)}</h2><p>${escapeHTML(state.user.email)} · ${memberSince()}</p><div class="row" style="margin-top:9px"><span class="badge">${state.recentGames.length} saved games</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} Fair player</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} Edit</button></div><div class="profile-stats"><div class="profile-stat"><small>Rapid rating</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>Win rate</small><strong>${winRate}%</strong></div></div></section>
+    <section class="card card-pad"><div class="section-head"><div><h3>Match history</h3><p class="muted">Only completed games played on this account</p></div><span class="badge">${state.recentGames.length} games</span></div>${gameHistoryRows(state.recentGames)}</section>
+  </div><aside class="stack">
+    <section class="card card-pad"><div class="section-head"><div><h3>Account rating</h3><p class="muted">Current rapid rating</p></div><span class="badge">Live data</span></div><div class="empty-state" style="padding:22px 12px"><strong style="font-size:34px;color:var(--ink)">${state.user.rating}</strong><p>Rating history will appear here when rated result tracking is enabled.</p></div></section>
+    <section class="card card-pad"><div class="section-head"><div><h3>Practice games</h3><p class="muted">${state.practiceHistory.length} saved</p></div><button class="link-button" data-view="practice">Practice</button></div>${state.practiceHistory.slice(0,3).map(game => `<div class="lesson-row"><span class="play-mode-icon" style="width:39px;height:39px;margin:0">${practiceBots.find(bot => bot.id === game.bot?.id)?.piece || "♟"}</span><div class="grow"><strong style="font-size:12px">${escapeHTML(game.bot?.name || "BoardCall Bot")}</strong><div class="muted" style="font-size:9px">${game.moveCount} moves · ${game.result}</div></div><button class="btn btn-ghost btn-icon" data-action="review-practice" data-game-id="${game.id}">${icon("barChart",15)}</button></div>`).join("") || '<div class="empty-state">No practice games yet.</div>'}</section>
+  </aside></div>`);
+}
+
+function publicProfileFrame(content) {
+  if (state.user.id) return shell(content);
+  return `<header class="legal-header"><div class="legal-header-inner"><a class="brand" href="/" data-route="welcome" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></a><button class="btn btn-primary btn-sm" data-view="login">Log in</button></div></header><main class="public-profile-public">${content}</main>`;
+}
+
+function publicProfileActions(profile) {
+  const status = profile.relationship?.status;
+  if (!state.user.id || status === "guest") return `<button class="btn btn-primary" data-view="login">Log in to interact</button>`;
+  if (status === "self") return `<button class="btn btn-light" data-action="edit-profile">${icon("edit",15)} Edit Profile</button>`;
+  if (status === "unavailable") return "";
+  if (status === "blocked") {
+    const blocked = state.blockedUsers.find(player => player.username.toLowerCase() === profile.username.toLowerCase());
+    return `<button class="btn btn-light" data-action="unblock-user" data-user-id="${blocked?.id || ""}" ${blocked ? "" : "disabled"}>Unblock</button>`;
+  }
+  if (status === "incoming-request") return `<button class="btn btn-primary" data-action="friend-request" data-request-id="${profile.relationship.requestId}" data-response="accept">Accept</button><button class="btn btn-light" data-action="friend-request" data-request-id="${profile.relationship.requestId}" data-response="decline">Decline</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>`;
+  if (status === "outgoing-request") return `<button class="btn btn-light" disabled>Request sent</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>`;
+  if (status === "friends") {
+    const friend = state.friends.find(player => player.username.toLowerCase() === profile.username.toLowerCase());
+    return `<button class="btn btn-primary" data-action="challenge-friend" data-friend-id="${friend?.id || ""}" ${profile.online && !profile.inGame && friend ? "" : "disabled"}>${icon("play",14)} ${profile.inGame ? "Already in game" : profile.online ? "Challenge" : "Offline"}</button><button class="btn btn-light" data-action="remove-friend" data-friend-id="${friend?.id || ""}" data-name="${escapeHTML(profile.username)}">Remove Friend</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>`;
+  }
+  return `<button class="btn btn-primary" data-action="profile-add-friend" data-username="${escapeHTML(profile.username)}">${icon("plus",14)} Add Friend</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>`;
+}
+
+function publicProfileGames(games = []) {
+  if (!games.length) return `<div class="empty-state">${icon("barChart",30)}<h3>No public matches yet</h3><p>Completed online games will appear here.</p></div>`;
+  return games.map(game => `<div class="match-row">${profileAvatar(game.opponent.username,"",game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.rated ? "Rated" : "Casual"} · ${game.moveCount} moves · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? "Won" : game.result === "loss" ? "Lost" : "Draw"}</span></div>`).join("");
+}
+
+function publicProfileView() {
+  if (state.publicProfileStatus === "loading") return publicProfileFrame(`<section class="card public-profile-card profile-skeleton" aria-label="Loading player profile"><span></span><div><i></i><i></i><i></i></div></section>`);
+  if (state.publicProfileStatus === "error" || !state.publicProfile) return publicProfileFrame(`<section class="card card-pad public-profile-error">${icon("user",36)}<h2>${escapeHTML(state.publicProfileError || "Player not found.")}</h2><p>${state.publicProfileError === "Player not found." ? "Check the username and try again." : "Could not load profile. Please try again."}</p><button class="btn btn-light" data-action="profile-back">Back</button></section>`);
+  const profile = state.publicProfile;
+  const unavailable = profile.relationship?.status === "unavailable";
+  return publicProfileFrame(`<div class="public-profile-layout"><div class="stack"><section class="card profile-hero public-profile-hero"><div class="profile-user">${avatar(profile.username,"lg",profile.avatar)}<div><div class="row public-profile-name-row"><h2>${escapeHTML(profile.username)}</h2>${!profile.limited ? `<span class="status ${profile.online ? "online" : ""}"></span><span class="profile-presence">${profile.inGame ? "In a game" : profile.online ? "Online" : "Offline"}</span>` : ""}</div><p>${profile.createdAt ? `Member since ${new Date(profile.createdAt).toLocaleDateString([], { month: "long", year: "numeric" })}` : "BoardCall player"}</p></div><button class="btn btn-light btn-sm public-profile-back" data-action="profile-back">${icon("chevronLeft",14)} Back</button></div>${!profile.limited ? `<div class="profile-stats"><div class="profile-stat"><small>Rapid rating</small><strong>${profile.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${profile.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${profile.losses}</strong></div><div class="profile-stat"><small>Win rate</small><strong>${profile.winRate}%</strong></div></div>` : ""}</section>
+    ${unavailable ? `<section class="card card-pad interaction-limited">${icon("shield",30)}<h3>You cannot interact with this user.</h3><p>BoardCall limits profile details and actions for this account.</p></section>` : `<section class="card card-pad"><div class="section-head"><div><h3>Player actions</h3><p class="muted">${profile.relationship?.status === "friends" ? "You are friends on BoardCall." : "Relationship-aware actions"}</p></div></div><div class="public-profile-actions">${publicProfileActions(profile)}</div></section>`}
+    ${!profile.limited ? `<section class="card card-pad"><div class="section-head"><div><h3>Recent public matches</h3><p class="muted">Online games only · Practice is kept separate</p></div><span class="badge">${profile.totalGames} total</span></div>${publicProfileGames(profile.recentGames)}</section>` : ""}</div>
+    ${!profile.limited ? `<aside class="stack"><section class="card card-pad public-profile-record"><div class="eyebrow">Public record</div><strong>${profile.rating}</strong><span>Current rapid rating</span><div class="stats-row"><div class="stat"><small>Games</small><strong>${profile.totalGames}</strong></div><div class="stat"><small>Draws</small><strong>${profile.draws}</strong></div><div class="stat"><small>Win rate</small><strong>${profile.winRate}%</strong></div></div></section><section class="card card-pad"><h3>Share profile</h3><p class="muted">This profile has a direct BoardCall URL.</p><button class="btn btn-light wide" data-action="copy-profile-link" data-username="${escapeHTML(profile.username)}">${icon("copy",15)} Copy profile link</button></section></aside>` : ""}</div>`);
 }
 
 const settingsSections = [
-  ["Account","user"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
+  ["Account","user"],["Gameplay","play"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
 ];
 
 function settingsContent() {
-  if (state.settingsTab === "Account") return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Password</h4><p>Last changed 3 months ago</p></div><button class="btn btn-light btn-sm" data-action="change-password">Update</button></div><div class="setting-row"><div><h4>Username</h4><p>${state.user.username} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
+  if (state.settingsTab === "Account") return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Change Password</h4><p>Confirm the change with a secure email code.</p></div><button class="btn btn-light btn-sm" data-action="change-password">Change Password</button></div><div class="setting-row"><div><h4>Username</h4><p>${state.user.username} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
+  if (state.settingsTab === "Gameplay") return `<h2>Gameplay</h2><p class="muted">Control how the board behaves during live games.</p><div class="setting-row"><div><h4>Premove</h4><p>Queue moves while your opponent is thinking. Up to 5 premoves can be queued.</p></div><label class="toggle"><input id="premove-setting" type="checkbox" ${state.user.preferences?.premove !== false ? "checked" : ""}><span></span></label></div><div class="setting-row"><div><h4>Maximum premove queue</h4><p>Premoves execute one at a time after each opponent move and are revalidated by the server.</p></div><strong>5</strong></div>`;
   if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
-  if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
-  if (state.settingsTab === "Privacy") return `<h2>Privacy</h2><p class="muted">Control who can contact you and view your activity.</p>${[["Show online status","Friends can see when you're available",true],["Allow friend requests","Players can add you by username",true],["Show match history","Other players can see your recent games",true],["Messages from non-friends","Allow post-game messages from opponents",false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
-  return `<h2>Blocked users</h2><p class="muted">Blocked players cannot message, call, invite, or add you.</p><div class="empty-state">${icon("shield",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">Your block list is empty</h3><p>You can block someone from their profile or the safety menu in a game.</p></div>`;
+  if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for games and Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Chess move sounds</h4><p>Move, capture, check, checkmate, start, and end cues.</p></div><button class="btn btn-light btn-sm" data-action="toggle-sounds" aria-pressed="${state.soundsEnabled}">${state.soundsEnabled ? "Turn off" : "Turn on"}</button></div><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
+  if (state.settingsTab === "Privacy") return `<h2>Privacy</h2><p class="muted">Control who can contact you and view your activity.</p>${[["Show online status","Friends can see when you're available",true],["Allow friend requests","Players can add you by username",true],["Show match history","Other players can see your recent games",true],["Messages from non-friends","Allow post-game messages from opponents",false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}<div class="setting-row"><div><h4>Privacy Policy</h4><p>See how BoardCall collects, uses, and protects your information.</p></div><a class="btn btn-light btn-sm" href="/privacy-policy" data-route="privacyPolicy">View policy</a></div>`;
+  return `<h2>Blocked users</h2><p class="muted">Blocked players cannot message, call, invite, or add you.</p>${state.blockedUsers.length ? `<div class="stack">${state.blockedUsers.map(player => `<div class="friend-card">${profileAvatar(player.username,"",player.avatar)}<div class="grow">${profileName(player.username)}<div class="muted" style="font-size:11px">Blocked</div></div><button class="btn btn-light btn-sm" data-action="unblock-user" data-user-id="${player.id}">Unblock</button></div>`).join("")}</div>` : `<div class="empty-state">${icon("shield",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">Your block list is empty</h3><p>You can block someone from their friend card or a friend request.</p></div>`}`;
 }
 
 function settingsView() {
@@ -923,6 +1706,34 @@ function settingsView() {
 }
 
 function modalView() {
+  if (state.modal === "practice-setup") {
+    const bot = state.practice.bot;
+    return `<div class="modal-backdrop"><form class="modal stack practice-setup-modal" id="practice-setup-form"><div class="row between"><div><div class="eyebrow">Practice setup</div><h2>${escapeHTML(bot?.name || "Practice Bot")}</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="field"><label>Time control</label><div class="compact-options">${[["none","No timer"],["1","1 min"],["3","3 min"],["5","5 min"],["10","10 min"],["custom","Custom"]].map(([value,label]) => `<label><input type="radio" name="practiceTime" value="${value}" ${String(state.practice.setup.time) === value ? "checked" : ""}><span>${label}</span></label>`).join("")}</div><input name="customMinutes" type="number" min="1" max="60" value="${state.practice.setup.custom}" aria-label="Custom minutes"></div><div class="field"><label>Color</label><select name="practiceColor"><option value="random" ${state.practice.setup.color === "random" ? "selected" : ""}>Random</option><option value="w" ${state.practice.setup.color === "w" ? "selected" : ""}>Play White</option><option value="b" ${state.practice.setup.color === "b" ? "selected" : ""}>Play Black</option></select></div><div class="practice-toggles"><label><input type="checkbox" name="showLegal" ${state.practice.setup.showLegal ? "checked" : ""}> Show legal moves</label><label><input type="checkbox" name="allowUndo" ${state.practice.setup.allowUndo ? "checked" : ""}> Allow undo</label><label><input type="checkbox" name="coachHints" ${state.practice.setup.coachHints ? "checked" : ""}> Coach hints</label></div><div class="privacy-note">${icon("shield",16)} Practice games are separate and never affect your online rating.</div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Start Practice Game</button></div></form></div>`;
+  }
+  if (state.modal === "challenge") {
+    const friend = state.friends.find(player => player.id === state.modalData?.friendId);
+    return `<div class="modal-backdrop"><form class="modal stack challenge-modal" id="challenge-form"><div class="row between"><div><div class="eyebrow">Challenge Friend</div><h2>${escapeHTML(friend?.username || "Friend")}</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="field"><label>Communication</label><select name="mode"><option value="chat">Normal Game / Chat Only</option><option value="call">Call Mode</option></select></div><div class="field"><label>Time control</label><select name="minutes"><option value="1">1 minute</option><option value="3">3 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="custom">Custom time</option></select><input name="customMinutes" type="number" min="1" max="60" value="15" aria-label="Custom challenge minutes"></div><div class="field"><label>Game type</label><select name="rated"><option value="true">Rated</option><option value="false">Casual</option></select></div><div class="field"><label>My color</label><select name="color"><option value="random">Random</option><option value="w">I play White</option><option value="b">I play Black</option></select></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Send Challenge</button></div></form></div>`;
+  }
+  if (state.modal === "remove-friend") {
+    return `<div class="modal-backdrop"><section class="modal"><h2>Remove this friend?</h2><p class="muted">${escapeHTML(state.modalData?.name || "This player")} will disappear from both friend lists. You can send another request later.</p><div class="modal-actions"><button class="btn btn-light" data-action="close-modal">Cancel</button><button class="btn btn-danger" data-action="confirm-remove-friend">Remove</button></div></section></div>`;
+  }
+  if (state.modal === "block-user") {
+    return `<div class="modal-backdrop"><section class="modal"><h2>Block this user?</h2><p class="muted">${escapeHTML(state.modalData?.name || "This player")} will be removed from your friends, and pending requests or challenges will be cancelled.</p><div class="modal-actions"><button class="btn btn-light" data-action="close-modal">Cancel</button><button class="btn btn-danger" data-action="confirm-block-user">Block user</button></div></section></div>`;
+  }
+  if (state.modal === "notifications") {
+    const entries = state.notifications.length ? state.notifications.map(entry => `<article class="notification-item ${entry.read ? "" : "unread"}">${entry.actor?.username ? profileAvatar(entry.actor.username,"",entry.actor.avatar) : ""}<div class="grow"><strong>${escapeHTML(entry.message)}</strong>${entry.actor?.username ? profileName(entry.actor.username) : ""}<small>${gameWhen(entry.createdAt)}</small></div>${entry.type === "challenge" && state.challenges.some(challenge => challenge.id === entry.entityId && challenge.direction === "incoming") ? `<div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${entry.entityId}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${entry.entityId}" data-response="decline">Decline</button></div>` : entry.type === "friend-request" && state.friendRequests.some(request => request.id === entry.entityId) ? `<div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${entry.entityId}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${entry.entityId}" data-response="decline">Decline</button></div>` : ""}</article>`).join("") : `<div class="empty-state">${icon("bell",30)}<h3>No notifications</h3><p>Friend requests and game challenges will appear here.</p></div>`;
+    return `<div class="modal-backdrop"><section class="modal notification-modal"><div class="row between"><div><h2>Notifications</h2><p class="muted">Saved for you when you are offline</p></div><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><div class="notification-list">${entries}</div>${state.unreadNotifications ? `<button class="btn btn-light wide btn-sm" data-action="mark-notifications-read">Mark all as read</button>` : ""}</section></div>`;
+  }
+  if (state.modal === "password") {
+    if (state.passwordChangeStep === "success") return `<div class="modal-backdrop"><section class="modal stack recovery-success"><span class="recovery-success-icon">${icon("check",28)}</span><div><div class="eyebrow">Password updated</div><h2>Password updated successfully.</h2><p class="muted">Use your new password the next time you log in.</p></div><button class="btn btn-primary wide" data-action="close-modal">Done</button></section></div>`;
+    if (state.passwordChangeStep === "password") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-password-form"><div class="row between"><div><div class="eyebrow">Code confirmed</div><h2>Create a new password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">Your new password must be at least 8 characters.</p><div class="field"><label for="password-change-value">New password</label><input id="password-change-value" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Update password</button></div></form></div>`;
+    if (state.passwordChangeStep === "current") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-current-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Confirm your current password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">After confirmation, BoardCall will email a 4-digit code to ${escapeHTML(state.user.email)}.</p><div class="field"><label for="password-change-current">Current password</label><input id="password-change-current" name="currentPassword" type="password" autocomplete="current-password" required></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Send code</button></div></form></div>`;
+    const changeCooldown = cooldownSeconds("passwordChangeCooldownUntil");
+    return `<div class="modal-backdrop"><form class="modal stack" id="password-change-code-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Enter your 4-digit code</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">We sent a password change code to ${escapeHTML(state.user.email)}. It expires in 10 minutes.</p><div class="field"><label for="password-change-code">Password change code</label><input id="password-change-code" class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required></div><button class="btn btn-primary wide" type="submit">Continue</button><div class="recovery-actions"><span>Didn’t receive it?</span><button class="link-button" type="button" data-action="resend-password-change-code" ${changeCooldown ? "disabled" : ""}>${changeCooldown ? `Resend in ${changeCooldown}s` : "Resend Code"}</button></div></form></div>`;
+  }
+  if (state.modal === "draw-response") {
+    return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>Draw offered</h2></div><p class="muted">${escapeHTML(opponent().username)} offered a draw. You can accept it or keep playing.</p><div class="modal-actions"><button class="btn btn-light" data-action="decline-draw">Keep playing</button><button class="btn btn-primary" data-action="accept-draw">Accept draw</button></div></section></div>`;
+  }
   const modals = {
     resign: ["Resign this game?", "The game will end immediately and count as a loss. This cannot be undone.", "Keep playing", "Resign", "confirm-resign"],
     draw: ["Offer a draw?", "Your opponent can accept or decline. The game continues while they decide.", "Cancel", "Send offer", "confirm-draw"],
@@ -930,15 +1741,26 @@ function modalView() {
     profile: ["Edit profile", "Your username must still follow BoardCall's uniqueness and community rules.", "Cancel", "Save changes", "save-profile"]
   };
   const [title,text,cancel,confirm,action] = modals[state.modal] || ["BoardCall", "This action is ready in the prototype.", "Close", "Done", "close-modal"];
-  return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>${title}</h2><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">${text}</p>${state.modal === "profile" ? `<div class="field"><label>Display name</label><input id="profile-name" value="${escapeHTML(state.user.username)}"></div>` : state.modal === "report" ? `<div class="field"><label>Reason</label><select id="report-reason"><option>Harassment or abusive chat</option><option>Offensive username</option><option>Suspected cheating</option><option>Other safety concern</option></select></div>` : ""}<div class="modal-actions"><button class="btn btn-light" data-action="close-modal">${cancel}</button><button class="btn ${state.modal === "resign" ? "btn-danger" : "btn-primary"}" data-action="${action}">${confirm}</button></div></section></div>`;
+  const modalFields = state.modal === "profile"
+    ? `<div class="profile-avatar-editor">${avatar(state.user.username, "lg")}<div><label class="btn btn-light btn-sm" for="profile-avatar-file">Choose profile picture</label><input id="profile-avatar-file" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp"><p class="field-hint">JPG, PNG, or WebP. Images are cropped to a square and resized automatically.</p></div></div><div class="field"><label>Display name</label><input id="profile-name" value="${escapeHTML(state.user.username)}"></div>`
+    : state.modal === "report"
+      ? `<div class="field"><label>Reason</label><select id="report-reason"><option>Harassment or abusive chat</option><option>Offensive username</option><option>Suspected cheating</option><option>Other safety concern</option></select></div>`
+      : "";
+  return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>${title}</h2><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">${text}</p>${modalFields}<div class="modal-actions"><button class="btn btn-light" data-action="close-modal">${cancel}</button><button class="btn ${state.modal === "resign" ? "btn-danger" : "btn-primary"}" data-action="${action}">${confirm}</button></div></section></div>`;
 }
 
 function render() {
   const views = {
-    welcome: welcomeView, signup: signupView, login: loginView, username: usernameView,
+    welcome: welcomeView, signup: signupView, login: loginView,
+    forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
     home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
-    friends: friendsView, classes: classesView, profile: profileView, settings: settingsView
+    friends: friendsView, practice: practiceView, profile: profileView, publicProfile: publicProfileView, settings: settingsView,
+    privacyPolicy: privacyPolicyView, termsOfPlay: termsOfPlayView
   };
+  const pageTitles = { privacyPolicy: "Privacy Policy — BoardCall", termsOfPlay: "Terms of Play — BoardCall" };
+  document.title = state.view === "publicProfile" && state.publicProfile?.username
+    ? `${state.publicProfile.username} — BoardCall`
+    : pageTitles[state.view] || "BoardCall — Play. Talk. Improve.";
   app.innerHTML = (views[state.view] || welcomeView)();
   requestAnimationFrame(() => {
     const messages = document.querySelector("#message-list");
@@ -946,104 +1768,1072 @@ function render() {
     const reviewList = document.querySelector(".review-list");
     const activeMove = reviewList?.querySelector(".review-move.active");
     if (reviewList && activeMove) reviewList.scrollTop = activeMove.offsetTop - reviewList.clientHeight / 2;
+    syncCallMediaElements();
   });
 }
 
-function randomPlayerColor() {
-  if (globalThis.crypto?.getRandomValues) return crypto.getRandomValues(new Uint8Array(1))[0] % 2 ? "w" : "b";
-  return Math.random() >= .5 ? "w" : "b";
+function stopMatchPolling() {
+  if (state.matchPollTimer) clearTimeout(state.matchPollTimer);
+  state.matchPollTimer = null;
+  state.matchPollInFlight = false;
 }
 
-function launchGame() {
-  const minutes = Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes);
-  state.reviewWorker?.terminate();
-  state.reviewWorker = null;
-  state.game = createGame(minutes);
-  state.gameId = state.setup.type === "friend" ? "BC-84K2" : (globalThis.crypto?.randomUUID?.() || `game-${Date.now()}`);
-  state.playerColor = randomPlayerColor();
-  state.boardOrientation = state.playerColor;
-  state.selected = null;
-  state.legal = [];
-  state.promotion = null;
-  state.moveSubmitting = false;
-  state.reviewAnalysis = null;
-  state.reviewStatus = "idle";
-  state.gamePanel = state.setup.mode === "call" ? "comm" : "moves";
-  state.messages = [{ mine: false, text: "Good luck — have fun!", time: "Now" }];
+function realtimeURL(matchId) {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}/api/realtime?matchId=${encodeURIComponent(matchId)}`;
+}
+
+function socialRealtimeURL() {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}/api/social-realtime`;
+}
+
+function disconnectSocialRealtime({ reconnect = false } = {}) {
+  socialRuntime.generation += 1;
+  clearTimeout(socialRuntime.reconnectTimer);
+  clearInterval(socialRuntime.heartbeatTimer);
+  socialRuntime.reconnectTimer = null;
+  socialRuntime.heartbeatTimer = null;
+  const socket = socialRuntime.socket;
+  socialRuntime.socket = null;
+  if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "Account stream closed");
+  if (reconnect && state.user.id) socialRuntime.reconnectTimer = setTimeout(connectSocialRealtime, 1200);
+}
+
+function connectSocialRealtime() {
+  if (!state.user.id || !state.user.username) return;
+  disconnectSocialRealtime();
+  const generation = socialRuntime.generation;
+  const socket = new WebSocket(socialRealtimeURL());
+  socialRuntime.socket = socket;
+  socket.onopen = () => {
+    if (generation !== socialRuntime.generation) return;
+    socialRuntime.heartbeatTimer = setInterval(() => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping", sentAt: Date.now() }));
+    }, 15000);
+  };
+  socket.onmessage = async event => {
+    if (generation !== socialRuntime.generation) return;
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === "presence") {
+      const friend = state.friends.find(player => player.id === message.userId);
+      if (friend) {
+        friend.online = Boolean(message.online);
+        state.friendsOnline = state.friends.filter(player => player.online).length;
+        if (["home","friends"].includes(state.view)) render();
+      }
+      return;
+    }
+    if (["social-ready", "social-update"].includes(message.type) && message.overview) {
+      applySocial(message.overview);
+      const eventType = message.event?.type || "";
+      if (eventType === "challenge-accepted" && message.event.matchId) {
+        try {
+          const result = await apiRequest(`/api/matches/${message.event.matchId}`);
+          openMatchedGame(result.match, { announce: true });
+          return;
+        } catch {}
+      }
+      if (state.view === "publicProfile") await refreshCurrentPublicProfile();
+      else if (["home","friends","settings"].includes(state.view) || state.modal === "notifications") render();
+    }
+  };
+  socket.onclose = () => {
+    if (generation !== socialRuntime.generation || !state.user.id) return;
+    clearInterval(socialRuntime.heartbeatTimer);
+    socialRuntime.reconnectTimer = setTimeout(connectSocialRealtime, 1200);
+  };
+}
+
+function updateConnectionIndicator() {
+  const indicator = document.querySelector(".connection-quality");
+  if (!indicator) return;
+  const unstable = state.realtime.status === "connected" && Number.isFinite(state.realtime.latency) && state.realtime.latency > 500;
+  const label = state.realtime.status === "connected" ? (unstable ? "Unstable" : "Good") : "Reconnecting";
+  indicator.className = `connection-quality ${state.realtime.status === "connected" ? (unstable ? "unstable" : "good") : "reconnecting"}`;
+  indicator.title = `Game connection: ${label}`;
+  indicator.lastChild.textContent = label;
+}
+
+function setRealtimeStatus(status, latency = state.realtime.latency) {
+  state.realtime.status = status;
+  state.realtime.latency = latency;
+  updateConnectionIndicator();
+}
+
+function sendRealtime(payload) {
+  const socket = realtimeRuntime.socket;
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify(payload));
+  return true;
+}
+
+function rejectPendingRealtime(code = "REALTIME_UNAVAILABLE", message = "The real-time game connection was interrupted.") {
+  for (const pending of realtimeRuntime.pending.values()) {
+    const error = new Error(message);
+    error.code = code;
+    pending.reject(error);
+  }
+  realtimeRuntime.pending.clear();
+}
+
+function disconnectRealtime({ reconnect = false } = {}) {
+  realtimeRuntime.generation += 1;
+  if (realtimeRuntime.reconnectTimer) clearTimeout(realtimeRuntime.reconnectTimer);
+  if (realtimeRuntime.heartbeatTimer) clearInterval(realtimeRuntime.heartbeatTimer);
+  realtimeRuntime.reconnectTimer = null;
+  realtimeRuntime.heartbeatTimer = null;
+  const socket = realtimeRuntime.socket;
+  realtimeRuntime.socket = null;
+  if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "Leaving match.");
+  rejectPendingRealtime();
+  if (!reconnect) {
+    realtimeRuntime.matchId = null;
+    realtimeRuntime.reconnectAttempts = 0;
+    setRealtimeStatus("offline", null);
+  }
+}
+
+async function syncMatchAfterReconnect() {
+  if (!state.gameId || state.game?.status !== "active") return;
+  try {
+    const result = await apiRequest(`/api/matches/${state.gameId}`);
+    if (result.match?.id === state.gameId) applyMatchSnapshot(result.match);
+  } catch {}
+}
+
+function scheduleRealtimeReconnect(matchId) {
+  if (!matchId || state.gameId !== matchId || state.game?.status !== "active") return;
+  if (realtimeRuntime.reconnectTimer) return;
+  setRealtimeStatus("reconnecting", null);
+  if (state.setup.mode === "call" && !state.call.endedByUser && state.call.status !== "unavailable") {
+    state.call.status = "reconnecting";
+  }
+  render();
+  const delay = Math.min(8_000, 400 * (2 ** Math.min(realtimeRuntime.reconnectAttempts, 4)));
+  realtimeRuntime.reconnectTimer = setTimeout(() => {
+    realtimeRuntime.reconnectTimer = null;
+    realtimeRuntime.reconnectAttempts += 1;
+    void syncMatchAfterReconnect();
+    connectRealtime(matchId);
+  }, delay);
+}
+
+function startRealtimeHeartbeat() {
+  if (realtimeRuntime.heartbeatTimer) clearInterval(realtimeRuntime.heartbeatTimer);
+  realtimeRuntime.lastPongAt = Date.now();
+  const ping = () => {
+    const socket = realtimeRuntime.socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (Date.now() - realtimeRuntime.lastPongAt > 25_000) {
+      socket.close(4000, "Heartbeat timed out.");
+      return;
+    }
+    sendRealtime({ type: "ping", sentAt: Date.now() });
+  };
+  ping();
+  realtimeRuntime.heartbeatTimer = setInterval(ping, 10_000);
+}
+
+function connectRealtime(matchId) {
+  if (!matchId || typeof WebSocket === "undefined") {
+    scheduleRealtimeReconnect(matchId);
+    return;
+  }
+  if (realtimeRuntime.socket?.readyState === WebSocket.OPEN && realtimeRuntime.matchId === matchId) return;
+  disconnectRealtime({ reconnect: true });
+  realtimeRuntime.matchId = matchId;
+  const generation = realtimeRuntime.generation;
+  setRealtimeStatus(realtimeRuntime.reconnectAttempts ? "reconnecting" : "connecting", null);
+
+  let socket;
+  try { socket = new WebSocket(realtimeURL(matchId)); } catch { scheduleRealtimeReconnect(matchId); return; }
+  realtimeRuntime.socket = socket;
+
+  socket.addEventListener("message", event => {
+    if (generation !== realtimeRuntime.generation) return;
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    void handleRealtimeMessage(message);
+  });
+  socket.addEventListener("close", () => {
+    if (generation !== realtimeRuntime.generation) return;
+    realtimeRuntime.socket = null;
+    if (realtimeRuntime.heartbeatTimer) clearInterval(realtimeRuntime.heartbeatTimer);
+    realtimeRuntime.heartbeatTimer = null;
+    rejectPendingRealtime();
+    if (callRuntime.peer) restartCall("reconnecting");
+    scheduleRealtimeReconnect(matchId);
+  });
+  socket.addEventListener("error", () => {
+    if (generation === realtimeRuntime.generation) setRealtimeStatus("reconnecting", null);
+  });
+}
+
+async function handleRealtimeMessage(message) {
+  if (message.type === "ready") {
+    realtimeRuntime.reconnectAttempts = 0;
+    setRealtimeStatus("connected", 0);
+    startRealtimeHeartbeat();
+    if (message.match?.id === state.gameId) applyMatchSnapshot(message.match);
+    if (message.rtcConfig) callRuntime.rtcConfig = message.rtcConfig;
+    if (state.setup.mode === "call" && state.game?.status === "active" && !state.call.endedByUser) {
+      await initializeCall(message.rtcConfig || callRuntime.rtcConfig);
+    }
+    return;
+  }
+  if (message.type === "pong") {
+    realtimeRuntime.lastPongAt = Date.now();
+    const latency = message.sentAt ? Math.max(0, Date.now() - Number(message.sentAt)) : null;
+    setRealtimeStatus("connected", latency);
+    if (state.clockSync && Number.isFinite(Number(message.serverNow))) {
+      state.clockSync.offsetMs = Number(message.serverNow) - Date.now() + Math.max(0, Number(latency) || 0) / 2;
+    }
+    return;
+  }
+  if (message.type === "match-snapshot") {
+    if (message.match?.id === state.gameId) applyMatchSnapshot(message.match);
+    if (message.requestId && realtimeRuntime.pending.has(message.requestId)) {
+      realtimeRuntime.pending.get(message.requestId).resolve(message.match);
+      realtimeRuntime.pending.delete(message.requestId);
+    }
+    return;
+  }
+  if (message.type === "error") {
+    if (message.match?.id === state.gameId) applyMatchSnapshot(message.match);
+    if (message.requestId && realtimeRuntime.pending.has(message.requestId)) {
+      const error = new Error(message.message || "The server rejected that move.");
+      error.code = message.code;
+      error.status = message.status;
+      realtimeRuntime.pending.get(message.requestId).reject(error);
+      realtimeRuntime.pending.delete(message.requestId);
+    } else if (message.code === "CALL_UNAVAILABLE" || message.code === "INVALID_CALL_SIGNAL") {
+      state.call.status = "unavailable";
+      state.call.error = message.message;
+      render();
+    }
+    return;
+  }
+  if (message.type === "peer-presence") {
+    if (!message.connected) {
+      state.call.peerPresent = false;
+      if (callRuntime.peer?.connectionState === "connected") state.call.status = "reconnecting";
+    }
+    if (state.view === "game" && state.setup.mode === "call") render();
+    return;
+  }
+  if (message.type === "call-peer-ready") {
+    state.call.peerPresent = Boolean(message.ready);
+    if (message.ready && !callRuntime.peer && callRuntime.localStream) createPeerConnection();
+    if (state.playerColor === "w" && message.ready) await makeCallOffer();
+    render();
+    return;
+  }
+  if (message.type === "call-peer-state") {
+    if (!message.camera) state.call.remoteCamera = false;
+    render();
+    return;
+  }
+  if (message.type === "call-peer-left") {
+    state.call.peerPresent = false;
+    state.call.remoteCamera = false;
+    if (state.game?.status === "active" && !state.call.endedByUser) state.call.status = "reconnecting";
+    closePeerConnection();
+    render();
+    return;
+  }
+  if (message.type === "signal") {
+    await handleCallSignal(message.signal);
+    return;
+  }
+  if (message.type === "call-ended") cleanupCall({ notify: false });
+}
+
+function sendRealtimeMove(move, requestId, expectedRevision) {
+  return new Promise((resolve, reject) => {
+    if (!sendRealtime({ type: "move", requestId, expectedRevision, move })) {
+      const error = new Error("The real-time game connection is unavailable.");
+      error.code = "REALTIME_UNAVAILABLE";
+      reject(error);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!realtimeRuntime.pending.has(requestId)) return;
+      realtimeRuntime.pending.delete(requestId);
+      const error = new Error("The real-time move confirmation timed out.");
+      error.code = "REALTIME_TIMEOUT";
+      reject(error);
+    }, 5_000);
+    realtimeRuntime.pending.set(requestId, {
+      resolve: value => { clearTimeout(timer); resolve(value); },
+      reject: error => { clearTimeout(timer); reject(error); }
+    });
+  });
+}
+
+function callStatus(status, error = state.call.error) {
+  state.call.status = status;
+  state.call.error = error || "";
+  if (state.view === "game" && state.setup.mode === "call") render();
+}
+
+function syncCallMediaElements() {
+  const local = document.querySelector("#local-call-media");
+  const remoteVideo = document.querySelector("#remote-call-media");
+  const remoteAudio = document.querySelector("#remote-call-audio");
+  if (local && local.srcObject !== callRuntime.localStream) local.srcObject = callRuntime.localStream;
+  if (remoteVideo && remoteVideo.srcObject !== callRuntime.remoteStream) remoteVideo.srcObject = callRuntime.remoteStream;
+  if (remoteAudio && remoteAudio.srcObject !== callRuntime.remoteStream) remoteAudio.srcObject = callRuntime.remoteStream;
+  local?.play().catch(() => {});
+  remoteVideo?.play().catch(() => {});
+  if (remoteAudio && callRuntime.remoteStream?.getAudioTracks().length) {
+    remoteAudio.play().then(() => {
+      if (state.call.needsPlayback) {
+        state.call.needsPlayback = false;
+        document.querySelector('[data-action="resume-call-media"]')?.remove();
+      }
+    }).catch(() => {
+      if (!state.call.needsPlayback) {
+        state.call.needsPlayback = true;
+        render();
+      }
+    });
+  }
+}
+
+function closePeerConnection() {
+  if (callRuntime.reconnectTimer) clearTimeout(callRuntime.reconnectTimer);
+  callRuntime.reconnectTimer = null;
+  const peer = callRuntime.peer;
+  callRuntime.peer = null;
+  callRuntime.videoSender = null;
+  callRuntime.pendingCandidates = [];
+  if (peer) {
+    peer.ontrack = null;
+    peer.onicecandidate = null;
+    peer.onconnectionstatechange = null;
+    peer.close();
+  }
+  for (const track of callRuntime.remoteStream?.getTracks() || []) track.stop();
+  callRuntime.remoteStream = null;
+  state.call.remoteCamera = false;
+}
+
+function createPeerConnection() {
+  closePeerConnection();
+  if (typeof RTCPeerConnection === "undefined") throw new Error("This browser does not support WebRTC calls.");
+  const peer = new RTCPeerConnection({
+    iceServers: callRuntime.rtcConfig?.iceServers || [],
+    bundlePolicy: "max-bundle",
+    iceCandidatePoolSize: 4
+  });
+  callRuntime.peer = peer;
+  callRuntime.remoteStream = new MediaStream();
+
+  for (const track of callRuntime.localStream?.getAudioTracks() || []) {
+    const sender = peer.addTrack(track, callRuntime.localStream);
+    const parameters = sender.getParameters();
+    parameters.encodings = parameters.encodings?.length ? parameters.encodings : [{}];
+    parameters.encodings[0].maxBitrate = 64_000;
+    parameters.encodings[0].priority = "high";
+    parameters.encodings[0].networkPriority = "high";
+    void sender.setParameters(parameters).catch(() => {});
+  }
+  const videoTransceiver = peer.addTransceiver("video", { direction: "sendrecv" });
+  callRuntime.videoSender = videoTransceiver.sender;
+  const videoTrack = callRuntime.localStream?.getVideoTracks()?.[0] || null;
+  if (videoTrack) void callRuntime.videoSender.replaceTrack(videoTrack);
+  const videoParameters = callRuntime.videoSender.getParameters();
+  videoParameters.encodings = videoParameters.encodings?.length ? videoParameters.encodings : [{}];
+  videoParameters.encodings[0].maxBitrate = 400_000;
+  videoParameters.encodings[0].priority = "low";
+  videoParameters.encodings[0].networkPriority = "low";
+  videoParameters.degradationPreference = "balanced";
+  void callRuntime.videoSender.setParameters(videoParameters).catch(() => {});
+
+  peer.onicecandidate = event => {
+    const candidate = event.candidate ? (event.candidate.toJSON?.() || {
+      candidate: event.candidate.candidate,
+      sdpMid: event.candidate.sdpMid,
+      sdpMLineIndex: event.candidate.sdpMLineIndex,
+      usernameFragment: event.candidate.usernameFragment
+    }) : null;
+    sendRealtime({ type: "signal", signal: { kind: "candidate", candidate } });
+  };
+  peer.ontrack = event => {
+    const track = event.track;
+    if (!callRuntime.remoteStream.getTracks().some(existing => existing.id === track.id)) callRuntime.remoteStream.addTrack(track);
+    if (track.kind === "video") {
+      const update = enabled => {
+        state.call.remoteCamera = enabled && track.readyState === "live";
+        if (state.view === "game" && state.gamePanel === "comm") render();
+      };
+      track.onunmute = () => update(true);
+      track.onmute = () => update(false);
+      track.onended = () => update(false);
+      update(!track.muted);
+    }
+    syncCallMediaElements();
+  };
+  peer.onconnectionstatechange = () => {
+    if (peer !== callRuntime.peer || state.call.endedByUser) return;
+    if (peer.connectionState === "connected") {
+      if (callRuntime.reconnectTimer) clearTimeout(callRuntime.reconnectTimer);
+      callRuntime.reconnectTimer = null;
+      callStatus("connected", "");
+    } else if (["new", "connecting"].includes(peer.connectionState)) {
+      callStatus("connecting", "");
+    } else if (peer.connectionState === "disconnected") {
+      callStatus("reconnecting", "Unable to connect the call. Retrying…");
+      callRuntime.reconnectTimer = setTimeout(() => {
+        if (callRuntime.peer === peer && peer.connectionState === "disconnected") restartCall("reconnecting");
+      }, 3_000);
+    } else if (peer.connectionState === "failed") {
+      restartCall("reconnecting");
+    }
+  };
+  syncCallMediaElements();
+  return peer;
+}
+
+async function initializeCall(config = callRuntime.rtcConfig) {
+  if (callRuntime.starting) return callRuntime.starting;
+  if (state.call.endedByUser || state.game?.status !== "active" || state.setup.mode !== "call") return;
+  callRuntime.rtcConfig = config || { iceServers: [] };
+  state.call.turnAvailable = Boolean(callRuntime.rtcConfig.turnAvailable);
+  state.call.error = "";
+  state.call.status = "connecting";
+  render();
+
+  callRuntime.starting = (async () => {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      state.call.status = "unavailable";
+      state.call.error = "Call Mode requires HTTPS and a browser with microphone support.";
+      render();
+      return;
+    }
+    if (!callRuntime.localStream?.getAudioTracks().length) {
+      try {
+        callRuntime.localStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false
+        });
+        if (state.call.endedByUser || state.game?.status !== "active" || state.setup.mode !== "call") {
+          for (const track of callRuntime.localStream.getTracks()) track.stop();
+          callRuntime.localStream = null;
+          return;
+        }
+        state.call.mic = true;
+      } catch {
+        state.call.status = "unavailable";
+        state.call.error = "Microphone access is required for voice chat. You can enable it in your browser/device settings.";
+        render();
+        return;
+      }
+    }
+    createPeerConnection();
+    sendRealtime({ type: "call-ready", camera: state.call.camera });
+    sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
+    render();
+  })().finally(() => { callRuntime.starting = null; });
+  return callRuntime.starting;
+}
+
+async function makeCallOffer({ iceRestart = false } = {}) {
+  const peer = callRuntime.peer;
+  if (!peer || state.playerColor !== "w" || peer.signalingState !== "stable") return;
+  try {
+    const offer = await peer.createOffer({ iceRestart });
+    if (peer !== callRuntime.peer) return;
+    await peer.setLocalDescription(offer);
+    sendRealtime({ type: "signal", signal: { kind: "description", description: peer.localDescription.toJSON?.() || peer.localDescription } });
+  } catch {
+    restartCall("reconnecting");
+  }
+}
+
+async function handleCallSignal(signal) {
+  if (!signal || state.call.endedByUser || state.setup.mode !== "call") return;
+  if (!callRuntime.peer) await initializeCall(callRuntime.rtcConfig);
+  const peer = callRuntime.peer;
+  if (!peer) return;
+  try {
+    if (signal.kind === "description") {
+      await peer.setRemoteDescription(signal.description);
+      for (const candidate of callRuntime.pendingCandidates.splice(0)) await peer.addIceCandidate(candidate);
+      if (signal.description.type === "offer") {
+        const answer = await peer.createAnswer();
+        await peer.setLocalDescription(answer);
+        sendRealtime({ type: "signal", signal: { kind: "description", description: peer.localDescription.toJSON?.() || peer.localDescription } });
+      }
+    } else if (signal.kind === "candidate") {
+      if (peer.remoteDescription) await peer.addIceCandidate(signal.candidate);
+      else callRuntime.pendingCandidates.push(signal.candidate);
+    }
+  } catch {
+    restartCall("reconnecting");
+  }
+}
+
+function restartCall(status = "reconnecting") {
+  if (state.call.endedByUser || state.game?.status !== "active" || state.setup.mode !== "call") return;
+  closePeerConnection();
+  state.call.status = status;
+  state.call.error = "Unable to connect the call. Retrying…";
+  render();
+  callRuntime.reconnectTimer = setTimeout(() => {
+    callRuntime.reconnectTimer = null;
+    if (realtimeRuntime.socket?.readyState === WebSocket.OPEN) {
+      try {
+        createPeerConnection();
+        sendRealtime({ type: "call-ready", camera: state.call.camera });
+      } catch {
+        state.call.status = "unavailable";
+        state.call.error = "Call unavailable";
+        render();
+      }
+    }
+  }, 700);
+}
+
+function cleanupCall({ notify = false, endedByUser = false, rerender = true } = {}) {
+  if (notify) sendRealtime({ type: "call-leave" });
+  closePeerConnection();
+  for (const track of callRuntime.localStream?.getTracks() || []) track.stop();
+  callRuntime.localStream = null;
+  state.call.mic = false;
+  state.call.camera = false;
+  state.call.remoteCamera = false;
+  state.call.peerPresent = false;
+  state.call.needsPlayback = false;
+  state.call.endedByUser = endedByUser;
+  state.call.status = endedByUser ? "unavailable" : "idle";
+  state.call.error = endedByUser ? "You left the call. The chess game is still active." : "";
+  if (rerender && state.view === "game" && state.setup.mode === "call") render();
+}
+
+async function toggleMicrophone() {
+  const track = callRuntime.localStream?.getAudioTracks()?.[0];
+  if (!track) {
+    await initializeCall(callRuntime.rtcConfig);
+    return;
+  }
+  track.enabled = !track.enabled;
+  state.call.mic = track.enabled;
+  sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
+  render();
+}
+
+async function toggleCamera() {
+  if (!callRuntime.localStream || !callRuntime.peer) return;
+  if (state.call.camera) {
+    await callRuntime.videoSender?.replaceTrack(null);
+    for (const track of callRuntime.localStream.getVideoTracks()) {
+      callRuntime.localStream.removeTrack(track);
+      track.stop();
+    }
+    state.call.camera = false;
+    state.call.error = "";
+  } else {
+    try {
+      const cameraStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } }
+      });
+      const track = cameraStream.getVideoTracks()[0];
+      callRuntime.localStream.addTrack(track);
+      await callRuntime.videoSender.replaceTrack(track);
+      state.call.camera = true;
+      state.call.error = "";
+    } catch {
+      state.call.camera = false;
+      state.call.error = "Camera access was denied. Voice chat is still available.";
+    }
+  }
+  sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
+  render();
+}
+
+async function resumeCallMedia() {
+  const remote = document.querySelector("#remote-call-audio");
+  try {
+    await remote?.play();
+    state.call.needsPlayback = false;
+    render();
+  } catch {
+    state.call.needsPlayback = true;
+  }
+}
+
+async function testAudioDevices() {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    toast("Audio testing requires HTTPS and browser media support");
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    const context = audioContext();
+    if (!context) throw new Error("Audio playback is unavailable.");
+    await context.resume();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(.0001, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(.08, context.currentTime + .02);
+    gain.gain.exponentialRampToValueAtTime(.0001, context.currentTime + .22);
+    oscillator.frequency.value = 660;
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + .24);
+
+    const source = context.createMediaStreamSource(stream);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    const samples = new Uint8Array(analyser.frequencyBinCount);
+    let peak = 0;
+    const startedAt = performance.now();
+    while (performance.now() - startedAt < 1_200) {
+      analyser.getByteFrequencyData(samples);
+      peak = Math.max(peak, ...samples);
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    source.disconnect();
+    analyser.disconnect();
+    toast(peak > 12 ? "Speaker tone played and microphone audio detected" : "Speaker tone played. Microphone is connected, but no sound was detected");
+  } catch {
+    toast("Microphone access is required for the device test. Enable it in browser settings.");
+  } finally {
+    for (const track of stream?.getTracks() || []) track.stop();
+  }
+}
+
+function messageTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Now" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
+  if (!match?.id) return;
+  const sameMatch = state.gameId === match.id;
+  const previousHistoryLength = sameMatch ? state.game?.history?.length || 0 : 0;
+  const previousRevision = sameMatch ? state.matchRevision : -1;
+  const hadIncomingDrawOffer = state.incomingDrawOffer;
+  if (!sameMatch) clearBoardDrawings({ disableMode: true, refresh: false });
+  else if ((match.game?.history?.length || 0) !== previousHistoryLength) clearBoardDrawings({ refresh: false });
+  if (!sameMatch) {
+    state.matchRatingStart = Number(state.user.rating) || 1200;
+    state.ratingResult = null;
+  }
+  if (match.ratingResult) {
+    const before = Number(match.ratingResult.before);
+    const after = Number(match.ratingResult.after);
+    const change = Number(match.ratingResult.change);
+    if ([before, after, change].every(Number.isFinite)) {
+      state.ratingResult = { before, after, change };
+      state.user.rating = after;
+    }
+  }
+  state.gameId = match.id;
+  state.playerColor = match.playerColor;
+  state.boardOrientation = sameMatch ? state.boardOrientation : match.playerColor;
+  state.opponent = match.opponent;
+  state.setup = { ...state.setup, type: "online", minutes: match.minutes, mode: match.mode, rated: match.rated !== false };
+  state.game = match.game;
+  state.matchRevision = match.revision;
+  state.clockSync = match.timing ? {
+    turnDeadlineAt: match.timing.turnDeadlineAt,
+    offsetMs: Number(match.timing.serverNow) - Date.now() + Math.max(0, Number(state.realtime.latency) || 0) / 2
+  } : null;
+  state.messages = (match.messages || []).map(message => ({ ...message, time: messageTime(message.createdAt) }));
+  state.drawOfferPending = Boolean(match.drawOfferPending);
+  state.incomingDrawOffer = Boolean(match.drawOffer);
   state.matchmaking = false;
   state.matchmakingStep = 0;
-  state.resultVisible = false;
-  state.view = "game";
-  render();
-  requestAnimationFrame(() => window.scrollTo(0, 0));
-  toast(`You have the ${state.playerColor === "w" ? "white" : "black"} pieces`);
-  if (state.playerColor === "b") scheduleOpponentMove();
-}
+  state.moveSubmitting = false;
 
-function beginMatchmaking() {
-  state.matchmaking = true;
-  state.matchmakingStep = state.setup.type === "friend" ? 1 : 0;
-  render();
-  const token = Symbol("match");
-  state.matchToken = token;
-  if (state.setup.type === "online") {
-    setTimeout(() => {
-      if (state.matchToken !== token || !state.matchmaking) return;
-      state.matchmakingStep = 1;
-      render();
-    }, 1050);
-  }
-  setTimeout(() => {
-    if (state.matchToken !== token || !state.matchmaking) return;
-    launchGame();
-  }, state.setup.type === "online" ? 2100 : 1300);
-}
-
-function movePriority(move) {
-  const pieceValue = { q: 9, r: 5, b: 3, n: 3, p: 1, k: 0 };
-  const center = 3.5 - (Math.abs(move.to.row - 3.5) + Math.abs(move.to.col - 3.5)) / 2;
-  return (move.capture ? pieceValue[move.capture.type] * 12 : 0) + (move.promotion ? pieceValue[move.promotion] * 10 : 0) + center + Math.random() * 4;
-}
-
-function scheduleOpponentMove() {
-  if (!state.game || state.game.status !== "active" || state.game.turn === state.playerColor || state.thinking) return;
-  state.thinking = true;
-  setTimeout(() => {
-    if (!state.game || state.game.status !== "active" || state.game.turn === state.playerColor) { state.thinking = false; return; }
-    const moves = allLegalMoves(state.game);
-    moves.sort((a, b) => movePriority(b) - movePriority(a));
-    if (moves[0]) publishMove(playMove(state.game, moves[0]));
-    state.thinking = false;
+  if (open) {
+    if (!sameMatch) {
+      cleanupCall({ notify: false, rerender: false });
+      state.call.endedByUser = false;
+      state.call.status = match.mode === "call" ? "connecting" : "idle";
+      state.call.error = "";
+    }
+    state.reviewWorker?.terminate();
+    state.reviewWorker = null;
     state.selected = null;
     state.legal = [];
-    render();
+    state.promotion = null;
+    state.premoves = [];
+    state.premoveSelection = null;
+    state.premoveLegal = [];
+    state.reviewAnalysis = null;
+    state.reviewStatus = "idle";
+    state.gamePanel = match.mode === "call" ? "comm" : "moves";
+    state.resultVisible = false;
+    state.endSoundForGame = null;
+    state.view = "game";
+  }
+
+  if (state.incomingDrawOffer && !hadIncomingDrawOffer && state.game.status === "active") state.modal = "draw-response";
+  const revisionChanged = previousRevision !== match.revision;
+  const newestMove = sameMatch && state.game.history.length > previousHistoryLength ? state.game.history.at(-1) : null;
+  if (open || revisionChanged) {
+    const needsFullRender = open || !sameMatch || hadIncomingDrawOffer !== state.incomingDrawOffer || state.game.status !== "active";
+    if (needsFullRender) render();
+    else renderGameLiveUpdate();
+    if (newestMove?.color !== state.playerColor) playMoveSound(newestMove);
     checkGameComplete();
-  }, 650 + Math.random() * 650);
+    if (newestMove?.color !== state.playerColor) void attemptPremove();
+  } else {
+    document.querySelectorAll("[data-clock-color]").forEach(clock => {
+      const color = clock.dataset.clockColor;
+      clock.textContent = formatClock(state.game.clocks[color]);
+    });
+  }
+  if (state.game.status !== "active") {
+    stopMatchPolling();
+    cleanupCall({ notify: false, rerender: false });
+    disconnectRealtime({ reconnect: false });
+    if (state.historySyncedGameId !== match.id) {
+      state.historySyncedGameId = match.id;
+      void refreshGameHistory({ rerender: false });
+    }
+  }
+  if (announce) {
+    toast(`Matched with ${match.opponent.username} — you have the ${match.playerColor === "w" ? "white" : "black"} pieces`);
+    playSound("start");
+  }
+}
+
+function openMatchedGame(match, options = {}) {
+  stopMatchPolling();
+  applyMatchSnapshot(match, { open: true, ...options });
+  requestAnimationFrame(() => window.scrollTo(0, 0));
+  if (state.game?.status === "active") connectRealtime(match.id);
+}
+
+async function pollMatchmaking(token) {
+  if (state.matchToken !== token || !state.matchmaking) return;
+  try {
+    const result = await apiRequest("/api/matchmaking/status");
+    if (state.matchToken !== token || !state.matchmaking) return;
+    if (result.status === "matched") {
+      openMatchedGame(result.match, { announce: true });
+      return;
+    }
+  } catch (error) {
+    state.matchmaking = false;
+    render();
+    toast(error.message);
+    return;
+  }
+  state.matchPollTimer = setTimeout(() => pollMatchmaking(token), 900);
+}
+
+async function beginMatchmaking() {
+  if (state.setup.type !== "online") {
+    toast("Private invites are not available yet. Choose Competitive online to play a real registered player.");
+    return;
+  }
+  stopMatchPolling();
+  state.matchmaking = true;
+  state.matchmakingStep = 0;
+  const token = Symbol("real-match");
+  state.matchToken = token;
+  render();
+  try {
+    const result = await apiRequest("/api/matchmaking/join", {
+      method: "POST",
+      body: { minutes: Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes), mode: state.setup.mode }
+    });
+    if (state.matchToken !== token || !state.matchmaking) return;
+    if (result.status === "matched") {
+      openMatchedGame(result.match, { announce: true });
+      return;
+    }
+    state.matchPollTimer = setTimeout(() => pollMatchmaking(token), 650);
+  } catch (error) {
+    state.matchmaking = false;
+    render();
+    toast(error.message);
+  }
+}
+
+async function cancelMatchmaking() {
+  state.matchToken = null;
+  state.matchmaking = false;
+  stopMatchPolling();
+  render();
+  try { await apiRequest("/api/matchmaking", { method: "DELETE" }); } catch {}
 }
 
 function checkGameComplete() {
   if (state.game?.status !== "active" && state.view === "game") {
+    clearPremove();
+    clearBoardDrawings({ disableMode: true });
+    if (state.setup.type === "practice") void savePracticeGame();
+    if (state.endSoundForGame !== state.gameId) {
+      state.endSoundForGame = state.gameId;
+      playSound(state.game.status === "checkmate" ? "checkmate" : "end");
+    }
     setTimeout(() => {
       if (state.view === "game") { state.resultVisible = true; render(); }
     }, 450);
   }
 }
 
+function ensurePracticeWorker() {
+  if (practiceRuntime.worker) return practiceRuntime.worker;
+  const worker = new Worker("/practice-worker.js", { type: "module" });
+  worker.onmessage = event => {
+    const pending = practiceRuntime.pending;
+    if (!pending || event.data?.requestId !== pending.id) return;
+    practiceRuntime.pending = null;
+    if (event.data.type === "error") pending.reject(new Error(event.data.message));
+    else pending.resolve(event.data);
+  };
+  worker.onerror = () => {
+    practiceRuntime.pending?.reject(new Error("The practice engine stopped unexpectedly."));
+    practiceRuntime.pending = null;
+    worker.terminate();
+    practiceRuntime.worker = null;
+  };
+  practiceRuntime.worker = worker;
+  return worker;
+}
+
+function requestPracticeMove() {
+  const id = ++practiceRuntime.requestId;
+  return new Promise((resolve, reject) => {
+    practiceRuntime.pending = { id, resolve, reject };
+    ensurePracticeWorker().postMessage({ type: "move", requestId: id, level: state.practice.bot?.id || "club", game: structuredClone(state.game) });
+  });
+}
+
+async function playPracticeBotMove() {
+  if (state.setup.type !== "practice" || state.game?.status !== "active" || state.game.turn === state.playerColor || state.practice.thinking) return;
+  state.practice.thinking = true;
+  renderGameLiveUpdate();
+  try {
+    const result = await requestPracticeMove();
+    if (state.setup.type !== "practice" || state.game?.status !== "active" || state.game.turn === state.playerColor) return;
+    await new Promise(resolve => setTimeout(resolve, Math.max(120, Number(result.delay) || 250)));
+    clearBoardDrawings({ refresh: false });
+    const record = playMove(state.game, result.move);
+    if (!record) throw new Error("The practice engine returned an illegal move.");
+    state.practice.thinking = false;
+    playMoveSound(record);
+    render();
+    checkGameComplete();
+  } catch (error) {
+    state.practice.thinking = false;
+    renderGameLiveUpdate();
+    toast(error.message || "The practice engine could not move.");
+  }
+}
+
+function startPracticeGame() {
+  const bot = state.practice.bot;
+  if (!bot) return;
+  const choice = state.practice.setup.color;
+  const playerColor = choice === "random" ? (Math.random() < .5 ? "w" : "b") : choice;
+  const noTimer = state.practice.setup.time === "none";
+  const minutes = noTimer ? 60 : state.practice.setup.time === "custom" ? Number(state.practice.setup.custom) : Number(state.practice.setup.time);
+  state.game = createGame(minutes);
+  state.setup = { ...state.setup, type: "practice", mode: "chat", minutes };
+  state.playerColor = playerColor;
+  state.boardOrientation = playerColor;
+  state.opponent = { username: bot.name, avatar: null, rating: Number(String(bot.elo).replace("+", "")) || 1200 };
+  state.practice.noTimer = noTimer;
+  state.practice.thinking = false;
+  state.practice.savedId = null;
+  state.gameId = globalThis.crypto?.randomUUID?.() || `practice-${Date.now()}`;
+  state.selected = null; state.legal = []; state.promotion = null; clearPremove(); clearBoardDrawings({ disableMode: true, refresh: false });
+  state.messages = [];
+  state.gamePanel = "moves";
+  state.resultVisible = false;
+  state.view = "game";
+  state.modal = null;
+  render();
+  playSound("start");
+  if (playerColor === "b") void playPracticeBotMove();
+}
+
+async function savePracticeGame() {
+  if (!state.game || state.practice.savedId || state.setup.type !== "practice") return;
+  const payload = {
+    id: state.gameId, bot: state.practice.bot, playerColor: state.playerColor,
+    minutes: Number(state.setup.minutes) || 5, noTimer: state.practice.noTimer,
+    assistance: state.practice.setup, status: state.game.status, winner: state.game.winner,
+    moves: state.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null })),
+    clocks: state.game.clocks
+  };
+  try {
+    const result = await apiRequest("/api/practice-games", { method: "POST", body: payload });
+    state.practice.savedId = result.game?.id || state.gameId;
+    void refreshPracticeHistory({ rerender: false });
+  } catch (error) { toast(error.message || "Practice history could not be saved."); }
+}
+
+function undoPracticeTurn() {
+  if (state.setup.type !== "practice" || !state.practice.setup.allowUndo || state.practice.thinking || state.game.history.length < 2) return;
+  const moves = state.game.history.slice(0, -2).map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null }));
+  const rebuilt = createGame(Number(state.setup.minutes) || 60);
+  for (const move of moves) playMove(rebuilt, move);
+  state.game = rebuilt;
+  state.practice.savedId = null;
+  clearPremove();
+  clearBoardDrawings({ refresh: false });
+  renderGameLiveUpdate();
+  toast("Last turn undone");
+}
+
+function clearPremove() {
+  state.premoves = [];
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+}
+
+function projectedPremoveGame() {
+  const projected = structuredClone(state.game);
+  for (const queued of state.premoves) {
+    projected.turn = state.playerColor;
+    projected.status = "active";
+    projected.winner = null;
+    if (!playMove(projected, queued)) break;
+  }
+  projected.turn = state.playerColor;
+  projected.status = "active";
+  projected.winner = null;
+  return projected;
+}
+
+function queuePremove(move) {
+  if (state.user.preferences?.premove === false) {
+    toast("Premove is disabled in Settings.");
+    return;
+  }
+  if (state.premoves.length >= 5) {
+    toast("You can queue up to 5 premoves.");
+    return;
+  }
+  state.premoves.push({ from: { ...move.from }, to: { ...move.to }, promotion: move.promotion || null });
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+  state.promotion = null;
+  renderGameLiveUpdate();
+}
+
+const publicRoutes = {
+  "/privacy-policy": "privacyPolicy",
+  "/terms-of-play": "termsOfPlay"
+};
+const appRoutes = { "/practice": "practice", "/classes": "practice" };
+
+function profileUsernameFromPath(pathname = window.location.pathname) {
+  const match = /^\/(?:u|profile)\/([^/]+)\/?$/.exec(pathname);
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch { return match[1]; }
+}
+
+async function loadPublicProfile(username, { navigate = true } = {}) {
+  const clean = String(username || "").trim();
+  if (!clean) return;
+  state.publicProfile = null;
+  state.publicProfileStatus = "loading";
+  state.publicProfileError = "";
+  state.view = "publicProfile";
+  state.modal = null;
+  if (navigate) {
+    const path = `/u/${encodeURIComponent(clean)}`;
+    if (window.location.pathname !== path) window.history.pushState({ view: "publicProfile", username: clean }, "", path);
+  }
+  render();
+  try {
+    const result = await apiRequest(`/api/public-profiles/${encodeURIComponent(clean)}`);
+    state.publicProfile = result.profile;
+    state.publicProfileStatus = "complete";
+  } catch (error) {
+    state.publicProfileStatus = "error";
+    state.publicProfileError = error.code === "PLAYER_NOT_FOUND" || /not found/i.test(error.message) ? "Player not found." : "Could not load profile. Please try again.";
+  }
+  render();
+}
+
+async function refreshCurrentPublicProfile() {
+  const username = state.publicProfile?.username || profileUsernameFromPath();
+  if (state.view === "publicProfile" && username) await loadPublicProfile(username, { navigate: false });
+}
+
+function routePath(view) {
+  return Object.entries({ ...publicRoutes, ...appRoutes }).find(([, routeView]) => routeView === view)?.[0] || "/";
+}
+
+function navigateToRoute(view) {
+  const path = routePath(view);
+  if (window.location.pathname !== path) window.history.pushState({ view }, "", path);
+  setView(view === "welcome" && state.user.id ? "home" : view);
+}
+
 function handleSquare(row, col) {
-  if (!state.game || state.game.status !== "active") return;
-  if (state.promotion) return;
-  if (state.game.turn !== state.playerColor) { toast("Wait for your opponent's move"); return; }
+  if (!state.game || state.game.status !== "active" || state.moveSubmitting || state.promotion) return;
   const piece = state.game.board[row][col];
+
+  if (state.game.turn !== state.playerColor) {
+    if (state.user.preferences?.premove === false) {
+      toast("Premove is disabled in Settings.");
+      return;
+    }
+    const clickedQueuedSquare = state.premoves.some(move =>
+      (move.from.row === row && move.from.col === col) || (move.to.row === row && move.to.col === col)
+    );
+    if (clickedQueuedSquare) {
+      const projection = projectedPremoveGame();
+      if (!projection.board[row][col] || projection.board[row][col]?.color !== state.playerColor) {
+        clearPremove();
+        renderGameLiveUpdate();
+        toast("Premoves cleared");
+        return;
+      }
+    }
+    const destinationMoves = state.premoveLegal.filter(move => move.to.row === row && move.to.col === col);
+    if (state.premoveSelection && destinationMoves.length) {
+      if (destinationMoves.some(move => move.promotion)) {
+        state.promotion = { color: state.playerColor, moves: destinationMoves, premove: true };
+        state.premoveSelection = null;
+        state.premoveLegal = [];
+        renderGameLiveUpdate();
+        return;
+      }
+      queuePremove(destinationMoves[0]);
+      return;
+    }
+    const projected = projectedPremoveGame();
+    const projectedPiece = projected.board[row]?.[col];
+    if (projectedPiece?.color === state.playerColor) {
+      state.premoveSelection = { row, col };
+      state.premoveLegal = premoveMovesFor(projected, row, col);
+    } else {
+      state.premoveSelection = null;
+      state.premoveLegal = [];
+    }
+    renderGameLiveUpdate();
+    return;
+  }
+
+  clearPremove();
   const destinationMoves = state.legal.filter(move => move.to.row === row && move.to.col === col);
   if (state.selected && destinationMoves.length) {
     if (destinationMoves.some(move => move.promotion)) {
-      state.promotion = { color: state.playerColor, moves: destinationMoves };
+      state.promotion = { color: state.playerColor, moves: destinationMoves, premove: false };
       state.selected = null;
       state.legal = [];
-      render();
+      renderGameLiveUpdate();
       return;
     }
-    commitPlayerMove(destinationMoves[0]);
+    void commitPlayerMove(destinationMoves[0]);
     return;
   }
   if (piece?.color === state.playerColor) {
@@ -1053,16 +2843,73 @@ function handleSquare(row, col) {
     state.selected = null;
     state.legal = [];
   }
-  render();
+  renderGameLiveUpdate();
 }
 
-async function validateMoveOnServer(move) {
+function clearPieceDrag() {
+  dragRuntime.ghost?.remove();
+  if (dragRuntime.sourcePiece) dragRuntime.sourcePiece.style.opacity = "";
+  dragRuntime.pointerId = null;
+  dragRuntime.from = null;
+  dragRuntime.sourcePiece = null;
+  dragRuntime.ghost = null;
+  dragRuntime.moved = false;
+}
+
+function beginPieceDrag(event) {
+  if (event.button !== 0 || dragRuntime.pointerId !== null || state.view !== "game" || state.game?.status !== "active" || state.moveSubmitting || state.promotion) return;
+  const square = event.target.closest("[data-square]");
+  const pieceElement = square?.querySelector(".piece");
+  if (!square || !pieceElement) return;
+  const [row, col] = square.dataset.square.split(",").map(Number);
+  if (state.game.board[row][col]?.color !== state.playerColor) return;
+  dragRuntime.pointerId = event.pointerId;
+  dragRuntime.from = { row, col };
+  dragRuntime.startX = event.clientX;
+  dragRuntime.startY = event.clientY;
+  dragRuntime.sourcePiece = pieceElement;
+  square.setPointerCapture?.(event.pointerId);
+}
+
+function movePieceDrag(event) {
+  if (event.pointerId !== dragRuntime.pointerId || !dragRuntime.from) return;
+  const distance = Math.hypot(event.clientX - dragRuntime.startX, event.clientY - dragRuntime.startY);
+  if (!dragRuntime.moved && distance < 6) return;
+  event.preventDefault();
+  if (!dragRuntime.moved) {
+    dragRuntime.moved = true;
+    dragRuntime.ghost = dragRuntime.sourcePiece.cloneNode(true);
+    dragRuntime.ghost.classList.add("drag-ghost");
+    document.body.append(dragRuntime.ghost);
+    dragRuntime.sourcePiece.style.opacity = ".22";
+  }
+  dragRuntime.ghost.style.left = `${event.clientX}px`;
+  dragRuntime.ghost.style.top = `${event.clientY}px`;
+}
+
+function finishPieceDrag(event) {
+  if (event.pointerId !== dragRuntime.pointerId) return;
+  const from = dragRuntime.from;
+  const moved = dragRuntime.moved;
+  const target = moved ? document.elementFromPoint(event.clientX, event.clientY)?.closest?.("[data-square]") : null;
+  clearPieceDrag();
+  if (!moved) return;
+  event.preventDefault();
+  dragRuntime.suppressClickUntil = Date.now() + 350;
+  if (!target) return;
+  const [toRow, toCol] = target.dataset.square.split(",").map(Number);
+  if (from.row === toRow && from.col === toCol) return;
+  handleSquare(from.row, from.col);
+  handleSquare(toRow, toCol);
+}
+
+async function validateMoveOnServer(move, history) {
   const response = await fetch("/api/validate-move", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       minutes: Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes),
-      history: state.game.history.map(record => ({ from: record.from, to: record.to, promotion: record.promotion || null })),
+      history,
       move: { from: move.from, to: move.to, promotion: move.promotion || null }
     })
   });
@@ -1071,48 +2918,211 @@ async function validateMoveOnServer(move) {
   return result.legal === true;
 }
 
-async function commitPlayerMove(move) {
+async function commitPlayerMove(move, { fromPremove = false } = {}) {
   if (state.moveSubmitting) return;
+  const previousGame = structuredClone(state.game);
+  const history = state.game.history.map(record => ({ from: record.from, to: record.to, promotion: record.promotion || null }));
+  const expectedRevision = state.matchRevision;
+  const clientMoveId = globalThis.crypto?.randomUUID?.() || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   state.moveSubmitting = true;
-  if (state.promotion) render();
-  try {
-    if (!await validateMoveOnServer(move)) { toast("The server rejected that move"); state.moveSubmitting = false; render(); return; }
-  } catch {
-    toast("Move verification is temporarily unavailable");
-    state.moveSubmitting = false;
-    render();
-    return;
-  } finally {
-    state.moveSubmitting = false;
-  }
+  clearBoardDrawings({ refresh: false });
   const record = playMove(state.game, move);
-  if (!record) { toast("That move is no longer legal"); return; }
-  publishMove(record);
+  if (!record) {
+    state.moveSubmitting = false;
+    clearPremove();
+    toast("That move is no longer legal");
+    renderGameLiveUpdate();
+    return;
+  }
   state.promotion = null;
   state.selected = null;
   state.legal = [];
-  render();
+  if (!fromPremove) clearPremove();
+  playMoveSound(record);
+  renderGameLiveUpdate();
+
+  if (state.setup.type === "online" && state.gameId) {
+    try {
+      const wireMove = { from: move.from, to: move.to, promotion: move.promotion || null };
+      let confirmedMatch;
+      try {
+        confirmedMatch = await sendRealtimeMove(wireMove, clientMoveId, expectedRevision);
+      } catch (realtimeError) {
+        if (!["REALTIME_UNAVAILABLE", "REALTIME_TIMEOUT"].includes(realtimeError.code)) throw realtimeError;
+        const result = await apiRequest(`/api/matches/${state.gameId}/move`, {
+          method: "POST",
+          body: { ...wireMove, expectedRevision, clientMoveId }
+        });
+        confirmedMatch = result.match;
+      }
+      if (confirmedMatch?.id === state.gameId) applyMatchSnapshot(confirmedMatch);
+    } catch (error) {
+      state.game = previousGame;
+      state.moveSubmitting = false;
+      clearPremove();
+      toast(error.message || "The server rejected that move");
+      renderGameLiveUpdate();
+    }
+    return;
+  }
+  let verified = false;
+  try {
+    verified = await validateMoveOnServer(move, history);
+  } catch {
+    state.game = previousGame;
+    state.moveSubmitting = false;
+    toast("Move verification is temporarily unavailable");
+    renderGameLiveUpdate();
+    return;
+  }
+  if (!verified) {
+    state.game = previousGame;
+    state.moveSubmitting = false;
+    toast("The server rejected that move");
+    renderGameLiveUpdate();
+    return;
+  }
+  state.moveSubmitting = false;
   checkGameComplete();
-  scheduleOpponentMove();
+  if (state.setup.type === "practice" && state.game.status === "active") void playPracticeBotMove();
+}
+
+async function attemptPremove() {
+  if (!state.premoves.length || state.user.preferences?.premove === false) return;
+  if (!state.game || state.game.status !== "active") {
+    clearPremove();
+    renderGameLiveUpdate();
+    return;
+  }
+  if (state.game.turn !== state.playerColor || state.moveSubmitting) return;
+  const queued = state.premoves[0];
+  const legal = legalMovesFor(state.game, queued.from.row, queued.from.col).find(move =>
+    move.to.row === queued.to.row && move.to.col === queued.to.col && (move.promotion || null) === (queued.promotion || null)
+  );
+  if (!legal) {
+    clearPremove();
+    renderGameLiveUpdate();
+    toast("Premove cancelled because the position changed");
+    return;
+  }
+  state.premoves.shift();
+  await commitPlayerMove(legal, { fromPremove: true });
 }
 
 function choosePromotion(piece) {
   const pending = state.promotion;
-  if (!pending || pending.color !== state.playerColor || state.game?.turn !== state.playerColor) return;
+  if (!pending || pending.color !== state.playerColor) return;
   if (!["q", "r", "b", "n"].includes(piece)) return;
   const move = pending.moves.find(candidate => candidate.promotion === piece);
   if (!move) return;
-  commitPlayerMove(move);
+  if (pending.premove) {
+    queuePremove(move);
+    return;
+  }
+  if (state.game?.turn !== state.playerColor) return;
+  void commitPlayerMove(move);
 }
 
 function updateReviewIndex(value) {
   state.reviewIndex = Math.max(0, Math.min(state.game.history.length, Number(value)));
   state.reviewTrial = null;
   state.reviewMode = "played";
+  clearBoardDrawings({ refresh: false });
   render();
 }
 
-app.addEventListener("click", event => {
+async function openSavedGame(gameId) {
+  try {
+    const { game: saved } = await apiRequest(`/api/games/${gameId}`);
+    const replay = createGame(saved.minutes);
+    for (const move of saved.moves || []) {
+      if (!playMove(replay, move)) throw new Error("This saved game contains an invalid move.");
+    }
+    replay.status = saved.status;
+    replay.winner = saved.winner;
+    replay.clocks = saved.clocks || replay.clocks;
+    state.game = replay;
+    state.gameId = saved.id;
+    state.playerColor = saved.playerColor;
+    state.boardOrientation = saved.playerColor;
+    state.opponent = saved.opponent;
+    state.setup = { ...state.setup, type: "online", minutes: saved.minutes, mode: saved.mode, rated: saved.rated !== false };
+    state.reviewTrial = null;
+    state.reviewAnalysis = null;
+    state.reviewProgress = 0;
+    state.reviewStatus = "idle";
+    state.reviewMode = "played";
+    state.reviewIndex = replay.history.length;
+    clearBoardDrawings({ disableMode: true, refresh: false });
+    setView("review");
+  } catch (error) {
+    toast(error.message || "That saved game could not be opened.");
+  }
+}
+
+async function openPracticeReview(gameId) {
+  try {
+    const { game: saved } = await apiRequest(`/api/practice-games/${gameId}`);
+    const replay = createGame(saved.minutes || 60);
+    for (const move of saved.moves || []) if (!playMove(replay, move)) throw new Error("This practice game contains an invalid move.");
+    replay.status = saved.status; replay.winner = saved.winner; replay.clocks = saved.clocks || replay.clocks;
+    state.game = replay; state.gameId = saved.id; state.playerColor = saved.playerColor; state.boardOrientation = saved.playerColor;
+    state.practice.bot = saved.bot; state.practice.noTimer = Boolean(saved.noTimer);
+    state.opponent = { username: saved.bot?.name || "BoardCall Bot", avatar: null, rating: Number(String(saved.bot?.elo || 1200).replace("+","")) || 1200 };
+    state.setup = { ...state.setup, type: "practice", mode: "chat", minutes: saved.minutes || 60 };
+    state.reviewTrial = null; state.reviewAnalysis = null; state.reviewProgress = 0; state.reviewStatus = "idle"; state.reviewMode = "played"; state.reviewIndex = replay.history.length;
+    clearBoardDrawings({ disableMode: true, refresh: false });
+    setView("review");
+  } catch (error) { toast(error.message || "That practice game could not be opened."); }
+}
+
+app.addEventListener("contextmenu", event => {
+  if (event.target.closest(".chess-board")) event.preventDefault();
+});
+app.addEventListener("pointerdown", beginBoardDrawing);
+app.addEventListener("pointerdown", beginPieceDrag);
+document.addEventListener("pointermove", moveBoardDrawing, { passive: false });
+document.addEventListener("pointermove", movePieceDrag, { passive: false });
+document.addEventListener("pointerup", finishBoardDrawing);
+document.addEventListener("pointerup", finishPieceDrag);
+document.addEventListener("pointercancel", cancelBoardDrawing);
+document.addEventListener("pointercancel", clearPieceDrag);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && ["game", "review"].includes(state.view) && state.boardDrawings.length) {
+    clearBoardDrawings();
+    toast("Drawings cleared");
+    return;
+  }
+  if (event.key === "Escape" && state.view === "game" && state.premoves.length) {
+    clearPremove();
+    renderGameLiveUpdate();
+    toast("Premoves cleared");
+  }
+});
+
+app.addEventListener("click", async event => {
+  if (Date.now() < drawingRuntime.suppressClickUntil && event.target.closest("[data-board-square]")) {
+    event.preventDefault();
+    return;
+  }
+  if (Date.now() < dragRuntime.suppressClickUntil && event.target.closest("[data-square]")) {
+    event.preventDefault();
+    return;
+  }
+  const routeTarget = event.target.closest("[data-route]");
+  if (routeTarget) {
+    event.preventDefault();
+    navigateToRoute(routeTarget.dataset.route);
+    return;
+  }
+
+  const profileTarget = event.target.closest("[data-profile]");
+  if (profileTarget) {
+    event.preventDefault();
+    await loadPublicProfile(profileTarget.dataset.profile);
+    return;
+  }
+
   const viewTarget = event.target.closest("[data-view]");
   if (viewTarget) {
     const view = viewTarget.dataset.view;
@@ -1148,7 +3158,15 @@ app.addEventListener("click", event => {
   const time = event.target.closest("[data-time]");
   if (time) { state.setup.minutes = time.dataset.time === "custom" ? "custom" : Number(time.dataset.time); render(); return; }
   const gamePanel = event.target.closest("[data-game-panel]");
-  if (gamePanel) { state.gamePanel = gamePanel.dataset.gamePanel; render(); return; }
+  if (gamePanel) {
+    state.gamePanel = gamePanel.dataset.gamePanel;
+    const current = document.querySelector(".game-panel");
+    const replacement = elementFromHTML(gamePanelHTML());
+    if (current && replacement) current.replaceWith(replacement);
+    else render();
+    requestAnimationFrame(syncCallMediaElements);
+    return;
+  }
   const reviewIndex = event.target.closest("[data-review-index]");
   if (reviewIndex) { updateReviewIndex(reviewIndex.dataset.reviewIndex); return; }
   const reviewCategory = event.target.closest("[data-review-category]");
@@ -1158,106 +3176,471 @@ app.addEventListener("click", event => {
     if (index >= 0) updateReviewIndex(index + 1);
     return;
   }
-  const lessonLevel = event.target.closest("[data-lesson-level]");
-  if (lessonLevel) { state.lessonLevel = lessonLevel.dataset.lessonLevel; render(); return; }
   const settingsTab = event.target.closest("[data-settings-tab]");
   if (settingsTab) { state.settingsTab = settingsTab.dataset.settingsTab; render(); return; }
 
   const actionEl = event.target.closest("[data-action]");
   if (!actionEl) return;
   const action = actionEl.dataset.action;
+  if (action === "toggle-draw-mode") {
+    state.boardDrawMode = !state.boardDrawMode;
+    resetDrawingGesture();
+    syncBoardDrawingControls();
+    toast(state.boardDrawMode ? "Draw mode on — long press a square" : "Draw mode off");
+    return;
+  }
+  if (action === "clear-drawings") { clearBoardDrawings(); toast("Drawings cleared"); return; }
+  if (action === "cancel-premove") { clearPremove(); renderGameLiveUpdate(); toast("Premoves cleared"); return; }
+  if (action === "choose-practice-bot") {
+    state.practice.bot = practiceBots.find(bot => bot.id === actionEl.dataset.botId) || practiceBots[2];
+    state.modal = "practice-setup";
+    state.modalData = null;
+    render();
+    return;
+  }
+  if (action === "practice-undo") { undoPracticeTurn(); return; }
+  if (action === "practice-rematch") { state.resultVisible = false; startPracticeGame(); return; }
+  if (action === "review-practice") { await openPracticeReview(actionEl.dataset.gameId); return; }
+  if (action === "toggle-sounds") { updateSoundPreference(!state.soundsEnabled); render(); toast(state.soundsEnabled ? "Chess sounds on" : "Chess sounds off"); return; }
+  if (action === "forgot") {
+    state.passwordResetStep = "code";
+    state.passwordResetProof = "";
+    setView("forgot");
+    return;
+  }
+  if (action === "resend-reset-code") {
+    try {
+      const result = await apiRequest("/api/auth/password-reset/request", { method: "POST", body: { email: state.passwordResetEmail } });
+      startRecoveryCooldown("passwordResetCooldownUntil", result.retryAfter);
+      state.authError = "";
+      state.authInfo = "A new code has been sent.";
+      render();
+    } catch (error) { state.authError = error.message; state.authInfo = ""; render(); }
+    return;
+  }
+  if (action === "resend-password-change-code") {
+    try {
+      const result = await apiRequest("/api/account/password/request", { method: "POST", body: {} });
+      startRecoveryCooldown("passwordChangeCooldownUntil", result.retryAfter);
+      toast("A new code has been sent.");
+      render();
+    } catch (error) { toast(error.message); }
+    return;
+  }
   if (action === "quick-match") { state.setup.type = "online"; setView("gameSetup"); }
   if (action === "friend-setup") { state.setup.type = "friend"; setView("gameSetup"); }
-  if (action === "start-match") beginMatchmaking();
-  if (action === "cancel-match") { state.matchmaking = false; state.matchToken = null; render(); }
-  if (action === "flip-board") { state.boardOrientation = state.boardOrientation === "w" ? "b" : "w"; render(); }
+  if (action === "start-match") { void beginMatchmaking(); return; }
+  if (action === "cancel-match") { void cancelMatchmaking(); return; }
+  if (action === "flip-board") { state.boardOrientation = state.boardOrientation === "w" ? "b" : "w"; renderGameLiveUpdate(); }
   if (action === "resign") { state.modal = "resign"; render(); }
   if (action === "offer-draw") { state.modal = "draw"; render(); }
   if (action === "report") { state.modal = "report"; render(); }
-  if (action === "close-modal") { state.modal = null; render(); }
+  if (action === "close-modal") {
+    if (state.modal === "password") state.passwordChangeProof = "";
+    state.modal = null;
+    state.modalData = null;
+    render();
+    return;
+  }
   if (action === "confirm-resign") {
-    resignGame(state.game, state.playerColor); state.modal = null; state.resultVisible = true; render();
+    state.modal = null;
+    if (state.setup.type === "practice") {
+      resignGame(state.game, state.playerColor);
+      clearPremove();
+      render();
+      checkGameComplete();
+      return;
+    }
+    try {
+      const result = await apiRequest(`/api/matches/${state.gameId}/resign`, { method: "POST", body: {} });
+      applyMatchSnapshot(result.match);
+    } catch (error) { toast(error.message); render(); }
+    return;
   }
   if (action === "confirm-draw") {
-    state.game.status = "draw"; state.game.winner = null; state.modal = null; state.resultVisible = true; render();
+    state.modal = null;
+    try {
+      const result = await apiRequest(`/api/matches/${state.gameId}/draw`, { method: "POST", body: { action: "offer" } });
+      applyMatchSnapshot(result.match);
+      toast("Draw offer sent");
+    } catch (error) { toast(error.message); render(); }
+    return;
+  }
+  if (action === "accept-draw" || action === "decline-draw") {
+    state.modal = null;
+    try {
+      const result = await apiRequest(`/api/matches/${state.gameId}/draw`, { method: "POST", body: { action: action === "accept-draw" ? "accept" : "decline" } });
+      applyMatchSnapshot(result.match);
+      if (action === "decline-draw") toast("Draw offer declined");
+    } catch (error) { toast(error.message); render(); }
+    return;
   }
   if (action === "confirm-report") { state.modal = null; render(); toast("Report saved for the moderation team"); }
-  if (action === "toggle-mic") { state.call.mic = !state.call.mic; render(); toast(state.call.mic ? "Microphone on" : "Microphone muted"); }
-  if (action === "toggle-camera") { state.call.camera = !state.call.camera; render(); toast(state.call.camera ? "Camera on" : "Camera off"); }
-  if (action === "rematch") { state.resultVisible = false; launchGame(); }
+  if (action === "toggle-mic") { await toggleMicrophone(); return; }
+  if (action === "toggle-camera") { await toggleCamera(); return; }
+  if (action === "leave-call") { cleanupCall({ notify: true, endedByUser: true }); return; }
+  if (action === "rejoin-call") {
+    state.call.endedByUser = false;
+    state.call.error = "";
+    await initializeCall(callRuntime.rtcConfig);
+    return;
+  }
+  if (action === "resume-call-media") { await resumeCallMedia(); return; }
+  if (action === "rematch") {
+    clearBoardDrawings({ disableMode: true, refresh: false });
+    state.resultVisible = false;
+    state.game = null;
+    state.gameId = null;
+    state.matchRevision = -1;
+    state.view = "gameSetup";
+    render();
+    void beginMatchmaking();
+    return;
+  }
   if (action === "open-review") { state.resultVisible = false; state.reviewTrial = null; state.reviewMode = "played"; state.reviewIndex = state.game.history.length; setView("review"); }
-  if (action === "demo-review") { state.game = null; state.reviewTrial = null; state.reviewAnalysis = null; state.reviewStatus = "idle"; state.reviewMode = "played"; ensureDemoGame(); state.reviewIndex = state.game.history.length; setView("review"); }
+  if (action === "review-game") { await openSavedGame(actionEl.dataset.gameId); return; }
   if (action === "review-start") updateReviewIndex(0);
   if (action === "review-prev") updateReviewIndex(state.reviewIndex - 1);
   if (action === "review-next") updateReviewIndex(state.reviewIndex + 1);
   if (action === "review-end") updateReviewIndex(state.game.history.length);
   if (action === "review-flip") { state.boardOrientation = state.boardOrientation === "w" ? "b" : "w"; render(); }
-  if (action === "review-show-played") { state.reviewMode = "played"; render(); }
-  if (action === "review-show-best") { state.reviewMode = "best"; render(); }
+  if (action === "review-show-played") { state.reviewMode = "played"; clearBoardDrawings({ refresh: false }); render(); }
+  if (action === "review-show-best") { state.reviewMode = "best"; clearBoardDrawings({ refresh: false }); render(); }
   if (action === "retry-analysis") startReviewAnalysis(true);
-  if (action === "try-again") { createReviewTrial(state.reviewIndex - 1); render(); }
+  if (action === "try-again") { clearBoardDrawings({ refresh: false }); createReviewTrial(state.reviewIndex - 1); render(); }
   if (action === "show-review-answer") playReviewSuggestion();
-  if (action === "exit-review-trial") { state.reviewTrial = null; render(); }
-  if (action === "reset-review-trial") { createReviewTrial(state.reviewTrial.targetIndex); render(); }
-  if (action === "invite") toast(`Game invite sent to ${actionEl.dataset.name}`);
+  if (action === "exit-review-trial") { state.reviewTrial = null; clearBoardDrawings({ refresh: false }); render(); }
+  if (action === "reset-review-trial") { clearBoardDrawings({ refresh: false }); createReviewTrial(state.reviewTrial.targetIndex); render(); }
+  if (action === "challenge-friend") { state.modal = "challenge"; state.modalData = { friendId: actionEl.dataset.friendId }; render(); return; }
+  if (action === "profile-back") {
+    if (window.history.length > 1) window.history.back();
+    else { window.history.replaceState({ view: state.user.id ? "home" : "welcome" }, "", "/"); setView(state.user.id ? "home" : "welcome"); }
+    return;
+  }
+  if (action === "copy-profile-link") {
+    const url = `${window.location.origin}/u/${encodeURIComponent(actionEl.dataset.username || state.publicProfile?.username || "")}`;
+    await navigator.clipboard?.writeText(url).catch(() => {});
+    toast("Profile link copied");
+    return;
+  }
+  if (action === "profile-add-friend") {
+    try {
+      applySocial(await apiRequest("/api/friends", { method: "POST", body: { username: actionEl.dataset.username } }));
+      await refreshCurrentPublicProfile();
+      toast("Friend request sent");
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === "view-profile-search") {
+    const username = document.querySelector('#find-friend-form input[name="username"]')?.value.trim();
+    if (!validateUsername(username || "").valid) { toast("Enter a valid BoardCall username"); return; }
+    await loadPublicProfile(username);
+    return;
+  }
+  if (action === "profile-block") {
+    state.modal = "block-user";
+    state.modalData = { username: actionEl.dataset.username, name: actionEl.dataset.username || "this user" };
+    render();
+    return;
+  }
+  if (action === "friend-request") {
+    try {
+      applySocial(await apiRequest(`/api/friend-requests/${actionEl.dataset.requestId}/${actionEl.dataset.response}`, { method: "POST", body: {} }));
+      if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render();
+      toast(actionEl.dataset.response === "accept" ? "Friend request accepted" : actionEl.dataset.response === "decline" ? "Friend request declined" : "User blocked");
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === "challenge-response") {
+    try {
+      const result = await apiRequest(`/api/challenges/${actionEl.dataset.challengeId}/${actionEl.dataset.response}`, { method: "POST", body: {} });
+      applySocial(result.social || result);
+      state.modal = null;
+      if (result.match) {
+        const match = await apiRequest(`/api/matches/${result.match}`);
+        openMatchedGame(match.match, { announce: true });
+      } else { render(); toast("Challenge declined"); }
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === "cancel-challenge") {
+    try { applySocial(await apiRequest(`/api/challenges/${actionEl.dataset.challengeId}/cancel`, { method: "POST", body: {} })); render(); toast("Challenge cancelled."); }
+    catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === "mark-notifications-read") {
+    try { applySocial(await apiRequest("/api/notifications/read", { method: "PATCH", body: {} })); render(); } catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === "notifications") {
+    state.modal = "notifications";
+    render();
+    return;
+  }
   if (action === "copy-link") {
     const value = "https://boardcall.app/join/BC-84K2";
     navigator.clipboard?.writeText(value).catch(() => {});
     toast("Private invite link copied");
   }
-  if (action === "add-friend") { actionEl.disabled = true; actionEl.textContent = "Request sent"; toast(`Friend request sent to ${actionEl.dataset.name}`); }
-  if (action === "friend-menu") toast("Friend options: invite, view profile, or remove friend");
-  if (action === "favorite-lesson") {
-    const id = Number(actionEl.dataset.id);
-    state.favorites.has(id) ? state.favorites.delete(id) : state.favorites.add(id);
-    render(); toast(state.favorites.has(id) ? "Lesson saved" : "Lesson removed from saved items");
+  if (action === "remove-friend") {
+    state.modal = "remove-friend";
+    state.modalData = { friendId: actionEl.dataset.friendId, name: actionEl.dataset.name || "that player" };
+    render();
+    return;
   }
-  if (action === "start-lesson") { state.completed.add(Number(actionEl.dataset.id)); render(); toast("Lesson opened — progress will be saved"); }
+  if (action === "confirm-remove-friend") {
+    try {
+      const name = state.modalData?.name || "Friend";
+      applySocial(await apiRequest(`/api/friends/${state.modalData?.friendId}`, { method: "DELETE" }));
+      state.modal = null; state.modalData = null; if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast(`${name} removed from your friends`);
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === "block-user") {
+    state.modal = "block-user";
+    state.modalData = { userId: actionEl.dataset.userId, name: actionEl.dataset.name || "this user" };
+    render();
+    return;
+  }
+  if (action === "confirm-block-user") {
+    try {
+      const path = state.modalData?.userId
+        ? `/api/users/${state.modalData.userId}/block`
+        : `/api/users/by-username/${encodeURIComponent(state.modalData?.username || "")}/block`;
+      applySocial(await apiRequest(path, { method: "POST", body: {} }));
+      state.modal = null; state.modalData = null; if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast("User blocked");
+    }
+    catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === "unblock-user") {
+    try { applySocial(await apiRequest(`/api/blocked-users/${actionEl.dataset.userId}`, { method: "DELETE" })); if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast("User unblocked"); }
+    catch (error) { toast(error.message); }
+    return;
+  }
   if (action === "edit-profile") { state.modal = "profile"; render(); }
   if (action === "save-profile") {
     const name = document.querySelector("#profile-name")?.value || "";
     if (!validateUsername(name).valid) { toast("Please enter a valid, respectful username"); return; }
-    state.user.username = name; state.modal = null; render(); toast("Profile updated");
+    try {
+      const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
+      applyUser(result.user);
+      state.modal = null;
+      render();
+      toast("Profile updated");
+    } catch (error) { toast(error.message); }
+    return;
   }
-  if (["change-email","change-password","device-test","notifications","forgot"].includes(action)) toast({
-    "change-email":"Secure email update opened", "change-password":"Password reset link prepared", "device-test":"Microphone and speaker test started", notifications:"You're all caught up", forgot:"Password reset instructions sent"
-  }[action]);
-  if (action === "logout") { state.game = null; state.view = "welcome"; render(); toast("Logged out securely"); }
+  if (action === "change-password") {
+    state.passwordChangeStep = "current";
+    state.passwordChangeProof = "";
+    state.modal = "password";
+    render();
+    return;
+  }
+  if (action === "device-test") { await testAudioDevices(); return; }
+  if (action === "change-email") toast("Secure email update opened");
+  if (action === "logout") {
+    if (state.matchmaking) { try { await apiRequest("/api/matchmaking", { method: "DELETE" }); } catch {} }
+    try { await apiRequest("/api/auth/logout", { method: "POST", body: {} }); } catch {}
+    stopMatchPolling();
+    disconnectSocialRealtime();
+    state.game = null;
+    state.gameId = null;
+    state.opponent = null;
+    state.passwordResetProof = "";
+    state.passwordChangeProof = "";
+    state.user = { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0, createdAt: null, preferences: { premove: true, maxPremoves: 5 } };
+    applyFriends({ friends: [], onlineCount: 0 });
+    applyGameHistory({ games: [], stats: { wins: 0, losses: 0 } });
+    state.view = "welcome";
+    render();
+    toast("Logged out securely");
+  }
 });
 
-app.addEventListener("submit", event => {
+app.addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.target;
   const data = new FormData(form);
+  if (form.id === "practice-setup-form") {
+    const time = String(data.get("practiceTime") || "none");
+    const custom = Number(data.get("customMinutes"));
+    if (time === "custom" && (!Number.isInteger(custom) || custom < 1 || custom > 60)) { toast("Choose custom time between 1 and 60 minutes."); return; }
+    state.practice.setup = {
+      time, custom: Number.isInteger(custom) ? custom : 15,
+      color: ["w","b"].includes(String(data.get("practiceColor"))) ? String(data.get("practiceColor")) : "random",
+      showLegal: data.get("showLegal") === "on", allowUndo: data.get("allowUndo") === "on", coachHints: data.get("coachHints") === "on"
+    };
+    startPracticeGame();
+    return;
+  }
+  if (form.id === "challenge-form") {
+    const selected = String(data.get("minutes") || "5");
+    const minutes = selected === "custom" ? Number(data.get("customMinutes")) : Number(selected);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) { toast("Choose a time control between 1 and 60 minutes."); return; }
+    try {
+      applySocial(await apiRequest("/api/challenges", { method: "POST", body: {
+        friendId: state.modalData?.friendId, minutes, mode: data.get("mode"), rated: data.get("rated") === "true", color: data.get("color")
+      }}));
+      state.modal = null; state.modalData = null; render(); toast("Challenge sent");
+    } catch (error) { toast(error.message); }
+    return;
+  }
   if (form.id === "signup-form") {
-    state.authEmail = String(data.get("email") || "");
-    state.user.email = state.authEmail;
-    state.usernameDraft = "";
-    setView("username");
+    const email = String(data.get("email") || "").trim();
+    const password = String(data.get("password") || "");
+    if (data.get("terms") !== "on") { state.authError = "You must agree to the Terms of Play and Privacy Policy to continue."; render(); return; }
+    if (password.length < 8) { state.authError = "Password must be at least 8 characters."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/signup", { method: "POST", body: { email, password } });
+      applyUser(result.user);
+      state.usernameDraft = "";
+      state.view = "username";
+    } catch (error) {
+      state.authError = error.message;
+    } finally {
+      state.authBusy = false;
+      render();
+    }
+    return;
   }
   if (form.id === "login-form") {
-    state.user.email = String(data.get("email") || state.user.email);
-    setView("home"); toast("Welcome back to BoardCall");
+    state.authBusy = true;
+    state.authError = "";
+    const email = String(data.get("email") || "").trim();
+    const password = String(data.get("password") || "");
+    const remember = data.get("remember") === "on";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/login", { method: "POST", body: { email, password, remember } });
+      applyUser(result.user);
+      if (result.user.username) await refreshAccountData({ rerender: false });
+      if (result.user.username) connectSocialRealtime();
+      state.view = result.user.username ? "home" : "username";
+      toast("Welcome back to BoardCall");
+    } catch (error) {
+      state.authError = error.message;
+    } finally {
+      state.authBusy = false;
+      render();
+    }
+    return;
+  }
+  if (form.id === "forgot-form") {
+    state.passwordResetEmail = String(data.get("email") || "").trim();
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/password-reset/request", { method: "POST", body: { email: state.passwordResetEmail } });
+      state.passwordResetStep = "code";
+      state.passwordResetProof = "";
+      startRecoveryCooldown("passwordResetCooldownUntil", result.retryAfter);
+      state.view = "reset";
+      state.authInfo = result.message;
+    } catch (error) { state.authError = error.message; }
+    finally { state.authBusy = false; render(); }
+    return;
+  }
+  if (form.id === "reset-code-form") {
+    const code = String(data.get("code") || "").trim();
+    if (!/^\d{4}$/.test(code)) { state.authError = "Enter the 4-digit code from your email."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    state.authInfo = "";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/password-reset/verify", { method: "POST", body: { email: state.passwordResetEmail, code } });
+      state.passwordResetProof = result.proof;
+      state.passwordResetStep = "password";
+    } catch (error) { state.authError = error.message; }
+    finally { state.authBusy = false; render(); }
+    return;
+  }
+  if (form.id === "reset-password-form") {
+    const password = String(data.get("password") || "");
+    if (password.length < 8) { state.authError = "Password must be at least 8 characters."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      await apiRequest("/api/auth/password-reset/complete", { method: "POST", body: { email: state.passwordResetEmail, proof: state.passwordResetProof, password } });
+      state.passwordResetProof = "";
+      state.passwordResetStep = "success";
+    } catch (error) { state.authError = error.message; }
+    finally { state.authBusy = false; render(); }
+    return;
   }
   if (form.id === "username-form") {
     const name = String(data.get("username") || "").trim();
     if (!validateUsername(name).valid) { toast("Please fix the username before continuing"); return; }
-    state.user.username = name;
-    setView("home"); toast(`Welcome, ${name}!`);
+    try {
+      const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
+      applyUser(result.user);
+      await refreshAccountData({ rerender: false });
+      connectSocialRealtime();
+      setView("home");
+      toast(`Welcome, ${name}!`);
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (form.id === "password-change-current-form") {
+    try {
+      const result = await apiRequest("/api/account/password/request", { method: "POST", body: { currentPassword: String(data.get("currentPassword") || "") } });
+      state.passwordChangeStep = "code";
+      startRecoveryCooldown("passwordChangeCooldownUntil", result.retryAfter);
+      render();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (form.id === "password-change-code-form") {
+    const code = String(data.get("code") || "").trim();
+    if (!/^\d{4}$/.test(code)) { toast("Enter the 4-digit code from your email."); return; }
+    try {
+      const result = await apiRequest("/api/account/password/verify", { method: "POST", body: { code } });
+      state.passwordChangeProof = result.proof;
+      state.passwordChangeStep = "password";
+      render();
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (form.id === "password-change-password-form") {
+    const password = String(data.get("password") || "");
+    if (password.length < 8) { toast("Password must be at least 8 characters."); return; }
+    try {
+      await apiRequest("/api/account/password/complete", { method: "POST", body: { proof: state.passwordChangeProof, password } });
+      state.passwordChangeProof = "";
+      state.passwordChangeStep = "success";
+      render();
+      toast("Password updated successfully.");
+    } catch (error) { toast(error.message); }
+    return;
   }
   if (form.id === "chat-form") {
     const message = String(data.get("message") || "").trim();
     if (!message) return;
     const abusive = blockedNames.some(word => message.toLowerCase().includes(word));
     if (abusive) { toast("Please keep chat respectful. That message wasn't sent."); return; }
-    state.messages.push({ mine: true, text: message, time: "Now" });
-    render();
-    setTimeout(() => { if (state.view === "game") { state.messages.push({ mine: false, text: "Nice! Let's keep playing 🙂", time: "Now" }); render(); } }, 900);
+    try {
+      const result = await apiRequest(`/api/matches/${state.gameId}/messages`, { method: "POST", body: { text: message } });
+      applyMatchSnapshot(result.match);
+    } catch (error) { toast(error.message); }
+    return;
   }
   if (form.id === "find-friend-form") {
     const username = String(data.get("username") || "").trim();
     if (!validateUsername(username).valid) { toast("Enter a valid BoardCall username"); return; }
-    toast(`Friend request sent to ${username}`); form.reset();
+    try {
+      applySocial(await apiRequest("/api/friends", { method: "POST", body: { username } }));
+      form.reset();
+      render();
+      toast(`Friend request sent to ${username}`);
+    } catch (error) { toast(error.message); }
+    return;
   }
 });
 
@@ -1284,27 +3667,173 @@ app.addEventListener("input", event => {
   if (event.target.id === "review-slider") updateReviewIndex(event.target.value);
 });
 
-app.addEventListener("change", event => {
+async function prepareAvatar(file) {
+  if (!file || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Upload a JPG, PNG, or WebP image.");
+  if (file.size > 5 * 1024 * 1024) throw new Error("Profile picture must be smaller than 5 MB.");
+  let image;
+  let objectURL;
+  if (globalThis.createImageBitmap) {
+    image = await createImageBitmap(file);
+  } else {
+    objectURL = URL.createObjectURL(file);
+    image = await new Promise((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("The selected image could not be opened."));
+      element.src = objectURL;
+    });
+  }
+  const width = image.width || image.naturalWidth;
+  const height = image.height || image.naturalHeight;
+  const size = Math.min(width, height);
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const context = canvas.getContext("2d", { alpha: false });
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, 256, 256);
+  context.drawImage(image, (width - size) / 2, (height - size) / 2, size, size, 0, 0, 256, 256);
+  image.close?.();
+  if (objectURL) URL.revokeObjectURL(objectURL);
+  return canvas.toDataURL("image/webp", .84);
+}
+
+app.addEventListener("change", async event => {
+  if (event.target.id === "premove-setting") {
+    try {
+      const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { premove: event.target.checked } });
+      applyUser(result.user);
+      if (!event.target.checked) clearPremove();
+      render();
+      toast(event.target.checked ? "Premove is on" : "Premove is off");
+    } catch (error) { event.target.checked = !event.target.checked; toast(error.message); }
+    return;
+  }
   if (event.target.id === "custom-time") {
     state.setup.custom = Math.max(1, Math.min(60, Number(event.target.value) || 5));
     render();
+  }
+  if (event.target.id === "move-sounds-setting") {
+    updateSoundPreference(event.target.checked);
+    toast(event.target.checked ? "Chess sounds on" : "Chess sounds off");
+  }
+  if (event.target.id === "profile-avatar-file") {
+    try {
+      toast("Preparing profile picture…");
+      const dataUrl = await prepareAvatar(event.target.files?.[0]);
+      const result = await apiRequest("/api/profile/avatar", { method: "POST", body: { dataUrl } });
+      applyUser(result.user);
+      render();
+      toast("Profile picture updated");
+    } catch (error) { toast(error.message); }
   }
 });
 
 setInterval(() => {
   if (state.view !== "game" || !state.game || state.game.status !== "active" || state.matchmaking) return;
   const activeColor = state.game.turn;
-  state.game.clocks[activeColor] -= 1;
+  if (state.setup.type === "online" && state.gameId) {
+    document.querySelectorAll("[data-clock-color]").forEach(clock => {
+      clock.textContent = formatClock(visibleClock(clock.dataset.clockColor));
+    });
+    return;
+  }
+  if (state.setup.type === "practice" && state.practice.noTimer) return;
+  state.game.clocks[activeColor] -= .25;
   if (state.game.clocks[activeColor] <= 0) {
     state.game.clocks[activeColor] = 0;
     timeoutGame(state.game, activeColor);
-    state.resultVisible = true;
     render();
+    checkGameComplete();
     return;
   }
   document.querySelectorAll(`[data-clock-color="${activeColor}"]`).forEach(clock => {
     clock.textContent = formatClock(state.game.clocks[activeColor]);
   });
-}, 1000);
+}, 250);
 
-render();
+document.addEventListener("pointerdown", () => { audioContext(); }, { once: true, passive: true });
+
+window.addEventListener("pagehide", () => {
+  clearBoardDrawings({ disableMode: true, refresh: false });
+  cleanupCall({ notify: true, rerender: false });
+  disconnectRealtime({ reconnect: false });
+  disconnectSocialRealtime();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || state.view !== "game" || state.game?.status !== "active") return;
+  if (realtimeRuntime.socket?.readyState !== WebSocket.OPEN) connectRealtime(state.gameId);
+  if (state.setup.mode === "call" && !state.call.endedByUser && ["failed", "disconnected", "closed"].includes(callRuntime.peer?.connectionState)) {
+    restartCall("reconnecting");
+  }
+  syncCallMediaElements();
+});
+
+async function initializeApp() {
+  const initialPublicView = publicRoutes[window.location.pathname];
+  const initialAppView = appRoutes[window.location.pathname];
+  const initialProfileUsername = profileUsernameFromPath();
+  if (window.location.pathname === "/classes") window.history.replaceState({ view: "practice" }, "", "/practice");
+  try {
+    const config = await apiRequest("/api/config");
+    if (typeof config.privacyContactEmail === "string" && config.privacyContactEmail) state.privacyContactEmail = config.privacyContactEmail;
+  } catch {}
+  try {
+    const result = await apiRequest("/api/auth/session");
+    if (result.authenticated && result.user) {
+      applyUser(result.user);
+      state.view = result.user.username ? (initialAppView || "home") : "username";
+      if (result.user.username && !initialPublicView) {
+        await refreshAccountData({ rerender: false });
+        connectSocialRealtime();
+        if (initialProfileUsername) {
+          await loadPublicProfile(initialProfileUsername, { navigate: false });
+          return;
+        }
+        try {
+          const matchStatus = await apiRequest("/api/matchmaking/status");
+          if (matchStatus.status === "matched") {
+            openMatchedGame(matchStatus.match);
+            return;
+          }
+          if (matchStatus.status === "waiting") {
+            state.setup = { ...state.setup, type: "online", minutes: matchStatus.minutes, mode: matchStatus.mode };
+            state.view = "gameSetup";
+            state.matchmaking = true;
+            const token = Symbol("resumed-match");
+            state.matchToken = token;
+            render();
+            state.matchPollTimer = setTimeout(() => pollMatchmaking(token), 500);
+            return;
+          }
+        } catch {}
+      }
+    }
+  } catch {
+    state.view = "welcome";
+  }
+  if (initialProfileUsername) {
+    await loadPublicProfile(initialProfileUsername, { navigate: false });
+    return;
+  }
+  if (initialPublicView) state.view = initialPublicView;
+  render();
+}
+
+window.addEventListener("popstate", async () => {
+  const profileUsername = profileUsernameFromPath();
+  if (profileUsername) {
+    await loadPublicProfile(profileUsername, { navigate: false });
+    return;
+  }
+  const publicView = publicRoutes[window.location.pathname];
+  const appView = appRoutes[window.location.pathname];
+  state.view = publicView || (state.user.id ? (state.user.username ? (appView || "home") : "username") : "welcome");
+  state.modal = null;
+  state.authError = "";
+  state.authInfo = "";
+  render();
+});
+
+void initializeApp();

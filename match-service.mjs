@@ -1,0 +1,306 @@
+import { randomUUID } from "node:crypto";
+import { AccountError } from "./account-service.mjs";
+import { createGame, playMove, resignGame, timeoutGame } from "./chess-engine.js";
+
+const WAITING_TTL_MS = 30_000;
+const CHAT_BLOCKED_WORDS = ["idiot", "nazi", "racist", "fuck", "shit"];
+
+function matchError(status, message, code) {
+  return new AccountError(status, message, code);
+}
+
+function playerProfile(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    avatar: user.avatar || null,
+    rating: Number(user.rating) || 1200
+  };
+}
+
+function publicOpponent(player) {
+  return {
+    username: player.username,
+    avatar: player.avatar,
+    rating: player.rating
+  };
+}
+
+function normalizeSettings(input = {}) {
+  const minutes = Number(input.minutes);
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) {
+    throw matchError(400, "Choose a time control between 1 and 60 minutes.", "INVALID_TIME_CONTROL");
+  }
+  const mode = input.mode === "call" ? "call" : "chat";
+  return { minutes, mode };
+}
+
+export class MatchService {
+  constructor({ now = () => Date.now(), random = Math.random } = {}) {
+    this.now = now;
+    this.random = random;
+    this.waiting = new Map();
+    this.matches = new Map();
+    this.userMatches = new Map();
+  }
+
+  cleanupWaiting(now = this.now()) {
+    for (const [userId, entry] of this.waiting) {
+      if (entry.lastSeenAt + WAITING_TTL_MS <= now) this.waiting.delete(userId);
+    }
+  }
+
+  activeMatchFor(userId) {
+    const id = this.userMatches.get(userId);
+    return id ? this.matches.get(id) || null : null;
+  }
+
+  createPrivateMatch(challenger, receiver, input = {}) {
+    if (!challenger?.id || !receiver?.id || challenger.id === receiver.id) {
+      throw matchError(400, "Private match players are invalid.", "INVALID_PRIVATE_MATCH_PLAYERS");
+    }
+    const settings = normalizeSettings(input);
+    if (this.activeMatchFor(challenger.id)?.game?.status === "active" || this.activeMatchFor(receiver.id)?.game?.status === "active") {
+      throw matchError(409, "One of the players is already in a game.", "PLAYER_IN_GAME");
+    }
+    this.waiting.delete(challenger.id);
+    this.waiting.delete(receiver.id);
+    const challengerProfile = playerProfile(challenger);
+    const receiverProfile = playerProfile(receiver);
+    const challengerIsWhite = input.color === "w" ? true : input.color === "b" ? false : this.random() >= .5;
+    const now = this.now();
+    const match = {
+      id: randomUUID(),
+      players: challengerIsWhite ? { w: challengerProfile, b: receiverProfile } : { w: receiverProfile, b: challengerProfile },
+      minutes: settings.minutes,
+      mode: settings.mode,
+      rated: input.rated !== false,
+      source: "challenge",
+      game: createGame(settings.minutes),
+      messages: [], drawOfferBy: null, processedMoveIds: new Map(), revision: 0,
+      createdAt: now, updatedAt: now, turnStartedAt: now
+    };
+    this.matches.set(match.id, match);
+    this.userMatches.set(challenger.id, match.id);
+    this.userMatches.set(receiver.id, match.id);
+    return match;
+  }
+
+  join(user, input) {
+    if (!user?.id) throw matchError(401, "Please log in to find an opponent.", "AUTH_REQUIRED");
+    if (!user.username) throw matchError(409, "Choose your BoardCall username before joining matchmaking.", "USERNAME_REQUIRED");
+    const settings = normalizeSettings(input);
+    const now = this.now();
+    this.cleanupWaiting(now);
+
+    const previous = this.activeMatchFor(user.id);
+    if (previous?.game.status === "active") {
+      const result = this.snapshot(previous, user.id);
+      if (previous.game.status !== "active") this.userMatches.delete(user.id);
+      return result;
+    }
+    if (previous) this.userMatches.delete(user.id);
+
+    const existing = this.waiting.get(user.id);
+    if (existing) {
+      existing.lastSeenAt = now;
+      return { status: "waiting", minutes: existing.minutes, mode: existing.mode };
+    }
+
+    const candidate = [...this.waiting.values()].find(entry =>
+      entry.user.id !== user.id && entry.minutes === settings.minutes && entry.mode === settings.mode
+    );
+    if (!candidate) {
+      this.waiting.set(user.id, { user: playerProfile(user), ...settings, createdAt: now, lastSeenAt: now });
+      return { status: "waiting", ...settings };
+    }
+
+    this.waiting.delete(candidate.user.id);
+    const joiningPlayer = playerProfile(user);
+    const joiningIsWhite = this.random() >= 0.5;
+    const match = {
+      id: randomUUID(),
+      players: joiningIsWhite ? { w: joiningPlayer, b: candidate.user } : { w: candidate.user, b: joiningPlayer },
+      minutes: settings.minutes,
+      mode: settings.mode,
+      rated: true,
+      source: "matchmaking",
+      game: createGame(settings.minutes),
+      messages: [],
+      drawOfferBy: null,
+      processedMoveIds: new Map(),
+      revision: 0,
+      createdAt: now,
+      updatedAt: now,
+      turnStartedAt: now
+    };
+    this.matches.set(match.id, match);
+    this.userMatches.set(match.players.w.id, match.id);
+    this.userMatches.set(match.players.b.id, match.id);
+    return this.snapshot(match, user.id);
+  }
+
+  status(user) {
+    if (!user?.id) throw matchError(401, "Please log in to continue.", "AUTH_REQUIRED");
+    const match = this.activeMatchFor(user.id);
+    if (match) {
+      if (match.game.status !== "active") {
+        this.userMatches.delete(user.id);
+        return { status: "idle" };
+      }
+      const result = this.snapshot(match, user.id);
+      if (match.game.status !== "active") this.userMatches.delete(user.id);
+      return result;
+    }
+    const waiting = this.waiting.get(user.id);
+    if (!waiting) return { status: "idle" };
+    waiting.lastSeenAt = this.now();
+    return { status: "waiting", minutes: waiting.minutes, mode: waiting.mode };
+  }
+
+  cancel(user) {
+    if (!user?.id) throw matchError(401, "Please log in to continue.", "AUTH_REQUIRED");
+    this.waiting.delete(user.id);
+    return { status: "idle" };
+  }
+
+  getForUser(matchId, userId) {
+    const match = this.matches.get(matchId);
+    if (!match || !Object.values(match.players).some(player => player.id === userId)) {
+      throw matchError(404, "Match not found.", "MATCH_NOT_FOUND");
+    }
+    return match;
+  }
+
+  colorFor(match, userId) {
+    return match.players.w.id === userId ? "w" : match.players.b.id === userId ? "b" : null;
+  }
+
+  syncClock(match) {
+    if (match.game.status !== "active") return this.now();
+    const now = this.now();
+    const color = match.game.turn;
+    const elapsed = Math.max(0, (now - match.turnStartedAt) / 1000);
+    match.game.clocks[color] = Math.max(0, match.game.clocks[color] - elapsed);
+    match.turnStartedAt = now;
+    if (match.game.clocks[color] <= 0) {
+      timeoutGame(match.game, color);
+      match.updatedAt = now;
+      match.revision += 1;
+    }
+    return now;
+  }
+
+  snapshot(match, userId) {
+    const serverNow = this.syncClock(match);
+    const playerColor = this.colorFor(match, userId);
+    if (!playerColor) throw matchError(404, "Match not found.", "MATCH_NOT_FOUND");
+    const opponentColor = playerColor === "w" ? "b" : "w";
+    return {
+      status: "matched",
+      match: {
+        id: match.id,
+        playerColor,
+        opponent: publicOpponent(match.players[opponentColor]),
+        minutes: match.minutes,
+        mode: match.mode,
+        rated: match.rated !== false,
+        source: match.source || "matchmaking",
+        revision: match.revision,
+        timing: {
+          serverNow,
+          turnStartedAt: match.turnStartedAt,
+          turnDeadlineAt: match.game.status === "active"
+            ? serverNow + Math.max(0, match.game.clocks[match.game.turn]) * 1000
+            : null
+        },
+        game: structuredClone(match.game),
+        messages: match.messages.map(message => ({
+          id: message.id,
+          text: message.text,
+          username: message.username,
+          createdAt: message.createdAt,
+          mine: message.userId === userId
+        })),
+        ratingResult: match.ratingResults?.[playerColor] || null,
+        drawOffer: Boolean(match.drawOfferBy && match.drawOfferBy !== userId),
+        drawOfferPending: match.drawOfferBy === userId
+      }
+    };
+  }
+
+  move(user, matchId, input) {
+    const match = this.getForUser(matchId, user.id);
+    this.syncClock(match);
+    if (match.game.status !== "active") throw matchError(409, "This match has already ended.", "MATCH_COMPLETE");
+    const clientMoveId = String(input?.clientMoveId || "").trim();
+    const moveKey = clientMoveId ? `${user.id}:${clientMoveId}` : null;
+    if (moveKey && match.processedMoveIds.has(moveKey)) return this.snapshot(match, user.id);
+    if (Number.isInteger(input?.expectedRevision) && input.expectedRevision !== match.revision) {
+      throw matchError(409, "The game position changed before that move arrived.", "STALE_MATCH_REVISION");
+    }
+    const color = this.colorFor(match, user.id);
+    if (match.game.turn !== color) throw matchError(409, "Wait for your opponent's move.", "NOT_YOUR_TURN");
+    const record = playMove(match.game, input || {});
+    if (!record) throw matchError(409, "That move is not legal in the current position.", "ILLEGAL_MOVE");
+    match.drawOfferBy = null;
+    match.updatedAt = this.now();
+    match.turnStartedAt = match.updatedAt;
+    match.revision += 1;
+    if (moveKey) {
+      match.processedMoveIds.set(moveKey, match.revision);
+      while (match.processedMoveIds.size > 100) match.processedMoveIds.delete(match.processedMoveIds.keys().next().value);
+    }
+    return this.snapshot(match, user.id);
+  }
+
+  resign(user, matchId) {
+    const match = this.getForUser(matchId, user.id);
+    this.syncClock(match);
+    if (match.game.status === "active") {
+      resignGame(match.game, this.colorFor(match, user.id));
+      match.updatedAt = this.now();
+      match.revision += 1;
+    }
+    return this.snapshot(match, user.id);
+  }
+
+  draw(user, matchId, action) {
+    const match = this.getForUser(matchId, user.id);
+    this.syncClock(match);
+    if (match.game.status !== "active") throw matchError(409, "This match has already ended.", "MATCH_COMPLETE");
+    if (action === "offer") {
+      if (match.drawOfferBy && match.drawOfferBy !== user.id) {
+        throw matchError(409, "Your opponent already offered a draw.", "DRAW_RESPONSE_REQUIRED");
+      }
+      match.drawOfferBy = user.id;
+    } else if (action === "accept") {
+      if (!match.drawOfferBy || match.drawOfferBy === user.id) throw matchError(409, "There is no draw offer to accept.", "NO_DRAW_OFFER");
+      match.game.status = "draw";
+      match.game.winner = null;
+      match.drawOfferBy = null;
+    } else if (action === "decline") {
+      if (!match.drawOfferBy || match.drawOfferBy === user.id) throw matchError(409, "There is no draw offer to decline.", "NO_DRAW_OFFER");
+      match.drawOfferBy = null;
+    } else {
+      throw matchError(400, "Choose a valid draw response.", "INVALID_DRAW_ACTION");
+    }
+    match.updatedAt = this.now();
+    match.revision += 1;
+    return this.snapshot(match, user.id);
+  }
+
+  sendMessage(user, matchId, value) {
+    const match = this.getForUser(matchId, user.id);
+    const text = String(value || "").trim();
+    if (!text || text.length > 180) throw matchError(400, "Chat messages must be between 1 and 180 characters.", "INVALID_MESSAGE");
+    if (CHAT_BLOCKED_WORDS.some(word => text.toLowerCase().includes(word))) {
+      throw matchError(400, "Please keep chat respectful. That message wasn't sent.", "MESSAGE_BLOCKED");
+    }
+    match.messages.push({ id: randomUUID(), userId: user.id, username: user.username, text, createdAt: this.now() });
+    match.messages = match.messages.slice(-100);
+    match.updatedAt = this.now();
+    match.revision += 1;
+    return this.snapshot(match, user.id);
+  }
+}
