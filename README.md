@@ -22,10 +22,12 @@ node server.mjs
 Open `http://127.0.0.1:4173`. The health check at `http://127.0.0.1:4173/api/health` should return:
 
 ```json
-{"status":"ok","emailDelivery":"unconfigured"}
+{"status":"ok","emailDelivery":"unconfigured","database":"local-development","accountStorage":"local-development","authAvailable":true}
 ```
 
-The health response reports only whether account email is configured; it never returns provider credentials. The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification; a best-effort welcome message is sent after the account and session are created. Four-digit password reset/change codes are never returned to the browser or printed as a development fallback.
+In production, healthy storage reports `database: "postgresql"`. `status: "degraded"`, `database: "unavailable"`, or `authAvailable: false` means `DATABASE_URL` is missing. Signup, login, and password reset then return a temporary-service error instead of falling back to an ephemeral file.
+
+The health response reports only non-secret feature states; it never returns paths or provider credentials. The server uses the small `ws` runtime package for authenticated WebSocket rooms. New accounts continue directly to username setup without email verification; a best-effort welcome message is sent after the account and session are created. Four-digit password reset/change codes are never returned to the browser or printed as a development fallback.
 
 ## Real-player online games
 
@@ -35,7 +37,7 @@ Clocks use server timestamps and turn deadlines. Browsers calculate the visible 
 
 The current live-match queue and active games are held in server memory. Run one Render service instance: a deploy or restart clears waiting and active matches, and multiple instances would not share matches. Before horizontal scaling, move live-match state to a shared service such as Redis while keeping accounts and avatars in their durable store.
 
-When a server-authoritative game finishes by checkmate, resignation, draw, stalemate, or timeout, BoardCall writes a compact move record to the account database under `DATA_DIR`. Home and Profile load only those completed games for the signed-in participant. New accounts display an empty history; no demo opponents or results are inserted. Saved moves can be reopened in Game Review, and other accounts cannot fetch a game they did not play.
+When a server-authoritative game finishes by checkmate, resignation, draw, stalemate, or timeout, BoardCall writes the move record and atomic rating/stat updates to PostgreSQL. Home and Profile load only those completed games for the signed-in participant. New accounts display an empty history; no demo opponents or results are inserted. Saved moves can be reopened in Game Review, and other accounts cannot fetch a game they did not play.
 
 ## Real Call Mode
 
@@ -63,7 +65,7 @@ The public `/api/rtc-config` response is authentication-protected. TURN session 
 
 ## Friends
 
-Every account starts with zero friends. Adding a registered username creates a pending request; the friendship becomes mutual only when the receiver accepts it. Requests, acceptance, removal, blocks, saved notifications, real online presence, and 60-second challenges are synchronized through the authenticated account WebSocket and stored under `DATA_DIR`. Blocking removes the friendship and pending interactions; unblocking never recreates a friendship automatically.
+Every account starts with zero friends. Adding a registered username creates a pending request; the friendship becomes mutual only when the receiver accepts it. Requests, acceptance, removal, blocks, saved notifications, real online presence, and 60-second challenges are synchronized through the authenticated account WebSocket and stored in PostgreSQL. Blocking removes the friendship and pending interactions; unblocking never recreates a friendship automatically.
 
 Friend challenges support Chat Only or Call Mode, 1/3/5/10/custom time, rated or casual play, and the challenger's random/White/Black color preference. Both users are validated as online friends who are not already in a game. Accepting creates one private server-authoritative match; casual results do not change ratings.
 
@@ -110,15 +112,39 @@ Repository: `https://github.com/qp5209083-ux/boardcalls`
    | Health check path | `/api/health` |
 
 4. Keep automatic deploys on the `main` branch if that is how the current live service is configured.
-5. Add a Render persistent disk with mount path `/var/data`. Only files under the mount path survive deploys and restarts.
-6. Add the environment variable `DATA_DIR=/var/data/boardcall`.
+5. Keep the existing secret `DATABASE_URL` connected to the BoardCall Neon PostgreSQL database.
+6. Do not add a persistent disk or `DATA_DIR` for production account storage. PostgreSQL is the production source of truth.
 7. Keep the service at one instance while matchmaking uses in-memory live state.
 8. Configure email delivery using the steps below.
 9. Configure production STUN/TURN using the Call Mode steps above. Do not put TURN secrets in the repository.
-10. Deploy. Check the homepage, `/api/health`, signup, login, a two-account match with one legal move from each player, WebSocket reconnection, and logout before promoting the deploy.
+10. Deploy. Startup applies unapplied SQL migrations before listening. Check `/api/health` for `database: "postgresql"`, then test signup, login, reset, a completed rated game, WebSocket reconnection, and logout.
 11. Keep the existing custom domains `boardcalls.com` and `www.boardcalls.com` attached to the same web service. No frontend API or WebSocket URL is needed because the browser uses same-origin `/api/...` and automatically chooses `wss://` on HTTPS.
 
-Render uses an ephemeral filesystem by default. A persistent disk is required for this file-backed account store to survive a redeploy or restart. Render currently supports persistent disks on paid web services; if the current service is free, upgrade it or migrate the account store to a managed database before accepting real user accounts. See [Render persistent disks](https://render.com/docs/disks) and [Render web services](https://render.com/docs/web-services).
+Production never falls back to `.data` when PostgreSQL is missing or unavailable. A missing `DATABASE_URL` leaves auth disabled with a clear health diagnostic; a failed PostgreSQL connection stops startup with a sanitized error. The connection string is read only from `process.env.DATABASE_URL` and is never returned or logged.
+
+## Neon PostgreSQL storage and migrations
+
+`migrations/001_neon_relational_schema.sql` defines relational tables for users, sessions, password reset/change challenges, friendships, requests, blocks, notifications, challenges, completed games, practice games, reports, and legacy-import audit records. The schema uses primary/foreign keys, normalized unique email and username constraints, relationship uniqueness, status checks, timestamps, and lookup indexes.
+
+`postgres-store.mjs` runs pending migrations on startup. Mutations use serializable PostgreSQL transactions plus a cross-process advisory transaction lock, so a completed game, both ratings, both player statistics, and social/account changes commit together. Reads use a repeatable-read snapshot. Live matchmaking, active chess positions, WebRTC media, and WebSocket rooms stay in memory because they are temporary realtime state.
+
+Local development without `DATABASE_URL` may use `.data/boardcall-accounts.json`. That fallback is explicitly disabled when `NODE_ENV=production`.
+
+To apply migrations manually against the configured Neon database:
+
+```powershell
+npm run db:migrate
+```
+
+### Import an existing JSON account file
+
+Do not redeploy the old Render container before exporting `.data/boardcall-accounts.json` if it still contains accounts that need to be kept. Treat the export as sensitive because it contains password/session hashes. Keep it outside Git and run:
+
+```powershell
+npm run db:import-legacy -- --file C:\private\boardcall-accounts.json
+```
+
+The importer preserves compatible IDs, remaps references when an email already exists in PostgreSQL, inserts only missing records, skips conflicts, records a source fingerprint, and returns counts only. Running it again does not duplicate data. It never deletes or modifies the source file and never prints emails, passwords, hashes, tokens, codes, or `DATABASE_URL`. Verify the report and production login/history before securely archiving the old file.
 
 ## Configure account email
 
@@ -150,7 +176,7 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `PORT` | Supplied by Render | Port used by `server.mjs` |
 | `HOST` | No | Bind address; defaults to `0.0.0.0` |
 | `NODE_ENV` | Yes | Set to `production` |
-| `DATA_DIR` | Yes for durable accounts | Persistent account/session/avatar directory |
+| `DATABASE_URL` | Yes | Secret Neon PostgreSQL connection string; read server-side only |
 | `EMAIL_PROVIDER` | Yes for account email | Set to `resend` |
 | `EMAIL_PROVIDER_API_KEY` | Yes for account email | Secret Resend API key |
 | `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCall` |
@@ -168,6 +194,12 @@ For compatibility with an existing Render service, `RESEND_API_KEY` and `EMAIL_F
 
 Copy `.env.example` only as a list of variable names. Never commit populated secrets.
 
+## Production diagnostics
+
+At startup, BoardCall logs configuration presence as booleans only: production mode, PostgreSQL readiness, auth availability, Resend, sender name/address, and `APP_URL`. Authentication logs record request/lookup/password/delivery outcomes without email addresses, passwords, hashes, reset codes, API keys, connection strings, or session tokens. Database logs contain only event names, migration versions, and sanitized error codes. Resend request/response logs include only purpose, HTTP status, acceptance, and whether a provider message ID was returned.
+
+Use `/api/health` to confirm both `emailDelivery: "configured"` and `database: "postgresql"` after every production deploy. The endpoint never exposes environment-variable values or secrets.
+
 ## Security behavior
 
 - Passwords are hashed with Node's `scrypt`; plaintext passwords are never stored.
@@ -176,6 +208,8 @@ Copy `.env.example` only as a list of variable names. Never commit populated sec
 - Password reset/change codes are four random digits generated server-side, stored as salted hashes, expire after 10 minutes, allow five attempts, and enforce 60-second resend cooldowns.
 - Verifying a code consumes it and returns a short-lived random proof; only that server-validated proof can complete the password update.
 - Password-reset requests use the same public response whether or not an account exists.
+- Production persistent data is stored in Neon PostgreSQL; no production file fallback is allowed.
+- SQL migrations and legacy imports are idempotent. The importer never overwrites an existing account or deletes the old file.
 - Sessions use random server-side tokens in `HttpOnly`, `SameSite=Lax` cookies. Remembered sessions receive a 30-day cookie; normal sessions use a browser-session cookie and a 12-hour server timeout.
 - Manual logout invalidates the server session and expires the cookie.
 - Uploaded avatars are cropped/resized in the browser, then MIME type, file signature, and size checked again on the server.
@@ -192,6 +226,8 @@ npm run build
 npm test
 node server.mjs
 ```
+
+The normal test suite runs the migration and critical persistence flows against PGlite, a real PostgreSQL engine compiled to WebAssembly. For an additional disposable Neon smoke test, set `TEST_DATABASE_URL` to a dedicated test database that is different from `DATABASE_URL`; the test refuses to use the production connection.
 
 Then verify on desktop and mobile:
 

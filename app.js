@@ -3316,7 +3316,22 @@ app.addEventListener("click", async event => {
     } catch (error) { toast(error.message); render(); }
     return;
   }
-  if (action === "confirm-report") { state.modal = null; render(); toast("Report saved for the moderation team"); }
+  if (action === "confirm-report") {
+    const reason = document.querySelector("#report-reason")?.value || "Other safety concern";
+    const categories = {
+      "Harassment or abusive chat": "harassment",
+      "Offensive username": "username",
+      "Suspected cheating": "cheating",
+      "Other safety concern": "other"
+    };
+    state.modal = null;
+    try {
+      await apiRequest("/api/reports", { method: "POST", body: { gameId: state.gameId, category: categories[reason] || "other" } });
+      render();
+      toast("Report saved for the moderation team");
+    } catch (error) { render(); toast(error.message); }
+    return;
+  }
   if (action === "toggle-mic") { await toggleMicrophone(); return; }
   if (action === "toggle-camera") { await toggleCamera(); return; }
   if (action === "leave-call") { cleanupCall({ notify: true, endedByUser: true }); return; }

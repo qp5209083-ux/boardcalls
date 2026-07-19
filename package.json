@@ -6,13 +6,19 @@
   "main": "server.mjs",
   "scripts": {
     "start": "node server.mjs",
-    "build": "node --check server.mjs && node --check account-service.mjs && node --check social-service.mjs && node --check email-service.mjs && node --check match-service.mjs && node --check realtime-service.mjs && node --check app.js && node --check board-drawing.js && node --check chess-engine.js && node --check analysis-worker.js && node --check practice-worker.js",
-    "test": "node --test"
+    "build": "node --check server.mjs && node --check account-service.mjs && node --check postgres-store.mjs && node --check social-service.mjs && node --check email-service.mjs && node --check match-service.mjs && node --check realtime-service.mjs && node --check app.js && node --check board-drawing.js && node --check chess-engine.js && node --check analysis-worker.js && node --check practice-worker.js && node --check scripts/migrate-database.mjs && node --check scripts/import-legacy-data.mjs",
+    "test": "node --test",
+    "db:migrate": "node scripts/migrate-database.mjs",
+    "db:import-legacy": "node scripts/import-legacy-data.mjs"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "pg": "8.22.0",
     "ws": "8.21.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.4"
   }
 }

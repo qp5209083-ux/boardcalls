@@ -131,7 +131,7 @@ export function buildBoardCallEmail({ code, purpose, username, appURL = "https:/
   };
 }
 
-export function createEmailSender(environment = process.env, fetcher = globalThis.fetch) {
+export function createEmailSender(environment = process.env, fetcher = globalThis.fetch, logEmailEvent = () => {}) {
   const configuration = providerConfiguration(environment);
   const sender = async ({ to, code, purpose, username }) => {
     if (configuration.provider !== "resend") {
@@ -144,6 +144,7 @@ export function createEmailSender(environment = process.env, fetcher = globalThi
 
     const email = buildBoardCallEmail({ code, purpose, username, appURL: configuration.appURL });
     let response;
+    logEmailEvent({ event: "email.provider-request", provider: "resend", purpose, attempted: true });
     try {
       response = await fetcher("https://api.resend.com/emails", {
         method: "POST",
@@ -160,11 +161,28 @@ export function createEmailSender(environment = process.env, fetcher = globalThi
         })
       });
     } catch {
+      logEmailEvent({ event: "email.provider-response", provider: "resend", purpose, accepted: false, code: "EMAIL_NETWORK_FAILED" });
       throw new EmailDeliveryError();
     }
     if (!response.ok) {
+      logEmailEvent({ event: "email.provider-response", provider: "resend", purpose, accepted: false, status: response.status, code: "EMAIL_PROVIDER_REJECTED" });
       throw new EmailDeliveryError(`Email provider rejected the request (${response.status}).`, "EMAIL_PROVIDER_REJECTED");
     }
+    let providerResult = {};
+    try {
+      if (typeof response.json === "function") providerResult = await response.json();
+    } catch {
+      providerResult = {};
+    }
+    logEmailEvent({
+      event: "email.provider-response",
+      provider: "resend",
+      purpose,
+      accepted: true,
+      status: response.status,
+      messageIdPresent: Boolean(providerResult?.id)
+    });
+    return { accepted: true, provider: "resend", messageId: providerResult?.id || null };
   };
   sender.configured = Boolean(configuration.provider === "resend" && configuration.apiKey && configuration.from);
   return sender;

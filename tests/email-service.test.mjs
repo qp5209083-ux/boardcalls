@@ -30,6 +30,7 @@ test("welcome email has the required professional BoardCall content and call to 
 
 test("configured sender posts welcome and password email payloads to the real Resend API", async () => {
   const captured = [];
+  const deliveryEvents = [];
   const sender = createEmailSender({
     EMAIL_PROVIDER: "resend",
     EMAIL_PROVIDER_API_KEY: "test-provider-key",
@@ -38,8 +39,8 @@ test("configured sender posts welcome and password email payloads to the real Re
     APP_URL: "https://boardcalls.com/"
   }, async (url, options) => {
     captured.push({ url, options, payload: JSON.parse(options.body) });
-    return { ok: true, status: 200 };
-  });
+    return { ok: true, status: 200, json: async () => ({ id: "resend-message-id" }) };
+  }, event => deliveryEvents.push(event));
 
   await sender({ to: "player@example.com", purpose: "welcome", username: "player" });
   await sender({ to: "player@example.com", code: "1234", purpose: "reset-password" });
@@ -53,6 +54,10 @@ test("configured sender posts welcome and password email payloads to the real Re
   assert.match(captured[0].payload.text, /Open BoardCall: https:\/\/boardcalls\.com/);
   assert.equal(captured[1].payload.subject, "Your BoardCall password reset code");
   assert.match(captured[1].payload.html, /1234/);
+  assert.equal(deliveryEvents.filter(event => event.event === "email.provider-request").length, 2);
+  assert.equal(deliveryEvents.filter(event => event.event === "email.provider-response" && event.accepted).length, 2);
+  assert.ok(deliveryEvents.every(event => !Object.hasOwn(event, "to")));
+  assert.doesNotMatch(JSON.stringify(deliveryEvents), /player@example\.com|1234|test-provider-key/);
 });
 
 test("welcome links use a safe APP_URL and keep BoardCall sender branding", async () => {
