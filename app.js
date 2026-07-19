@@ -140,7 +140,13 @@ const callRuntime = {
   videoSender: null,
   rtcConfig: null,
   pendingCandidates: [],
+  makingOffer: false,
+  ignoreOffer: false,
+  isSettingRemoteAnswerPending: false,
+  negotiationRequested: false,
+  restartAttempts: 0,
   reconnectTimer: null,
+  playbackAttempt: null,
   starting: null
 };
 
@@ -163,15 +169,12 @@ const drawingRuntime = {
   board: null,
   active: false,
   cancelled: false,
-  timer: null,
   startX: 0,
   startY: 0,
   lastX: 0,
   lastY: 0,
   suppressClickUntil: 0
 };
-
-const BOARD_DRAWING_LONG_PRESS_MS = 340;
 
 const iconPaths = {
   home: '<path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/>',
@@ -854,7 +857,7 @@ function playerRow(color, isOpponent = false) {
 
 function boardDrawingButtonsHTML() {
   const count = state.boardDrawings.length;
-  return `<button class="btn ${state.boardDrawMode ? "btn-primary" : "btn-light"} btn-sm draw-mode-toggle" data-action="toggle-draw-mode" aria-pressed="${state.boardDrawMode}" title="Draw arrows and circles">${icon("edit",14)} Draw</button><button class="btn btn-light btn-sm clear-drawings" data-action="clear-drawings" ${count ? "" : "hidden"}>Clear drawings${count ? ` (${count})` : ""}</button>`;
+  return `<button class="btn ${state.boardDrawMode ? "btn-primary" : "btn-light"} btn-sm draw-mode-toggle desktop-drawing-control" data-action="toggle-draw-mode" aria-pressed="${state.boardDrawMode}" title="Draw arrows and circles">${icon("edit",14)} Draw</button><button class="btn btn-light btn-sm clear-drawings desktop-drawing-control" data-action="clear-drawings" ${count ? "" : "hidden"}>Clear drawings${count ? ` (${count})` : ""}</button>`;
 }
 
 function boardHTML(board, {
@@ -907,6 +910,12 @@ function drawingSquareAtPoint(x, y) {
   return drawingSquareFromElement(document.elementFromPoint(x, y));
 }
 
+function desktopBoardDrawingAvailable(pointerType = "") {
+  const desktopLayout = typeof window.matchMedia !== "function" || window.matchMedia("(min-width: 901px)").matches;
+  const finePointer = typeof window.matchMedia !== "function" || window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  return desktopLayout && finePointer && (!pointerType || pointerType === "mouse");
+}
+
 function renderBoardDrawingLayer(preview = null) {
   const current = document.querySelector(".board-drawing-layer");
   if (!current) return;
@@ -929,8 +938,6 @@ function syncBoardDrawingControls() {
 }
 
 function resetDrawingGesture({ refresh = true } = {}) {
-  if (drawingRuntime.timer) clearTimeout(drawingRuntime.timer);
-  drawingRuntime.timer = null;
   if (drawingRuntime.pointerId !== null && drawingRuntime.board?.hasPointerCapture?.(drawingRuntime.pointerId)) {
     try { drawingRuntime.board.releasePointerCapture(drawingRuntime.pointerId); } catch {}
   }
@@ -957,6 +964,7 @@ function clearBoardDrawings({ disableMode = false, refresh = true } = {}) {
 
 function clearBoardDrawingsOnPrimaryPointer(event) {
   if (!["game", "review"].includes(state.view) || !state.game || !state.boardDrawings.length) return;
+  if (!desktopBoardDrawingAvailable(event.pointerType)) return;
   if (state.boardDrawMode || event.button !== 0 || !event.target.closest(".chess-board")) return;
   clearBoardDrawings();
 }
@@ -971,6 +979,7 @@ function activateBoardDrawing() {
 
 function beginBoardDrawing(event) {
   if (!["game", "review"].includes(state.view) || !state.game || drawingRuntime.pointerId !== null) return;
+  if (!desktopBoardDrawingAvailable(event.pointerType)) return;
   const from = drawingSquareFromElement(event.target);
   if (!from) return;
   const rightMouse = event.pointerType === "mouse" && event.button === 2;
@@ -989,10 +998,9 @@ function beginBoardDrawing(event) {
   drawingRuntime.lastY = event.clientY;
   drawingRuntime.active = false;
   drawingRuntime.cancelled = false;
-  drawingRuntime.suppressClickUntil = Date.now() + (drawingRuntime.pointerType === "mouse" ? 0 : 550);
+  drawingRuntime.suppressClickUntil = Date.now();
   try { drawingRuntime.board?.setPointerCapture?.(event.pointerId); } catch {}
-  if (rightMouse) activateBoardDrawing();
-  else drawingRuntime.timer = setTimeout(activateBoardDrawing, BOARD_DRAWING_LONG_PRESS_MS);
+  activateBoardDrawing();
 }
 
 function moveBoardDrawing(event) {
@@ -1001,14 +1009,7 @@ function moveBoardDrawing(event) {
   event.stopImmediatePropagation();
   drawingRuntime.lastX = event.clientX;
   drawingRuntime.lastY = event.clientY;
-  if (!drawingRuntime.active) {
-    if (Math.hypot(event.clientX - drawingRuntime.startX, event.clientY - drawingRuntime.startY) > 12) {
-      drawingRuntime.cancelled = true;
-      if (drawingRuntime.timer) clearTimeout(drawingRuntime.timer);
-      drawingRuntime.timer = null;
-    }
-    return;
-  }
+  if (!drawingRuntime.active) return;
   const target = drawingSquareAtPoint(event.clientX, event.clientY);
   if (!target || (drawingRuntime.to?.row === target.row && drawingRuntime.to?.col === target.col)) return;
   drawingRuntime.to = target;
@@ -1020,10 +1021,9 @@ function finishBoardDrawing(event) {
   event.preventDefault();
   event.stopImmediatePropagation();
   const active = drawingRuntime.active;
-  const pointerType = drawingRuntime.pointerType;
   const from = drawingRuntime.from;
   const to = drawingSquareAtPoint(event.clientX, event.clientY) || drawingRuntime.to || from;
-  drawingRuntime.suppressClickUntil = Date.now() + (pointerType === "mouse" ? 0 : 550);
+  drawingRuntime.suppressClickUntil = Date.now();
   resetDrawingGesture({ refresh: false });
   if (active && from && to) state.boardDrawings = toggleBoardDrawing(state.boardDrawings, from, to, BOARD_DRAWING_COLOR);
   renderBoardDrawingLayer();
@@ -1034,7 +1034,7 @@ function cancelBoardDrawing(event) {
   if (event.pointerId !== drawingRuntime.pointerId) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  drawingRuntime.suppressClickUntil = Date.now() + (drawingRuntime.pointerType === "mouse" ? 0 : 550);
+  drawingRuntime.suppressClickUntil = Date.now();
   resetDrawingGesture();
 }
 
@@ -1072,7 +1072,7 @@ function callHTML() {
     <div class="call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for your opponent’s call</small>"}</div>
     <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" data-call-media="remote" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
     <div class="video-tile you ${state.call.camera ? "has-video" : ""}"><video id="local-call-media" class="call-video-media" data-call-media="local" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
-    ${state.call.needsPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to hear your opponent</button>` : ""}
+    ${state.call.needsPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to enable call audio</button>` : ""}
     ${state.call.error ? `<div class="call-error" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
     ${state.call.endedByUser ? `<button class="btn btn-primary wide btn-sm" data-action="rejoin-call">Rejoin call</button>` : `<div class="call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",18)}<small>${state.call.mic ? "Mic On" : "Mic Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.camera}">${icon(state.call.camera ? "video" : "videoOff",18)}<small>${state.call.camera ? "Camera On" : "Camera Off"}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",18)}<small>Leave Call</small></button></div>`}
     <div class="privacy-note">${icon("shield",16)} <span>Media is peer-to-peer and is not recorded or stored by BoardCall.</span></div>
@@ -1100,7 +1100,7 @@ function mobileCallStageHTML() {
   return `<section class="mobile-call-stage ${videoActive ? "video-active" : "audio-only"} ${localActive && !remoteActive ? "local-only" : ""}" aria-label="Call status and controls">
     <div class="mobile-call-bar"><div class="call-status mobile-call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for opponent</small>"}</div>${callControls}</div>
     ${videoActive ? `<div class="mobile-call-video-stage ${localActive && !remoteActive ? "local-only" : ""}">${remoteVideo}${localVideo}</div>` : ""}
-    ${state.call.needsPlayback ? `<button class="btn btn-primary btn-sm mobile-call-message" data-action="resume-call-media">Tap to hear your opponent</button>` : ""}
+    ${state.call.needsPlayback ? `<button class="btn btn-primary btn-sm mobile-call-message" data-action="resume-call-media">Tap to enable call audio</button>` : ""}
     ${state.call.error ? `<div class="call-error mobile-call-message" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
   </section>`;
 }
@@ -1151,7 +1151,7 @@ function gameView() {
     </aside>
     ${mobileCallStageHTML()}
     <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>Undo</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? "Draw offered" : "½ Offer draw"}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">Clear premoves (${state.premoves.length})</button>` : ""}${boardDrawingButtonsHTML()}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} Resign</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
-    ${gamePanelHTML()}${state.setup.type !== "practice" && state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay></audio>' : ""}
+    ${gamePanelHTML()}${state.setup.type !== "practice" && state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay playsinline webkit-playsinline></audio>' : ""}
   </div>`);
 }
 
@@ -2083,13 +2083,17 @@ async function handleRealtimeMessage(message) {
   }
   if (message.type === "call-peer-ready") {
     state.call.peerPresent = Boolean(message.ready);
+    state.call.remoteCamera = Boolean(message.camera);
     if (message.ready && !callRuntime.peer && callRuntime.localStream) createPeerConnection();
-    if (state.playerColor === "w" && message.ready) await makeCallOffer();
+    if (message.ready) {
+      callRuntime.negotiationRequested = true;
+      await negotiateCall();
+    }
     render();
     return;
   }
   if (message.type === "call-peer-state") {
-    if (!message.camera) state.call.remoteCamera = false;
+    state.call.remoteCamera = Boolean(message.camera);
     render();
     return;
   }
@@ -2142,15 +2146,23 @@ function syncCallMediaElements() {
   const remoteAudio = document.querySelector("#remote-call-audio");
   localVideos.forEach(video => {
     if (video.srcObject !== callRuntime.localStream) video.srcObject = callRuntime.localStream;
-    video.play().catch(() => {});
+    video.muted = true;
+    try { Promise.resolve(video.play()).catch(() => {}); } catch {}
   });
   remoteVideos.forEach(video => {
     if (video.srcObject !== callRuntime.remoteStream) video.srcObject = callRuntime.remoteStream;
-    video.play().catch(() => {});
+    video.muted = true;
+    try { Promise.resolve(video.play()).catch(() => {}); } catch {}
   });
-  if (remoteAudio && remoteAudio.srcObject !== callRuntime.remoteStream) remoteAudio.srcObject = callRuntime.remoteStream;
-  if (remoteAudio && callRuntime.remoteStream?.getAudioTracks().length) {
-    remoteAudio.play().then(() => {
+  if (!remoteAudio || !callRuntime.remoteStream?.getAudioTracks().some(track => track.readyState === "live")) return;
+  if (remoteAudio.srcObject !== callRuntime.remoteStream) remoteAudio.srcObject = callRuntime.remoteStream;
+  remoteAudio.autoplay = true;
+  remoteAudio.muted = false;
+  remoteAudio.volume = 1;
+  if (!callRuntime.playbackAttempt) {
+    let playback;
+    try { playback = remoteAudio.play(); } catch (error) { playback = Promise.reject(error); }
+    callRuntime.playbackAttempt = Promise.resolve(playback).then(() => {
       if (state.call.needsPlayback) {
         state.call.needsPlayback = false;
         document.querySelector('[data-action="resume-call-media"]')?.remove();
@@ -2160,7 +2172,7 @@ function syncCallMediaElements() {
         state.call.needsPlayback = true;
         render();
       }
-    });
+    }).finally(() => { callRuntime.playbackAttempt = null; });
   }
 }
 
@@ -2171,10 +2183,17 @@ function closePeerConnection() {
   callRuntime.peer = null;
   callRuntime.videoSender = null;
   callRuntime.pendingCandidates = [];
+  callRuntime.makingOffer = false;
+  callRuntime.ignoreOffer = false;
+  callRuntime.isSettingRemoteAnswerPending = false;
+  callRuntime.negotiationRequested = false;
   if (peer) {
     peer.ontrack = null;
     peer.onicecandidate = null;
     peer.onconnectionstatechange = null;
+    peer.oniceconnectionstatechange = null;
+    peer.onnegotiationneeded = null;
+    peer.onsignalingstatechange = null;
     peer.close();
   }
   for (const track of callRuntime.remoteStream?.getTracks() || []) track.stop();
@@ -2182,37 +2201,74 @@ function closePeerConnection() {
   state.call.remoteCamera = false;
 }
 
+function setCallSenderParameters(sender, { maxBitrate, degradationPreference = null } = {}) {
+  if (!sender?.getParameters || !sender?.setParameters) return;
+  try {
+    const parameters = sender.getParameters();
+    parameters.encodings = parameters.encodings?.length ? parameters.encodings : [{}];
+    if (Number.isFinite(maxBitrate)) parameters.encodings[0].maxBitrate = maxBitrate;
+    if (degradationPreference) parameters.degradationPreference = degradationPreference;
+    Promise.resolve(sender.setParameters(parameters)).catch(() => {});
+  } catch {}
+}
+
+function callPeerIsConnected(peer) {
+  return peer?.connectionState === "connected" || ["connected", "completed"].includes(peer?.iceConnectionState);
+}
+
+function handleCallConnectionChange(peer) {
+  if (peer !== callRuntime.peer || state.call.endedByUser) return;
+  if (callPeerIsConnected(peer)) {
+    if (callRuntime.reconnectTimer) clearTimeout(callRuntime.reconnectTimer);
+    callRuntime.reconnectTimer = null;
+    callRuntime.restartAttempts = 0;
+    callStatus("connected", "");
+    syncCallMediaElements();
+    return;
+  }
+  const connectionState = peer.connectionState;
+  const iceState = peer.iceConnectionState;
+  if (connectionState === "failed" || iceState === "failed") {
+    requestCallIceRestart(peer);
+    return;
+  }
+  if (connectionState === "disconnected" || iceState === "disconnected") {
+    callStatus("reconnecting", "Unable to connect the call. Retrying…");
+    if (!callRuntime.reconnectTimer) {
+      callRuntime.reconnectTimer = setTimeout(() => {
+        callRuntime.reconnectTimer = null;
+        if (peer === callRuntime.peer && !callPeerIsConnected(peer)) requestCallIceRestart(peer);
+      }, 3_000);
+    }
+    return;
+  }
+  if (["new", "connecting", undefined].includes(connectionState) || ["new", "checking"].includes(iceState)) {
+    callStatus(callRuntime.restartAttempts ? "reconnecting" : "connecting", "");
+  }
+}
+
 function createPeerConnection() {
   closePeerConnection();
   if (typeof RTCPeerConnection === "undefined") throw new Error("This browser does not support WebRTC calls.");
   const peer = new RTCPeerConnection({
     iceServers: callRuntime.rtcConfig?.iceServers || [],
-    bundlePolicy: "max-bundle",
-    iceCandidatePoolSize: 4
+    bundlePolicy: "max-bundle"
   });
   callRuntime.peer = peer;
   callRuntime.remoteStream = new MediaStream();
 
-  for (const track of callRuntime.localStream?.getAudioTracks() || []) {
+  for (const track of callRuntime.localStream?.getAudioTracks().filter(candidate => candidate.readyState === "live") || []) {
     const sender = peer.addTrack(track, callRuntime.localStream);
-    const parameters = sender.getParameters();
-    parameters.encodings = parameters.encodings?.length ? parameters.encodings : [{}];
-    parameters.encodings[0].maxBitrate = 64_000;
-    parameters.encodings[0].priority = "high";
-    parameters.encodings[0].networkPriority = "high";
-    void sender.setParameters(parameters).catch(() => {});
+    setCallSenderParameters(sender, { maxBitrate: 64_000 });
   }
-  const videoTransceiver = peer.addTransceiver("video", { direction: "sendrecv" });
-  callRuntime.videoSender = videoTransceiver.sender;
   const videoTrack = callRuntime.localStream?.getVideoTracks()?.[0] || null;
-  if (videoTrack) void callRuntime.videoSender.replaceTrack(videoTrack);
-  const videoParameters = callRuntime.videoSender.getParameters();
-  videoParameters.encodings = videoParameters.encodings?.length ? videoParameters.encodings : [{}];
-  videoParameters.encodings[0].maxBitrate = 400_000;
-  videoParameters.encodings[0].priority = "low";
-  videoParameters.encodings[0].networkPriority = "low";
-  videoParameters.degradationPreference = "balanced";
-  void callRuntime.videoSender.setParameters(videoParameters).catch(() => {});
+  try {
+    callRuntime.videoSender = peer.addTransceiver("video", { direction: "sendrecv" }).sender;
+    if (videoTrack) Promise.resolve(callRuntime.videoSender.replaceTrack(videoTrack)).catch(() => {});
+  } catch {
+    callRuntime.videoSender = videoTrack ? peer.addTrack(videoTrack, callRuntime.localStream) : null;
+  }
+  setCallSenderParameters(callRuntime.videoSender, { maxBitrate: 400_000, degradationPreference: "balanced" });
 
   peer.onicecandidate = event => {
     const candidate = event.candidate ? (event.candidate.toJSON?.() || {
@@ -2225,6 +2281,7 @@ function createPeerConnection() {
   };
   peer.ontrack = event => {
     const track = event.track;
+    if (!callRuntime.remoteStream) callRuntime.remoteStream = new MediaStream();
     if (!callRuntime.remoteStream.getTracks().some(existing => existing.id === track.id)) callRuntime.remoteStream.addTrack(track);
     if (track.kind === "video") {
       const update = enabled => {
@@ -2235,26 +2292,23 @@ function createPeerConnection() {
       track.onmute = () => update(false);
       track.onended = () => update(false);
       update(!track.muted);
+    } else {
+      track.onunmute = syncCallMediaElements;
+      track.onended = syncCallMediaElements;
     }
     syncCallMediaElements();
   };
-  peer.onconnectionstatechange = () => {
-    if (peer !== callRuntime.peer || state.call.endedByUser) return;
-    if (peer.connectionState === "connected") {
-      if (callRuntime.reconnectTimer) clearTimeout(callRuntime.reconnectTimer);
-      callRuntime.reconnectTimer = null;
-      callStatus("connected", "");
-    } else if (["new", "connecting"].includes(peer.connectionState)) {
-      callStatus("connecting", "");
-    } else if (peer.connectionState === "disconnected") {
-      callStatus("reconnecting", "Unable to connect the call. Retrying…");
-      callRuntime.reconnectTimer = setTimeout(() => {
-        if (callRuntime.peer === peer && peer.connectionState === "disconnected") restartCall("reconnecting");
-      }, 3_000);
-    } else if (peer.connectionState === "failed") {
-      restartCall("reconnecting");
+  peer.onnegotiationneeded = () => {
+    callRuntime.negotiationRequested = true;
+    if (state.call.peerPresent) void negotiateCall();
+  };
+  peer.onsignalingstatechange = () => {
+    if (peer === callRuntime.peer && peer.signalingState === "stable" && callRuntime.negotiationRequested && state.call.peerPresent) {
+      void negotiateCall();
     }
   };
+  peer.onconnectionstatechange = () => handleCallConnectionChange(peer);
+  peer.oniceconnectionstatechange = () => handleCallConnectionChange(peer);
   syncCallMediaElements();
   return peer;
 }
@@ -2275,26 +2329,42 @@ async function initializeCall(config = callRuntime.rtcConfig) {
       render();
       return;
     }
-    if (!callRuntime.localStream?.getAudioTracks().length) {
+    const existingAudioTracks = callRuntime.localStream?.getAudioTracks() || [];
+    const liveAudioTrack = existingAudioTracks.find(track => track.readyState === "live");
+    if (!liveAudioTrack) {
       try {
-        callRuntime.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: false
-        });
+        for (const track of existingAudioTracks) {
+          callRuntime.localStream?.removeTrack(track);
+          track.stop();
+        }
+        let audioStream;
+        try {
+          audioStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            video: false
+          });
+        } catch (error) {
+          if (!["OverconstrainedError", "TypeError"].includes(error?.name)) throw error;
+          audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        }
+        const audioTrack = audioStream.getAudioTracks()[0];
+        if (!audioTrack) throw new Error("Microphone track unavailable");
+        if (!callRuntime.localStream) callRuntime.localStream = new MediaStream();
+        callRuntime.localStream.addTrack(audioTrack);
         if (state.call.endedByUser || state.game?.status !== "active" || state.setup.mode !== "call") {
-          for (const track of callRuntime.localStream.getTracks()) track.stop();
-          callRuntime.localStream = null;
+          audioTrack.stop();
+          callRuntime.localStream.removeTrack(audioTrack);
           return;
         }
-        state.call.mic = true;
+        state.call.mic = audioTrack.enabled;
       } catch {
         state.call.status = "unavailable";
-        state.call.error = "Microphone access is required for voice chat. You can enable it in your browser/device settings.";
+        state.call.error = "Microphone access is required for voice chat.";
         render();
         return;
       }
     }
-    createPeerConnection();
+    if (!callRuntime.peer || ["closed", "failed"].includes(callRuntime.peer.connectionState)) createPeerConnection();
     sendRealtime({ type: "call-ready", camera: state.call.camera });
     sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
     render();
@@ -2302,16 +2372,27 @@ async function initializeCall(config = callRuntime.rtcConfig) {
   return callRuntime.starting;
 }
 
-async function makeCallOffer({ iceRestart = false } = {}) {
+async function negotiateCall({ iceRestart = false } = {}) {
   const peer = callRuntime.peer;
-  if (!peer || state.playerColor !== "w" || peer.signalingState !== "stable") return;
+  if (!peer || !state.call.peerPresent || state.call.endedByUser) {
+    callRuntime.negotiationRequested = true;
+    return;
+  }
+  if (callRuntime.makingOffer || peer.signalingState !== "stable") {
+    callRuntime.negotiationRequested = true;
+    return;
+  }
   try {
+    callRuntime.makingOffer = true;
+    callRuntime.negotiationRequested = false;
     const offer = await peer.createOffer({ iceRestart });
     if (peer !== callRuntime.peer) return;
     await peer.setLocalDescription(offer);
     sendRealtime({ type: "signal", signal: { kind: "description", description: peer.localDescription.toJSON?.() || peer.localDescription } });
   } catch {
     restartCall("reconnecting");
+  } finally {
+    callRuntime.makingOffer = false;
   }
 }
 
@@ -2322,20 +2403,59 @@ async function handleCallSignal(signal) {
   if (!peer) return;
   try {
     if (signal.kind === "description") {
+      const readyForOffer = !callRuntime.makingOffer
+        && (peer.signalingState === "stable" || callRuntime.isSettingRemoteAnswerPending);
+      const offerCollision = signal.description.type === "offer" && !readyForOffer;
+      callRuntime.ignoreOffer = state.playerColor === "w" && offerCollision;
+      if (callRuntime.ignoreOffer) return;
+      if (offerCollision && peer.signalingState !== "stable") {
+        try { await peer.setLocalDescription({ type: "rollback" }); } catch {}
+      }
+      callRuntime.isSettingRemoteAnswerPending = signal.description.type === "answer";
       await peer.setRemoteDescription(signal.description);
-      for (const candidate of callRuntime.pendingCandidates.splice(0)) await peer.addIceCandidate(candidate);
+      callRuntime.isSettingRemoteAnswerPending = false;
+      for (const candidate of callRuntime.pendingCandidates.splice(0)) {
+        try { await peer.addIceCandidate(candidate); } catch (error) { if (!callRuntime.ignoreOffer) throw error; }
+      }
       if (signal.description.type === "offer") {
         const answer = await peer.createAnswer();
         await peer.setLocalDescription(answer);
         sendRealtime({ type: "signal", signal: { kind: "description", description: peer.localDescription.toJSON?.() || peer.localDescription } });
       }
     } else if (signal.kind === "candidate") {
+      if (callRuntime.ignoreOffer) return;
       if (peer.remoteDescription) await peer.addIceCandidate(signal.candidate);
       else callRuntime.pendingCandidates.push(signal.candidate);
     }
   } catch {
+    callRuntime.isSettingRemoteAnswerPending = false;
     restartCall("reconnecting");
   }
+}
+
+function requestCallIceRestart(peer) {
+  if (peer !== callRuntime.peer || state.call.endedByUser || state.game?.status !== "active") return;
+  if (callRuntime.reconnectTimer) clearTimeout(callRuntime.reconnectTimer);
+  callRuntime.reconnectTimer = null;
+  if (callRuntime.restartAttempts >= 2) {
+    restartCall("reconnecting");
+    return;
+  }
+  callRuntime.restartAttempts += 1;
+  callRuntime.negotiationRequested = true;
+  callStatus("reconnecting", "Unable to connect the call. Retrying…");
+  try {
+    const supportsRestart = typeof peer.restartIce === "function";
+    if (supportsRestart) peer.restartIce();
+    void negotiateCall({ iceRestart: !supportsRestart });
+  } catch {
+    restartCall("reconnecting");
+    return;
+  }
+  callRuntime.reconnectTimer = setTimeout(() => {
+    callRuntime.reconnectTimer = null;
+    if (peer === callRuntime.peer && !callPeerIsConnected(peer)) requestCallIceRestart(peer);
+  }, 8_000);
 }
 
 function restartCall(status = "reconnecting") {
@@ -2348,6 +2468,7 @@ function restartCall(status = "reconnecting") {
     callRuntime.reconnectTimer = null;
     if (realtimeRuntime.socket?.readyState === WebSocket.OPEN) {
       try {
+        callRuntime.restartAttempts = 0;
         createPeerConnection();
         sendRealtime({ type: "call-ready", camera: state.call.camera });
       } catch {
@@ -2364,6 +2485,8 @@ function cleanupCall({ notify = false, endedByUser = false, rerender = true } = 
   closePeerConnection();
   for (const track of callRuntime.localStream?.getTracks() || []) track.stop();
   callRuntime.localStream = null;
+  callRuntime.restartAttempts = 0;
+  callRuntime.playbackAttempt = null;
   state.call.mic = false;
   state.call.camera = false;
   state.call.remoteCamera = false;
@@ -2398,19 +2521,34 @@ async function toggleCamera() {
     state.call.camera = false;
     state.call.error = "";
   } else {
+    let cameraTrack = null;
     try {
       const cameraStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } }
+        video: { facingMode: { ideal: "user" }, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } }
       });
-      const track = cameraStream.getVideoTracks()[0];
-      callRuntime.localStream.addTrack(track);
-      await callRuntime.videoSender.replaceTrack(track);
+      cameraTrack = cameraStream.getVideoTracks()[0];
+      if (!cameraTrack) throw new Error("Camera track unavailable");
+      try { cameraTrack.contentHint = "motion"; } catch {}
+      callRuntime.localStream.addTrack(cameraTrack);
+      if (callRuntime.videoSender?.replaceTrack) await callRuntime.videoSender.replaceTrack(cameraTrack);
+      else callRuntime.videoSender = callRuntime.peer.addTrack(cameraTrack, callRuntime.localStream);
+      setCallSenderParameters(callRuntime.videoSender, { maxBitrate: 400_000, degradationPreference: "balanced" });
+      cameraTrack.onended = () => {
+        if (callRuntime.localStream?.getVideoTracks().includes(cameraTrack)) callRuntime.localStream.removeTrack(cameraTrack);
+        state.call.camera = false;
+        sendRealtime({ type: "call-state", mic: state.call.mic, camera: false });
+        if (state.view === "game") render();
+      };
       state.call.camera = true;
       state.call.error = "";
     } catch {
+      if (cameraTrack) {
+        callRuntime.localStream?.removeTrack(cameraTrack);
+        cameraTrack.stop();
+      }
       state.call.camera = false;
-      state.call.error = "Camera access was denied. Voice chat is still available.";
+      state.call.error = "Camera access was denied. Audio call will continue.";
     }
   }
   sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
@@ -2420,12 +2558,36 @@ async function toggleCamera() {
 async function resumeCallMedia() {
   const remote = document.querySelector("#remote-call-audio");
   try {
-    await remote?.play();
+    const context = audioContext();
+    if (context?.state === "suspended") await context.resume();
+    if (!remote || !callRuntime.remoteStream) throw new Error("Remote audio is not ready");
+    if (remote.srcObject !== callRuntime.remoteStream) remote.srcObject = callRuntime.remoteStream;
+    remote.muted = false;
+    remote.volume = 1;
+    await Promise.resolve(remote.play());
     state.call.needsPlayback = false;
     render();
   } catch {
     state.call.needsPlayback = true;
+    render();
   }
+}
+
+async function restoreCallAfterForeground() {
+  if (document.visibilityState === "hidden" || state.view !== "game" || state.game?.status !== "active" || state.setup.mode !== "call" || state.call.endedByUser) return;
+  if (realtimeRuntime.socket?.readyState !== WebSocket.OPEN) {
+    connectRealtime(state.gameId);
+    return;
+  }
+  const liveAudio = callRuntime.localStream?.getAudioTracks().some(track => track.readyState === "live");
+  if (!liveAudio || !callRuntime.peer) {
+    if (!liveAudio) closePeerConnection();
+    await initializeCall(callRuntime.rtcConfig);
+  } else if (["failed", "disconnected", "closed"].includes(callRuntime.peer.connectionState)
+    || ["failed", "disconnected", "closed"].includes(callRuntime.peer.iceConnectionState)) {
+    requestCallIceRestart(callRuntime.peer);
+  }
+  syncCallMediaElements();
 }
 
 async function testAudioDevices() {
@@ -3139,7 +3301,7 @@ async function openPracticeReview(gameId) {
 }
 
 app.addEventListener("contextmenu", event => {
-  if (event.target.closest(".chess-board")) event.preventDefault();
+  if (desktopBoardDrawingAvailable(event.pointerType) && event.target.closest(".chess-board")) event.preventDefault();
 });
 app.addEventListener("pointerdown", clearBoardDrawingsOnPrimaryPointer);
 app.addEventListener("pointerdown", beginBoardDrawing);
@@ -3261,13 +3423,17 @@ app.addEventListener("click", async event => {
   }
   if (action === "retry-app") { window.location.reload(); return; }
   if (action === "toggle-draw-mode") {
+    if (!desktopBoardDrawingAvailable()) {
+      clearBoardDrawings({ disableMode: true });
+      return;
+    }
     if (state.boardDrawMode) clearBoardDrawings({ disableMode: true });
     else {
       state.boardDrawMode = true;
       resetDrawingGesture();
       syncBoardDrawingControls();
     }
-    toast(state.boardDrawMode ? "Draw mode on — long press a square" : "Draw mode off");
+    toast(state.boardDrawMode ? "Draw mode on — click and drag" : "Draw mode off");
     return;
   }
   if (action === "clear-drawings") { clearBoardDrawings(); toast("Drawings cleared"); return; }
@@ -3850,6 +4016,12 @@ setInterval(() => {
 
 document.addEventListener("pointerdown", () => { audioContext(); }, { once: true, passive: true });
 
+window.addEventListener("resize", () => {
+  if (!desktopBoardDrawingAvailable() && (state.boardDrawMode || state.boardDrawings.length)) {
+    clearBoardDrawings({ disableMode: true });
+  }
+}, { passive: true });
+
 window.addEventListener("pagehide", () => {
   clearBoardDrawings({ disableMode: true, refresh: false });
   cleanupCall({ notify: true, rerender: false });
@@ -3860,10 +4032,11 @@ window.addEventListener("pagehide", () => {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || state.view !== "game" || state.game?.status !== "active") return;
   if (realtimeRuntime.socket?.readyState !== WebSocket.OPEN) connectRealtime(state.gameId);
-  if (state.setup.mode === "call" && !state.call.endedByUser && ["failed", "disconnected", "closed"].includes(callRuntime.peer?.connectionState)) {
-    restartCall("reconnecting");
-  }
-  syncCallMediaElements();
+  if (state.setup.mode === "call") void restoreCallAfterForeground();
+});
+
+window.addEventListener("pageshow", event => {
+  if (event.persisted && state.setup.mode === "call") void restoreCallAfterForeground();
 });
 
 async function restoreMatchmakingState() {

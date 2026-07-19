@@ -35,7 +35,7 @@ function sanitizeSignal(payload) {
     return { kind: "description", description: { type, ...(sdp ? { sdp } : {}) } };
   }
   if (payload.kind === "candidate") {
-    if (payload.candidate === null) return { kind: "candidate", candidate: null };
+    if (payload.candidate === null || payload.candidate?.candidate === "") return { kind: "candidate", candidate: null };
     const candidate = shortText(payload.candidate?.candidate, 8_000);
     if (!candidate) return null;
     return {

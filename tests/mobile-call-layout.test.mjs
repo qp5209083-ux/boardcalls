@@ -72,3 +72,33 @@ test("the upper mobile stage renders every real camera combination without empty
   assert.match(bothCameras, /mobile-local-call-media/);
   assert.match(bothCameras, /mobile-call-pip/);
 });
+
+test("Call Mode includes mobile playback recovery and glare-safe cross-device negotiation", async () => {
+  const [app, realtime, env] = await Promise.all([
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../realtime-service.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../.env.example", import.meta.url), "utf8")
+  ]);
+
+  assert.match(app, /Tap to enable call audio/g);
+  assert.match(app, /remote-call-audio[^>]*autoplay playsinline webkit-playsinline/);
+  assert.match(app, /remoteAudio\.muted = false/);
+  assert.match(app, /remoteAudio\.volume = 1/);
+  assert.match(app, /Microphone access is required for voice chat\./);
+  assert.match(app, /Camera access was denied\. Audio call will continue\./);
+  assert.match(app, /state\.call\.remoteCamera = Boolean\(message\.camera\)/);
+  assert.match(app, /offerCollision/);
+  assert.match(app, /setLocalDescription\(\{ type: "rollback" \}\)/);
+  assert.match(app, /pendingCandidates\.push\(signal\.candidate\)/);
+  assert.match(app, /pendingCandidates\.splice\(0\)/);
+  assert.match(app, /peer\.restartIce\(\)/);
+  assert.match(app, /oniceconnectionstatechange/);
+  assert.match(app, /restoreCallAfterForeground/);
+  assert.match(app, /facingMode: \{ ideal: "user" \}/);
+  assert.match(realtime, /match\.mode !== "call"/);
+  assert.match(realtime, /opponentsFor\(socket\)/);
+  assert.match(env, /^STUN_URLS=/m);
+  assert.match(env, /^TURN_URLS=$/m);
+  assert.match(env, /^TURN_SHARED_SECRET=$/m);
+  assert.doesNotMatch(env, /TURN_(?:SHARED_SECRET|CREDENTIAL)=\S+/);
+});
