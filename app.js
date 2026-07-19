@@ -711,7 +711,7 @@ function activeNav(view) {
 
 function shell(content) {
   const [title, subtitle] = pageMeta();
-  return `<div class="app-shell">
+  return `<div class="app-shell ${state.view === "game" ? "is-game-view" : ""}">
     <aside class="sidebar">
       <button class="brand" data-view="home" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></button>
       <nav class="nav-list" aria-label="Main navigation">${navItems.map(([view, ico, label]) => `<button class="nav-item ${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,19)}<span>${label}</span></button>`).join("")}</nav>
@@ -930,6 +930,12 @@ function clearBoardDrawings({ disableMode = false, refresh = true } = {}) {
   }
 }
 
+function clearBoardDrawingsOnPrimaryPointer(event) {
+  if (!["game", "review"].includes(state.view) || !state.game || !state.boardDrawings.length) return;
+  if (state.boardDrawMode || event.button !== 0 || !event.target.closest(".chess-board")) return;
+  clearBoardDrawings();
+}
+
 function activateBoardDrawing() {
   if (drawingRuntime.pointerId === null || drawingRuntime.cancelled) return;
   drawingRuntime.active = true;
@@ -1039,13 +1045,39 @@ function callHTML() {
   const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
   return `<div class="panel-body"><div class="call-view">
     <div class="call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for your opponent’s call</small>"}</div>
-    <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
-    <div class="video-tile you ${state.call.camera ? "has-video" : ""}"><video id="local-call-media" class="call-video-media" autoplay playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
+    <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" data-call-media="remote" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
+    <div class="video-tile you ${state.call.camera ? "has-video" : ""}"><video id="local-call-media" class="call-video-media" data-call-media="local" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
     ${state.call.needsPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to hear your opponent</button>` : ""}
     ${state.call.error ? `<div class="call-error" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
     ${state.call.endedByUser ? `<button class="btn btn-primary wide btn-sm" data-action="rejoin-call">Rejoin call</button>` : `<div class="call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",18)}<small>${state.call.mic ? "Mic On" : "Mic Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.camera}">${icon(state.call.camera ? "video" : "videoOff",18)}<small>${state.call.camera ? "Camera On" : "Camera Off"}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",18)}<small>Leave Call</small></button></div>`}
     <div class="privacy-note">${icon("shield",16)} <span>Media is peer-to-peer and is not recorded or stored by BoardCall.</span></div>
   </div></div>`;
+}
+
+function mobileCallStageHTML() {
+  if (state.setup.type === "practice" || state.setup.mode !== "call") return "";
+  const statusLabel = {
+    idle: "Call unavailable",
+    connecting: "Connecting…",
+    connected: "Connected",
+    reconnecting: "Reconnecting…",
+    unavailable: "Call unavailable"
+  }[state.call.status] || "Call unavailable";
+  const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
+  const remoteActive = Boolean(state.call.remoteCamera);
+  const localActive = Boolean(state.call.camera);
+  const videoActive = remoteActive || localActive;
+  const remoteVideo = remoteActive ? `<div class="video-tile mobile-call-video mobile-call-main remote has-video"><video id="mobile-remote-call-media" class="call-video-media" data-call-media="remote" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)}</span></div>` : "";
+  const localVideo = localActive ? `<div class="video-tile mobile-call-video ${remoteActive ? "mobile-call-pip" : "mobile-call-main"} you has-video"><video id="mobile-local-call-media" class="call-video-media" data-call-media="local" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You</span></div>` : "";
+  const callControls = state.call.endedByUser
+    ? `<button class="btn btn-primary btn-sm mobile-call-rejoin" data-action="rejoin-call">Rejoin call</button>`
+    : `<div class="call-controls mobile-call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",17)}<small>${state.call.mic ? "Mic On" : "Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.camera}">${icon(state.call.camera ? "video" : "videoOff",17)}<small>${state.call.camera ? "Camera On" : "Camera Off"}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",17)}<small>Leave</small></button></div>`;
+  return `<section class="mobile-call-stage ${videoActive ? "video-active" : "audio-only"} ${localActive && !remoteActive ? "local-only" : ""}" aria-label="Call status and controls">
+    <div class="mobile-call-bar"><div class="call-status mobile-call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for opponent</small>"}</div>${callControls}</div>
+    ${videoActive ? `<div class="mobile-call-video-stage ${localActive && !remoteActive ? "local-only" : ""}">${remoteVideo}${localVideo}</div>` : ""}
+    ${state.call.needsPlayback ? `<button class="btn btn-primary btn-sm mobile-call-message" data-action="resume-call-media">Tap to hear your opponent</button>` : ""}
+    ${state.call.error ? `<div class="call-error mobile-call-message" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
+  </section>`;
 }
 
 function connectionIndicatorHTML() {
@@ -1092,6 +1124,7 @@ function gameView() {
       <div class="game-status">${gameStatusText()}</div>
       ${playerRow(state.playerColor, false)}
     </aside>
+    ${mobileCallStageHTML()}
     <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>Undo</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? "Draw offered" : "½ Offer draw"}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">Clear premoves (${state.premoves.length})</button>` : ""}${boardDrawingButtonsHTML()}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} Resign</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
     ${gamePanelHTML()}${state.setup.type !== "practice" && state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay></audio>' : ""}
   </div>`);
@@ -2079,14 +2112,18 @@ function callStatus(status, error = state.call.error) {
 }
 
 function syncCallMediaElements() {
-  const local = document.querySelector("#local-call-media");
-  const remoteVideo = document.querySelector("#remote-call-media");
+  const localVideos = document.querySelectorAll('[data-call-media="local"]');
+  const remoteVideos = document.querySelectorAll('[data-call-media="remote"]');
   const remoteAudio = document.querySelector("#remote-call-audio");
-  if (local && local.srcObject !== callRuntime.localStream) local.srcObject = callRuntime.localStream;
-  if (remoteVideo && remoteVideo.srcObject !== callRuntime.remoteStream) remoteVideo.srcObject = callRuntime.remoteStream;
+  localVideos.forEach(video => {
+    if (video.srcObject !== callRuntime.localStream) video.srcObject = callRuntime.localStream;
+    video.play().catch(() => {});
+  });
+  remoteVideos.forEach(video => {
+    if (video.srcObject !== callRuntime.remoteStream) video.srcObject = callRuntime.remoteStream;
+    video.play().catch(() => {});
+  });
   if (remoteAudio && remoteAudio.srcObject !== callRuntime.remoteStream) remoteAudio.srcObject = callRuntime.remoteStream;
-  local?.play().catch(() => {});
-  remoteVideo?.play().catch(() => {});
   if (remoteAudio && callRuntime.remoteStream?.getAudioTracks().length) {
     remoteAudio.play().then(() => {
       if (state.call.needsPlayback) {
@@ -2167,7 +2204,7 @@ function createPeerConnection() {
     if (track.kind === "video") {
       const update = enabled => {
         state.call.remoteCamera = enabled && track.readyState === "live";
-        if (state.view === "game" && state.gamePanel === "comm") render();
+        if (state.view === "game") render();
       };
       track.onunmute = () => update(true);
       track.onmute = () => update(false);
@@ -3079,6 +3116,7 @@ async function openPracticeReview(gameId) {
 app.addEventListener("contextmenu", event => {
   if (event.target.closest(".chess-board")) event.preventDefault();
 });
+app.addEventListener("pointerdown", clearBoardDrawingsOnPrimaryPointer);
 app.addEventListener("pointerdown", beginBoardDrawing);
 app.addEventListener("pointerdown", beginPieceDrag);
 document.addEventListener("pointermove", moveBoardDrawing, { passive: false });
@@ -3183,9 +3221,12 @@ app.addEventListener("click", async event => {
   if (!actionEl) return;
   const action = actionEl.dataset.action;
   if (action === "toggle-draw-mode") {
-    state.boardDrawMode = !state.boardDrawMode;
-    resetDrawingGesture();
-    syncBoardDrawingControls();
+    if (state.boardDrawMode) clearBoardDrawings({ disableMode: true });
+    else {
+      state.boardDrawMode = true;
+      resetDrawingGesture();
+      syncBoardDrawingControls();
+    }
     toast(state.boardDrawMode ? "Draw mode on — long press a square" : "Draw mode off");
     return;
   }

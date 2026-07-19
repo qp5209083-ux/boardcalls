@@ -363,6 +363,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .chat-compose input { min-height: 42px; padding: 8px 12px; font-size: 12px; }
 .chat-compose .btn { min-height: 42px; width: 42px; padding: 0; }
 .call-view { display: grid; gap: 12px; }
+.mobile-call-stage { display: none; }
 .video-tile { position: relative; overflow: hidden; min-height: 155px; border-radius: 16px; display: grid; place-items: center; color: white; background: linear-gradient(145deg,#173d32,#071c16); }
 .video-tile.you { background: linear-gradient(145deg,#def5ec,#b9e8d6); color: #0b553c; }
 .video-tile .avatar { width: 64px; height: 64px; font-size: 20px; }
@@ -685,10 +686,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
   .auth-visual { display: none; }
   .auth-side { min-height: 100vh; background: radial-gradient(circle at 100% 0%, var(--green-3), transparent 45%), white; }
   .auth-card::before { content: ""; display: block; width: 62px; height: 62px; margin: 0 0 28px; border-radius: 18px; background: white url("/assets/boardcall-app-icon.svg") center/cover no-repeat; box-shadow: var(--shadow-sm); }
-  .app-shell { padding: 0 0 78px; }
+  .app-shell { min-height: 100dvh; padding: 0 0 calc(78px + env(safe-area-inset-bottom, 0px)); }
   .sidebar { display: none; }
-  .app-topbar { min-height: 68px; }
-  .mobile-nav { position: fixed; z-index: 40; left: 12px; right: 12px; bottom: 10px; height: 64px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 18px; display: grid; grid-template-columns: repeat(5,1fr); background: rgba(255,255,255,.94); backdrop-filter: blur(18px); box-shadow: 0 12px 30px rgba(7,38,28,.18); }
+  .app-topbar { min-height: calc(68px + env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px); }
+  .mobile-nav { position: fixed; z-index: 40; left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); height: 64px; padding: 6px 7px; border: 1px solid var(--line); border-radius: 18px; display: grid; grid-template-columns: repeat(5,1fr); background: rgba(255,255,255,.94); backdrop-filter: blur(18px); box-shadow: 0 12px 30px rgba(7,38,28,.18); }
   .mobile-nav button { border: 0; border-radius: 12px; display: grid; place-items: center; gap: 1px; background: transparent; color: #7d8c87; font-size: 8px; font-weight: 750; }
   .mobile-nav button.active { color: var(--green-2); background: var(--green-3); }
   .home-grid, .setup-layout, .page-grid, .review-layout, .public-profile-layout { grid-template-columns: 1fr; }
@@ -696,18 +697,44 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
   .course-grid { grid-template-columns: repeat(2,1fr); }
   .practice-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .mini-board { opacity: .3; right: -35px; }
+  .app-shell.is-game-view { padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)); }
+  .app-shell.is-game-view .mobile-nav { display: none; }
   .game-layout { display: flex; flex-direction: column; }
   .game-info { order: 1; width: 100%; grid-template-columns: 1fr 1fr; }
-  .board-wrap { order: 2; width: min(100%,680px); margin: auto; }
-  .game-panel { order: 3; width: 100%; min-height: 430px; height: 52vh; }
+  .mobile-call-stage { order: 2; width: min(100%,680px); margin: 0 auto; display: grid; gap: 8px; }
+  .mobile-call-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; }
+  .mobile-call-status { min-width: 0; min-height: 46px; padding: 7px 9px; }
+  .mobile-call-status small { display: none; }
+  .mobile-call-controls { gap: 6px; }
+  .mobile-call-controls .call-control { min-width: 58px; min-height: 46px; padding: 5px 7px; border-radius: 11px; }
+  .mobile-call-video-stage { position: relative; overflow: hidden; width: 100%; height: clamp(132px,34vw,180px); border-radius: 15px; background: #102d24; box-shadow: var(--shadow-sm); animation: mobile-call-open .18s ease-out; }
+  .mobile-call-video { min-height: 0; border-radius: inherit; box-shadow: none; }
+  .mobile-call-main { width: 100%; height: 100%; }
+  .mobile-call-pip { position: absolute; z-index: 3; right: 9px; bottom: 9px; width: clamp(92px,28%,132px); aspect-ratio: 4 / 3; border: 2px solid rgba(255,255,255,.9); border-radius: 12px; box-shadow: 0 8px 22px rgba(0,0,0,.24); }
+  .mobile-call-video-stage.local-only { display: grid; place-items: center; background: var(--surface-2); }
+  .mobile-call-video-stage.local-only .mobile-call-main { width: min(58%,220px); height: 100%; aspect-ratio: 4 / 3; }
+  .mobile-call-video .video-label { bottom: 7px; left: 8px; padding: 4px 6px; font-size: 8px; }
+  .mobile-call-message { width: 100%; }
+  .game-panel .call-view .call-status,
+  .game-panel .call-view .video-tile,
+  .game-panel .call-view .call-controls,
+  .game-panel .call-view .call-error,
+  .game-panel .call-view > .btn { display: none; }
+  .game-panel .call-view { grid-template-columns: 1fr; }
+  .board-wrap { order: 3; width: min(100%,680px); margin: auto; }
+  .game-panel { order: 4; width: 100%; min-height: 430px; height: 52vh; }
   .eval-wrap { min-width: 0; }
   .review-board { width: min(100%,650px); margin: auto; }
 }
+
+@keyframes mobile-call-open { from { opacity: 0; transform: translateY(-4px); } }
 
 @media (max-width: 620px) {
   .desktop-only { display: none !important; }
   .mobile-only { display: initial; }
   .content { padding: 20px 14px 34px; }
+  .app-shell { padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
+  .mobile-nav { left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); bottom: max(8px, env(safe-area-inset-bottom, 0px)); height: 58px; border-radius: 16px; }
   .app-topbar { padding: 0 15px; }
   .top-actions .btn { display: none; }
   .home-hero { min-height: 255px; padding: 25px 22px; }
@@ -721,21 +748,39 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
   .play-mode-icon { grid-row: 1 / 3; margin: 0; width: 45px; height: 45px; }
   .time-grid { grid-template-columns: repeat(3,1fr); }
   .setup-card { padding: 20px; }
-  .game-content { padding: 10px 7px 30px; }
-  .game-info { gap: 7px; }
-  .player-card { min-width: 0; padding: 9px; gap: 5px; overflow: hidden; }
-  .player-card .avatar { display: none; }
+  .game-content { width: 100%; padding: 8px 12px calc(18px + env(safe-area-inset-bottom, 0px)); overflow-x: clip; }
+  .game-layout { width: 100%; min-width: 0; gap: 8px; }
+  .game-info { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .player-card { min-width: 0; padding: 7px 6px; gap: 5px; overflow: hidden; }
+  .player-card .avatar { width: 30px; height: 30px; font-size: 11px; }
   .player-meta { min-width: 0; overflow: hidden; }
-  .player-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .player-meta small { display: none; }
-  .clock { min-width: 60px; font-size: 15px; padding-inline: 6px; }
-  .chess-board { border-width: 4px; border-radius: 8px; }
-  .piece { font-size: clamp(31px, 11vw, 53px); }
-  .turn-banner { padding-inline: 5px; }
-  .board-actions { gap: 6px; }
-  .board-actions .btn { min-height: 37px; padding-inline: 10px; }
+  .player-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+  .player-meta small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 8.5px; }
+  .player-card .badge { min-height: 16px; padding-inline: 4px; margin-left: 2px !important; font-size: 7px; }
+  .player-card .captured { display: none; }
+  .clock { min-width: 50px; padding: 7px 5px; font-size: 14px; }
+  .board-wrap { width: min(100%,520px); max-width: calc(100vw - 24px); margin-inline: auto; }
+  .chess-board { width: 100%; max-width: 100%; height: auto; aspect-ratio: 1 / 1; border-width: 4px; border-radius: 8px; }
+  .piece { font-size: clamp(27px, 10vw, 52px); }
+  .turn-banner { min-height: 31px; margin-bottom: 5px; padding-inline: 2px; gap: 6px; font-size: 10px; }
+  .turn-banner > span:first-child { min-width: 0; }
+  .turn-banner strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .game-live-states { flex: 0 0 auto; white-space: nowrap; }
+  .board-actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(76px,1fr)); gap: 6px; margin-top: 10px; }
+  .board-actions .btn { min-width: 0; min-height: 40px; padding-inline: 8px; font-size: 10px; }
+  .board-actions .btn-icon { width: auto; }
+  .game-panel { width: 100%; min-height: 280px; height: min(46dvh,390px); max-height: 390px; margin-top: 4px; }
   .game-live-states { gap: 4px; }
   .connection-quality { padding: 3px 5px; }
+  .mobile-call-stage { width: min(100%,520px); }
+  .mobile-call-bar { gap: 6px; }
+  .mobile-call-status { min-height: 44px; font-size: 10px; }
+  .mobile-call-controls .call-control { min-width: 48px; min-height: 44px; padding-inline: 5px; }
+  .mobile-call-controls .call-control small { font-size: 7.5px; }
+  .mobile-call-bar > .mobile-call-status { grid-column: 1; }
+  .mobile-call-bar > .mobile-call-controls,
+  .mobile-call-bar > .mobile-call-rejoin { grid-column: 2; }
+  .mobile-call-video-stage { height: clamp(120px,38vw,165px); border-radius: 13px; }
   .call-view { grid-template-columns: 1fr 1fr; }
   .call-status,.call-controls,.call-error,.call-view > .privacy-note,.call-view > .btn { grid-column: 1 / -1; }
   .video-tile { min-height: 125px; }

@@ -56,6 +56,16 @@ test("the browser wiring keeps drawings private and separate from chess moves", 
   assert.match(appSource, /BOARD_DRAWING_LONG_PRESS_MS = 340/);
   assert.match(appSource, /data-action="toggle-draw-mode"/);
   assert.match(appSource, /data-action="clear-drawings"/);
+  const primaryPointerHandler = appSource.slice(
+    appSource.indexOf("function clearBoardDrawingsOnPrimaryPointer"),
+    appSource.indexOf("function activateBoardDrawing")
+  );
+  assert.match(primaryPointerHandler, /event\.button !== 0/);
+  assert.match(primaryPointerHandler, /closest\("\.chess-board"\)/);
+  assert.match(primaryPointerHandler, /clearBoardDrawings\(\)/);
+  assert.doesNotMatch(primaryPointerHandler, /preventDefault|stopPropagation|stopImmediatePropagation/);
+  assert.match(appSource, /addEventListener\("pointerdown", clearBoardDrawingsOnPrimaryPointer\)/);
+  assert.match(appSource, /clearBoardDrawings\(\{ disableMode: true \}\)/);
   assert.doesNotMatch(drawingSource, /fetch\(|WebSocket|sendRealtime|apiRequest/);
   assert.match(serverSource, /"board-drawing\.js"/);
 });
