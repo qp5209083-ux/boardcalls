@@ -85,7 +85,12 @@ function sameOriginRequest(req, additionalOrigins = new Set()) {
   try {
     const originURL = new URL(origin);
     const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
-    return originURL.host === forwardedHost || additionalOrigins.has(originURL.origin);
+    const forwardedProtocol = String(req.headers["x-forwarded-proto"] || (req.socket.encrypted ? "https" : "http"))
+      .split(",")[0]
+      .trim()
+      .toLowerCase();
+    const expectedOrigin = `${forwardedProtocol === "https" ? "https" : "http"}://${forwardedHost}`;
+    return originURL.origin === expectedOrigin || additionalOrigins.has(originURL.origin);
   } catch {
     return false;
   }

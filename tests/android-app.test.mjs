@@ -151,6 +151,15 @@ test("trusted Android origin shares authenticated APIs and real-time connections
   assert.equal(blocked.status, 403);
   assert.equal((await blocked.json()).code, "ORIGIN_BLOCKED");
 
+  const localHost = new URL(app.baseURL).host;
+  const wrongScheme = await fetch(`${app.baseURL}/api/profile/username`, {
+    method: "PUT",
+    headers: { Origin: `https://${localHost}`, Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "WrongScheme" })
+  });
+  assert.equal(wrongScheme.status, 403, "an origin with the right host but wrong scheme must remain blocked");
+  assert.equal((await wrongScheme.json()).code, "ORIGIN_BLOCKED");
+
   const links = await fetch(`${app.baseURL}/.well-known/assetlinks.json`);
   assert.equal(links.status, 200);
   const statement = (await links.json())[0];
