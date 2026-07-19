@@ -206,6 +206,7 @@ export async function createBoardCallServer(options = {}) {
   });
   const matches = options.matches || new MatchService({ now: options.now });
   const rtcConfigForUser = userId => createRTCConfig(environment, userId);
+  const callRelayConfigured = createRTCConfig(environment, "health-check").turnAvailable;
   const takeRateLimit = createLimiter();
   const requireAccountStorage = action => {
     if (authAvailable) return;
@@ -301,7 +302,8 @@ export async function createBoardCallServer(options = {}) {
           emailDelivery: sendEmail.configured === true ? "configured" : "unconfigured",
           database: persistenceMode,
           accountStorage: persistenceMode,
-          authAvailable
+          authAvailable,
+          callRelay: callRelayConfigured ? "configured" : "stun-only"
         });
       }
 
@@ -681,7 +683,7 @@ export async function createBoardCallServer(options = {}) {
   server.realtime = realtime;
   server.social = social;
   server.accountStore = store;
-  logRuntimeEvent({ event: "server.startup", durationMs: Date.now() - startupStartedAt, ready: true });
+  logRuntimeEvent({ event: "server.startup", durationMs: Date.now() - startupStartedAt, ready: true, callRelayConfigured });
 
   return server;
 }

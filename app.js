@@ -59,11 +59,14 @@ const state = {
   call: {
     mic: false,
     camera: false,
+    cameraStatus: "off",
     remoteCamera: false,
+    remoteCameraSignaled: false,
     peerPresent: false,
     status: "idle",
     error: "",
     needsPlayback: false,
+    needsVideoPlayback: false,
     endedByUser: false,
     turnAvailable: false
   },
@@ -78,6 +81,7 @@ const state = {
   reviewMode: "played",
   modal: null,
   modalData: null,
+  rematchRequest: null,
   resultVisible: false,
   matchmaking: false,
   matchmakingStep: 0,
@@ -147,7 +151,13 @@ const callRuntime = {
   restartAttempts: 0,
   reconnectTimer: null,
   playbackAttempt: null,
-  starting: null
+  videoPlaybackAttempt: null,
+  starting: null,
+  cameraStarting: null,
+  cameraDesired: false,
+  cameraGeneration: 0,
+  cameraMuteTimer: null,
+  diagnostics: []
 };
 
 const dragRuntime = {
@@ -1059,6 +1069,16 @@ function chatHTML() {
   <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder="Write a respectful message…" aria-label="Chat message"><button class="btn btn-primary" aria-label="Send">${icon("send",16)}</button></form>`;
 }
 
+function cameraControlLabel() {
+  return {
+    starting: "Starting camera…",
+    on: "Camera On",
+    reconnecting: "Camera reconnecting…",
+    unavailable: "Camera unavailable",
+    off: "Camera Off"
+  }[state.call.cameraStatus] || "Camera Off";
+}
+
 function callHTML() {
   const statusLabel = {
     idle: "Call unavailable",
@@ -1068,13 +1088,15 @@ function callHTML() {
     unavailable: "Call unavailable"
   }[state.call.status] || "Call unavailable";
   const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
+  const cameraBusy = ["starting", "reconnecting"].includes(state.call.cameraStatus);
   return `<div class="panel-body"><div class="call-view">
     <div class="call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for your opponent’s call</small>"}</div>
     <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" data-call-media="remote" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
     <div class="video-tile you ${state.call.camera ? "has-video" : ""}"><video id="local-call-media" class="call-video-media" data-call-media="local" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You · ${state.call.camera ? "camera on" : "camera off"}</span></div>
     ${state.call.needsPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to enable call audio</button>` : ""}
+    ${state.call.needsVideoPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to resume video</button>` : ""}
     ${state.call.error ? `<div class="call-error" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
-    ${state.call.endedByUser ? `<button class="btn btn-primary wide btn-sm" data-action="rejoin-call">Rejoin call</button>` : `<div class="call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",18)}<small>${state.call.mic ? "Mic On" : "Mic Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.camera}">${icon(state.call.camera ? "video" : "videoOff",18)}<small>${state.call.camera ? "Camera On" : "Camera Off"}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",18)}<small>Leave Call</small></button></div>`}
+    ${state.call.endedByUser ? `<button class="btn btn-primary wide btn-sm" data-action="rejoin-call">Rejoin call</button>` : `<div class="call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",18)}<small>${state.call.mic ? "Mic On" : "Mic Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled || cameraBusy ? "disabled" : ""} aria-pressed="${state.call.camera}" aria-busy="${cameraBusy}">${icon(state.call.camera ? "video" : "videoOff",18)}<small>${cameraControlLabel()}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",18)}<small>Leave Call</small></button></div>`}
     <div class="privacy-note">${icon("shield",16)} <span>Media is peer-to-peer and is not recorded or stored by BoardCall.</span></div>
   </div></div>`;
 }
@@ -1089,18 +1111,20 @@ function mobileCallStageHTML() {
     unavailable: "Call unavailable"
   }[state.call.status] || "Call unavailable";
   const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
+  const cameraBusy = ["starting", "reconnecting"].includes(state.call.cameraStatus);
   const remoteActive = Boolean(state.call.remoteCamera);
   const localActive = Boolean(state.call.camera);
   const videoActive = remoteActive || localActive;
-  const remoteVideo = remoteActive ? `<div class="video-tile mobile-call-video mobile-call-main remote has-video"><video id="mobile-remote-call-media" class="call-video-media" data-call-media="remote" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)}</span></div>` : "";
-  const localVideo = localActive ? `<div class="video-tile mobile-call-video ${remoteActive ? "mobile-call-pip" : "mobile-call-main"} you has-video"><video id="mobile-local-call-media" class="call-video-media" data-call-media="local" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You</span></div>` : "";
+  const remoteVideo = remoteActive ? `<div class="video-tile mobile-call-video remote has-video"><video id="mobile-remote-call-media" class="call-video-media" data-call-media="remote" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)}</span></div>` : "";
+  const localVideo = localActive ? `<div class="video-tile mobile-call-video you has-video"><video id="mobile-local-call-media" class="call-video-media" data-call-media="local" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You</span></div>` : "";
   const callControls = state.call.endedByUser
     ? `<button class="btn btn-primary btn-sm mobile-call-rejoin" data-action="rejoin-call">Rejoin call</button>`
-    : `<div class="call-controls mobile-call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",17)}<small>${state.call.mic ? "Mic On" : "Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.camera}">${icon(state.call.camera ? "video" : "videoOff",17)}<small>${state.call.camera ? "Camera On" : "Camera Off"}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",17)}<small>Leave</small></button></div>`;
+    : `<div class="call-controls mobile-call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",17)}<small>${state.call.mic ? "Mic On" : "Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled || cameraBusy ? "disabled" : ""} aria-pressed="${state.call.camera}" aria-busy="${cameraBusy}">${icon(state.call.camera ? "video" : "videoOff",17)}<small>${cameraControlLabel()}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",17)}<small>Leave</small></button></div>`;
   return `<section class="mobile-call-stage ${videoActive ? "video-active" : "audio-only"} ${localActive && !remoteActive ? "local-only" : ""}" aria-label="Call status and controls">
     <div class="mobile-call-bar"><div class="call-status mobile-call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for opponent</small>"}</div>${callControls}</div>
-    ${videoActive ? `<div class="mobile-call-video-stage ${localActive && !remoteActive ? "local-only" : ""}">${remoteVideo}${localVideo}</div>` : ""}
+    ${videoActive ? `<div class="mobile-call-video-stage ${localActive && remoteActive ? "two-up" : "single"}">${remoteVideo}${localVideo}</div>` : ""}
     ${state.call.needsPlayback ? `<button class="btn btn-primary btn-sm mobile-call-message" data-action="resume-call-media">Tap to enable call audio</button>` : ""}
+    ${state.call.needsVideoPlayback ? `<button class="btn btn-primary btn-sm mobile-call-message" data-action="resume-call-media">Tap to resume video</button>` : ""}
     ${state.call.error ? `<div class="call-error mobile-call-message" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
   </section>`;
 }
@@ -1633,6 +1657,26 @@ function ratedResultHTML() {
   </div>`;
 }
 
+function rematchSettingsHTML(request = state.rematchRequest) {
+  const settings = request?.settings || {
+    minutes: Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes) || 5,
+    mode: state.setup.mode,
+    rated: state.setup.rated !== false
+  };
+  return `<div class="rematch-settings"><span>${settings.minutes} min</span><span>${settings.mode === "call" ? "Call Mode" : "Chat Only"}</span><span>${settings.rated === false ? "Casual" : "Rated"}</span><span>Colors swap</span></div>`;
+}
+
+function onlineResultActionsHTML() {
+  const request = state.rematchRequest;
+  if (request?.direction === "outgoing" || request?.status === "sending") {
+    return `<div class="rematch-pending"><strong>Rematch request sent</strong><p>Waiting for ${escapeHTML(request.player?.username || opponent().username)} to respond.</p>${rematchSettingsHTML(request)}</div><div class="row"><button class="btn btn-light grow" data-action="cancel-rematch" ${request.id ? "" : "disabled"}>Cancel request</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>`;
+  }
+  if (request?.direction === "incoming") {
+    return `<div class="rematch-pending incoming"><strong>${escapeHTML(request.player?.username || opponent().username)} wants a rematch</strong>${rematchSettingsHTML(request)}</div><div class="row"><button class="btn btn-primary grow" data-action="open-rematch-request">Respond</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>`;
+  }
+  return `<div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>`;
+}
+
 function resultOverlay() {
   const won = state.game?.winner === state.playerColor;
   const draw = !state.game?.winner;
@@ -1641,7 +1685,7 @@ function resultOverlay() {
   return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${escapeHTML(won ? state.user.username : opponent().username)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${escapeHTML(opponent().username)}'s profile</button>`}</div><div class="result-body stack">
     ${practice ? `<div class="rating-change"><div><small class="muted">Practice game</small><strong>${escapeHTML(state.practice.bot?.name || "Bot")}</strong></div><span class="badge">No rating change</span></div>` : state.setup.rated === false ? `<div class="rating-change"><div><small class="muted">Casual game</small><strong>No rating impact</strong></div><span class="badge">±0</span></div>` : ratedResultHTML()}
     <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
-    <div class="row"><button class="btn btn-primary grow" data-action="${practice ? "practice-rematch" : "rematch"}">${icon("rotate",16)} ${practice ? "Rematch Bot" : "Rematch"}</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>${practice ? `<div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
+    ${practice ? `<div class="row"><button class="btn btn-primary grow" data-action="practice-rematch">${icon("rotate",16)} Rematch Bot</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div><div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `${onlineResultActionsHTML()}<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
   </div></section></div>`;
 }
 
@@ -1764,6 +1808,11 @@ function settingsView() {
 }
 
 function modalView() {
+  if (state.modal === "rematch-request") {
+    const request = state.rematchRequest;
+    if (!request) return "";
+    return `<div class="modal-backdrop"><section class="modal stack rematch-request-modal" role="dialog" aria-modal="true" aria-labelledby="rematch-title"><div class="row between"><div><div class="eyebrow">Rematch request</div><h2 id="rematch-title">${escapeHTML(request.player?.username || "Your opponent")} wants a rematch</h2></div><button class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="Close">${icon("x",18)}</button></div><p class="muted">Start a new game with the same settings and swapped colors.</p>${rematchSettingsHTML(request)}<div class="modal-actions"><button class="btn btn-light" data-action="rematch-response" data-response="decline">Decline</button><button class="btn btn-primary" data-action="rematch-response" data-response="accept">Accept rematch</button></div></section></div>`;
+  }
   if (state.modal === "practice-setup") {
     const bot = state.practice.bot;
     return `<div class="modal-backdrop"><form class="modal stack practice-setup-modal" id="practice-setup-form"><div class="row between"><div><div class="eyebrow">Practice setup</div><h2>${escapeHTML(bot?.name || "Practice Bot")}</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="field"><label>Time control</label><div class="compact-options">${[["none","No timer"],["1","1 min"],["3","3 min"],["5","5 min"],["10","10 min"],["custom","Custom"]].map(([value,label]) => `<label><input type="radio" name="practiceTime" value="${value}" ${String(state.practice.setup.time) === value ? "checked" : ""}><span>${label}</span></label>`).join("")}</div><input name="customMinutes" type="number" min="1" max="60" value="${state.practice.setup.custom}" aria-label="Custom minutes"></div><div class="field"><label>Color</label><select name="practiceColor"><option value="random" ${state.practice.setup.color === "random" ? "selected" : ""}>Random</option><option value="w" ${state.practice.setup.color === "w" ? "selected" : ""}>Play White</option><option value="b" ${state.practice.setup.color === "b" ? "selected" : ""}>Play Black</option></select></div><div class="practice-toggles"><label><input type="checkbox" name="showLegal" ${state.practice.setup.showLegal ? "checked" : ""}> Show legal moves</label><label><input type="checkbox" name="allowUndo" ${state.practice.setup.allowUndo ? "checked" : ""}> Allow undo</label><label><input type="checkbox" name="coachHints" ${state.practice.setup.coachHints ? "checked" : ""}> Coach hints</label></div><div class="privacy-note">${icon("shield",16)} Practice games are separate and never affect your online rating.</div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Start Practice Game</button></div></form></div>`;
@@ -1954,15 +2003,20 @@ function disconnectRealtime({ reconnect = false } = {}) {
 }
 
 async function syncMatchAfterReconnect() {
-  if (!state.gameId || state.game?.status !== "active") return;
+  if (!state.gameId || state.view !== "game") return;
   try {
     const result = await apiRequest(`/api/matches/${state.gameId}`);
     if (result.match?.id === state.gameId) applyMatchSnapshot(result.match);
   } catch {}
 }
 
+function shouldKeepMatchRealtime(matchId) {
+  return Boolean(matchId && state.view === "game" && state.gameId === matchId
+    && (state.game?.status === "active" || state.resultVisible));
+}
+
 function scheduleRealtimeReconnect(matchId) {
-  if (!matchId || state.gameId !== matchId || state.game?.status !== "active") return;
+  if (!shouldKeepMatchRealtime(matchId)) return;
   if (realtimeRuntime.reconnectTimer) return;
   setRealtimeStatus("reconnecting", null);
   if (state.setup.mode === "call" && !state.call.endedByUser && state.call.status !== "unavailable") {
@@ -2058,6 +2112,47 @@ async function handleRealtimeMessage(message) {
     }
     return;
   }
+  if (message.type === "rematch-request") {
+    state.rematchRequest = message.request || null;
+    if (state.rematchRequest?.direction === "incoming") {
+      state.modal = "rematch-request";
+      state.modalData = null;
+    }
+    render();
+    return;
+  }
+  if (message.type === "rematch-accepted") {
+    state.rematchRequest = null;
+    state.modal = null;
+    state.modalData = null;
+    state.resultVisible = false;
+    if (message.match) {
+      openMatchedGame(message.match, { announce: false });
+      toast("Rematch accepted — colors have been swapped");
+      playSound("start");
+    }
+    return;
+  }
+  if (["rematch-declined", "rematch-cancelled", "rematch-expired"].includes(message.type)) {
+    const request = message.request || state.rematchRequest;
+    state.rematchRequest = null;
+    if (state.modal === "rematch-request") state.modal = null;
+    render();
+    if (message.type === "rematch-declined") {
+      toast("Rematch declined.");
+    } else if (message.type === "rematch-cancelled") {
+      toast(request?.direction === "incoming" ? `${request.player?.username || "Your opponent"} cancelled the rematch request.` : "Rematch request cancelled.");
+    } else {
+      toast(request?.direction === "outgoing" ? "Your rematch request expired." : "Rematch request expired.");
+    }
+    return;
+  }
+  if (message.type === "rematch-error") {
+    if (state.rematchRequest?.status === "sending") state.rematchRequest = null;
+    render();
+    toast(message.message || "The rematch request could not be completed.");
+    return;
+  }
   if (message.type === "error") {
     if (message.match?.id === state.gameId) applyMatchSnapshot(message.match);
     if (message.requestId && realtimeRuntime.pending.has(message.requestId)) {
@@ -2083,7 +2178,8 @@ async function handleRealtimeMessage(message) {
   }
   if (message.type === "call-peer-ready") {
     state.call.peerPresent = Boolean(message.ready);
-    state.call.remoteCamera = Boolean(message.camera);
+    state.call.remoteCameraSignaled = Boolean(message.camera);
+    state.call.remoteCamera = state.call.remoteCameraSignaled && Boolean(liveRemoteCameraTrack());
     if (message.ready && !callRuntime.peer && callRuntime.localStream) createPeerConnection();
     if (message.ready) {
       callRuntime.negotiationRequested = true;
@@ -2093,13 +2189,15 @@ async function handleRealtimeMessage(message) {
     return;
   }
   if (message.type === "call-peer-state") {
-    state.call.remoteCamera = Boolean(message.camera);
+    state.call.remoteCameraSignaled = Boolean(message.camera);
+    state.call.remoteCamera = state.call.remoteCameraSignaled && Boolean(liveRemoteCameraTrack());
     render();
     return;
   }
   if (message.type === "call-peer-left") {
     state.call.peerPresent = false;
     state.call.remoteCamera = false;
+    state.call.remoteCameraSignaled = false;
     if (state.game?.status === "active" && !state.call.endedByUser) state.call.status = "reconnecting";
     closePeerConnection();
     render();
@@ -2140,20 +2238,58 @@ function callStatus(status, error = state.call.error) {
   if (state.view === "game" && state.setup.mode === "call") render();
 }
 
+function recordCallDiagnostic(event, error = null) {
+  const peer = callRuntime.peer;
+  const entry = {
+    event,
+    at: new Date().toISOString(),
+    connection: peer?.connectionState || "none",
+    ice: peer?.iceConnectionState || "none",
+    signaling: peer?.signalingState || "none",
+    camera: state.call.cameraStatus,
+    errorName: error?.name || null
+  };
+  callRuntime.diagnostics.push(entry);
+  if (callRuntime.diagnostics.length > 30) callRuntime.diagnostics.shift();
+  console.info("[BoardCall Call]", entry);
+}
+
 function syncCallMediaElements() {
   const localVideos = document.querySelectorAll('[data-call-media="local"]');
   const remoteVideos = document.querySelectorAll('[data-call-media="remote"]');
   const remoteAudio = document.querySelector("#remote-call-audio");
+  const videoPlayback = [];
+  const localHasVideo = callRuntime.localStream?.getVideoTracks().some(track => track.readyState === "live");
+  const remoteHasVideo = callRuntime.remoteStream?.getVideoTracks().some(track => track.readyState === "live");
   localVideos.forEach(video => {
     if (video.srcObject !== callRuntime.localStream) video.srcObject = callRuntime.localStream;
     video.muted = true;
-    try { Promise.resolve(video.play()).catch(() => {}); } catch {}
+    if (localHasVideo) {
+      try { videoPlayback.push(Promise.resolve(video.play())); } catch (error) { videoPlayback.push(Promise.reject(error)); }
+    }
   });
   remoteVideos.forEach(video => {
     if (video.srcObject !== callRuntime.remoteStream) video.srcObject = callRuntime.remoteStream;
     video.muted = true;
-    try { Promise.resolve(video.play()).catch(() => {}); } catch {}
+    if (remoteHasVideo) {
+      try { videoPlayback.push(Promise.resolve(video.play())); } catch (error) { videoPlayback.push(Promise.reject(error)); }
+    }
   });
+  if (videoPlayback.length && !callRuntime.videoPlaybackAttempt) {
+    callRuntime.videoPlaybackAttempt = Promise.allSettled(videoPlayback).then(results => {
+      const blocked = results.some(result => result.status === "rejected");
+      if (blocked !== state.call.needsVideoPlayback) {
+        state.call.needsVideoPlayback = blocked;
+        if (blocked) render();
+        else document.querySelectorAll('[data-action="resume-call-media"]').forEach(button => {
+          if (button.textContent?.includes("resume video")) button.remove();
+        });
+      }
+      if (blocked) recordCallDiagnostic("video-playback-blocked", results.find(result => result.status === "rejected")?.reason);
+    }).finally(() => { callRuntime.videoPlaybackAttempt = null; });
+  } else if (!videoPlayback.length && state.call.needsVideoPlayback) {
+    state.call.needsVideoPlayback = false;
+  }
   if (!remoteAudio || !callRuntime.remoteStream?.getAudioTracks().some(track => track.readyState === "live")) return;
   if (remoteAudio.srcObject !== callRuntime.remoteStream) remoteAudio.srcObject = callRuntime.remoteStream;
   remoteAudio.autoplay = true;
@@ -2218,6 +2354,7 @@ function callPeerIsConnected(peer) {
 
 function handleCallConnectionChange(peer) {
   if (peer !== callRuntime.peer || state.call.endedByUser) return;
+  recordCallDiagnostic("connection-state");
   if (callPeerIsConnected(peer)) {
     if (callRuntime.reconnectTimer) clearTimeout(callRuntime.reconnectTimer);
     callRuntime.reconnectTimer = null;
@@ -2256,6 +2393,7 @@ function createPeerConnection() {
   });
   callRuntime.peer = peer;
   callRuntime.remoteStream = new MediaStream();
+  recordCallDiagnostic("peer-created");
 
   for (const track of callRuntime.localStream?.getAudioTracks().filter(candidate => candidate.readyState === "live") || []) {
     const sender = peer.addTrack(track, callRuntime.localStream);
@@ -2285,7 +2423,7 @@ function createPeerConnection() {
     if (!callRuntime.remoteStream.getTracks().some(existing => existing.id === track.id)) callRuntime.remoteStream.addTrack(track);
     if (track.kind === "video") {
       const update = enabled => {
-        state.call.remoteCamera = enabled && track.readyState === "live";
+        state.call.remoteCamera = enabled && state.call.remoteCameraSignaled && track.readyState === "live";
         if (state.view === "game") render();
       };
       track.onunmute = () => update(true);
@@ -2482,16 +2620,24 @@ function restartCall(status = "reconnecting") {
 
 function cleanupCall({ notify = false, endedByUser = false, rerender = true } = {}) {
   if (notify) sendRealtime({ type: "call-leave" });
+  callRuntime.cameraDesired = false;
+  callRuntime.cameraGeneration += 1;
+  if (callRuntime.cameraMuteTimer) clearTimeout(callRuntime.cameraMuteTimer);
+  callRuntime.cameraMuteTimer = null;
   closePeerConnection();
   for (const track of callRuntime.localStream?.getTracks() || []) track.stop();
   callRuntime.localStream = null;
   callRuntime.restartAttempts = 0;
   callRuntime.playbackAttempt = null;
+  callRuntime.videoPlaybackAttempt = null;
   state.call.mic = false;
   state.call.camera = false;
+  state.call.cameraStatus = "off";
   state.call.remoteCamera = false;
+  state.call.remoteCameraSignaled = false;
   state.call.peerPresent = false;
   state.call.needsPlayback = false;
+  state.call.needsVideoPlayback = false;
   state.call.endedByUser = endedByUser;
   state.call.status = endedByUser ? "unavailable" : "idle";
   state.call.error = endedByUser ? "You left the call. The chess game is still active." : "";
@@ -2510,53 +2656,163 @@ async function toggleMicrophone() {
   render();
 }
 
-async function toggleCamera() {
-  if (!callRuntime.localStream || !callRuntime.peer) return;
-  if (state.call.camera) {
-    await callRuntime.videoSender?.replaceTrack(null);
-    for (const track of callRuntime.localStream.getVideoTracks()) {
-      callRuntime.localStream.removeTrack(track);
-      track.stop();
-    }
-    state.call.camera = false;
-    state.call.error = "";
-  } else {
+function liveLocalCameraTrack() {
+  return callRuntime.localStream?.getVideoTracks().find(track => track.readyState === "live") || null;
+}
+
+function liveRemoteCameraTrack() {
+  return callRuntime.remoteStream?.getVideoTracks().find(track => track.readyState === "live" && !track.muted) || null;
+}
+
+async function stopLocalCamera({ notify = true, rerender = true } = {}) {
+  callRuntime.cameraDesired = false;
+  callRuntime.cameraGeneration += 1;
+  if (callRuntime.cameraMuteTimer) clearTimeout(callRuntime.cameraMuteTimer);
+  callRuntime.cameraMuteTimer = null;
+  try { await callRuntime.videoSender?.replaceTrack(null); } catch (error) { recordCallDiagnostic("camera-detach-failed", error); }
+  for (const track of callRuntime.localStream?.getVideoTracks() || []) {
+    track.onmute = null;
+    track.onunmute = null;
+    track.onended = null;
+    callRuntime.localStream.removeTrack(track);
+    track.stop();
+  }
+  state.call.camera = false;
+  state.call.cameraStatus = "off";
+  state.call.needsVideoPlayback = false;
+  state.call.error = "";
+  if (notify) sendRealtime({ type: "call-state", mic: state.call.mic, camera: false });
+  recordCallDiagnostic("camera-off");
+  if (rerender) render();
+}
+
+async function startLocalCamera({ recovering = false } = {}) {
+  if (callRuntime.cameraStarting) return callRuntime.cameraStarting;
+  if (!callRuntime.localStream || !callRuntime.peer) await initializeCall(callRuntime.rtcConfig);
+  if (!callRuntime.localStream || !callRuntime.peer || state.call.endedByUser) return;
+  callRuntime.cameraDesired = true;
+  const generation = ++callRuntime.cameraGeneration;
+  state.call.camera = false;
+  state.call.cameraStatus = recovering ? "reconnecting" : "starting";
+  state.call.error = "";
+  recordCallDiagnostic(recovering ? "camera-recovery-start" : "camera-start");
+  render();
+
+  callRuntime.cameraStarting = (async () => {
     let cameraTrack = null;
     try {
-      const cameraStream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: "user" }, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } }
-      });
+      let cameraStream;
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: "user" }, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } }
+        });
+      } catch (error) {
+        if (!['OverconstrainedError', 'TypeError'].includes(error?.name)) throw error;
+        cameraStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+      }
       cameraTrack = cameraStream.getVideoTracks()[0];
-      if (!cameraTrack) throw new Error("Camera track unavailable");
+      if (!cameraTrack || cameraTrack.readyState !== "live") throw new Error("Camera track unavailable");
+      if (!callRuntime.cameraDesired || generation !== callRuntime.cameraGeneration || state.call.endedByUser) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        return;
+      }
       try { cameraTrack.contentHint = "motion"; } catch {}
+      for (const existing of callRuntime.localStream.getVideoTracks()) {
+        callRuntime.localStream.removeTrack(existing);
+        existing.stop();
+      }
       callRuntime.localStream.addTrack(cameraTrack);
-      if (callRuntime.videoSender?.replaceTrack) await callRuntime.videoSender.replaceTrack(cameraTrack);
-      else callRuntime.videoSender = callRuntime.peer.addTrack(cameraTrack, callRuntime.localStream);
+      if (callRuntime.videoSender?.replaceTrack) {
+        await callRuntime.videoSender.replaceTrack(cameraTrack);
+      } else {
+        callRuntime.videoSender = callRuntime.peer.addTrack(cameraTrack, callRuntime.localStream);
+        callRuntime.negotiationRequested = true;
+        if (state.call.peerPresent) void negotiateCall();
+      }
+      if (!callRuntime.cameraDesired || generation !== callRuntime.cameraGeneration || cameraTrack.readyState !== "live") {
+        await callRuntime.videoSender?.replaceTrack(null);
+        callRuntime.localStream.removeTrack(cameraTrack);
+        cameraTrack.stop();
+        return;
+      }
       setCallSenderParameters(callRuntime.videoSender, { maxBitrate: 400_000, degradationPreference: "balanced" });
-      cameraTrack.onended = () => {
-        if (callRuntime.localStream?.getVideoTracks().includes(cameraTrack)) callRuntime.localStream.removeTrack(cameraTrack);
-        state.call.camera = false;
-        sendRealtime({ type: "call-state", mic: state.call.mic, camera: false });
+      cameraTrack.onmute = () => {
+        if (!callRuntime.cameraDesired || generation !== callRuntime.cameraGeneration) return;
+        if (callRuntime.cameraMuteTimer) clearTimeout(callRuntime.cameraMuteTimer);
+        callRuntime.cameraMuteTimer = setTimeout(() => {
+          if (!callRuntime.cameraDesired || generation !== callRuntime.cameraGeneration || !cameraTrack.muted) return;
+          state.call.camera = false;
+          state.call.cameraStatus = "reconnecting";
+          sendRealtime({ type: "call-state", mic: state.call.mic, camera: false });
+          recordCallDiagnostic("camera-track-muted");
+          if (state.view === "game") render();
+        }, 700);
+      };
+      cameraTrack.onunmute = () => {
+        if (!callRuntime.cameraDesired || generation !== callRuntime.cameraGeneration || cameraTrack.readyState !== "live") return;
+        if (callRuntime.cameraMuteTimer) clearTimeout(callRuntime.cameraMuteTimer);
+        callRuntime.cameraMuteTimer = null;
+        state.call.camera = true;
+        state.call.cameraStatus = "on";
+        sendRealtime({ type: "call-state", mic: state.call.mic, camera: true });
+        recordCallDiagnostic("camera-track-resumed");
         if (state.view === "game") render();
       };
-      state.call.camera = true;
+      cameraTrack.onended = () => {
+        if (generation !== callRuntime.cameraGeneration) return;
+        callRuntime.localStream?.removeTrack(cameraTrack);
+        state.call.camera = false;
+        sendRealtime({ type: "call-state", mic: state.call.mic, camera: false });
+        if (!callRuntime.cameraDesired) {
+          state.call.cameraStatus = "off";
+          return;
+        }
+        state.call.cameraStatus = "reconnecting";
+        recordCallDiagnostic("camera-track-ended");
+        if (state.view === "game") render();
+        if (document.visibilityState !== "hidden") setTimeout(() => {
+          if (callRuntime.cameraDesired && generation === callRuntime.cameraGeneration) {
+            callRuntime.cameraStarting = null;
+            void startLocalCamera({ recovering: true });
+          }
+        }, 350);
+      };
+      state.call.camera = !cameraTrack.muted;
+      state.call.cameraStatus = cameraTrack.muted ? "reconnecting" : "on";
       state.call.error = "";
-    } catch {
+      sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
+      recordCallDiagnostic(state.call.camera ? "camera-on" : "camera-awaiting-frames");
+      render();
+      syncCallMediaElements();
+    } catch (error) {
       if (cameraTrack) {
         callRuntime.localStream?.removeTrack(cameraTrack);
         cameraTrack.stop();
       }
+      callRuntime.cameraDesired = false;
       state.call.camera = false;
+      state.call.cameraStatus = "unavailable";
       state.call.error = "Camera access was denied. Audio call will continue.";
+      sendRealtime({ type: "call-state", mic: state.call.mic, camera: false });
+      recordCallDiagnostic("camera-start-failed", error);
+      render();
     }
-  }
-  sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
-  render();
+  })().finally(() => { callRuntime.cameraStarting = null; });
+  return callRuntime.cameraStarting;
+}
+
+async function toggleCamera() {
+  if (callRuntime.cameraStarting) return callRuntime.cameraStarting;
+  if (callRuntime.cameraDesired || liveLocalCameraTrack()) return stopLocalCamera();
+  return startLocalCamera();
 }
 
 async function resumeCallMedia() {
   const remote = document.querySelector("#remote-call-audio");
+  const videos = [...document.querySelectorAll('[data-call-media]')];
+  let audioBlocked = false;
+  let videoBlocked = false;
   try {
     const context = audioContext();
     if (context?.state === "suspended") await context.resume();
@@ -2565,12 +2821,20 @@ async function resumeCallMedia() {
     remote.muted = false;
     remote.volume = 1;
     await Promise.resolve(remote.play());
-    state.call.needsPlayback = false;
-    render();
   } catch {
-    state.call.needsPlayback = true;
-    render();
+    audioBlocked = Boolean(callRuntime.remoteStream?.getAudioTracks().some(track => track.readyState === "live"));
   }
+  const videoResults = await Promise.allSettled(videos.map(video => {
+    const stream = video.dataset.callMedia === "local" ? callRuntime.localStream : callRuntime.remoteStream;
+    if (video.srcObject !== stream) video.srcObject = stream;
+    video.muted = true;
+    try { return Promise.resolve(video.play()); } catch (error) { return Promise.reject(error); }
+  }));
+  videoBlocked = videoResults.some(result => result.status === "rejected");
+  state.call.needsPlayback = audioBlocked;
+  state.call.needsVideoPlayback = videoBlocked;
+  recordCallDiagnostic(videoBlocked ? "video-resume-blocked" : "media-resumed", videoResults.find(result => result.status === "rejected")?.reason);
+  render();
 }
 
 async function restoreCallAfterForeground() {
@@ -2586,6 +2850,9 @@ async function restoreCallAfterForeground() {
   } else if (["failed", "disconnected", "closed"].includes(callRuntime.peer.connectionState)
     || ["failed", "disconnected", "closed"].includes(callRuntime.peer.iceConnectionState)) {
     requestCallIceRestart(callRuntime.peer);
+  }
+  if (callRuntime.cameraDesired && !liveLocalCameraTrack() && !callRuntime.cameraStarting) {
+    await startLocalCamera({ recovering: true });
   }
   syncCallMediaElements();
 }
@@ -2649,6 +2916,8 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   if (!sameMatch) {
     state.matchRatingStart = Number(state.user.rating) || 1200;
     state.ratingResult = null;
+    state.rematchRequest = null;
+    if (state.modal === "rematch-request") state.modal = null;
   }
   if (match.ratingResult) {
     const before = Number(match.ratingResult.before);
@@ -2719,7 +2988,6 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   if (state.game.status !== "active") {
     stopMatchPolling();
     cleanupCall({ notify: false, rerender: false });
-    disconnectRealtime({ reconnect: false });
     if (state.historySyncedGameId !== match.id) {
       state.historySyncedGameId = match.id;
       void refreshGameHistory({ rerender: false });
@@ -3549,14 +3817,51 @@ app.addEventListener("click", async event => {
   }
   if (action === "resume-call-media") { await resumeCallMedia(); return; }
   if (action === "rematch") {
-    clearBoardDrawings({ disableMode: true, refresh: false });
-    state.resultVisible = false;
-    state.game = null;
-    state.gameId = null;
-    state.matchRevision = -1;
-    state.view = "gameSetup";
+    if (!state.gameId || state.game?.status === "active") return;
+    state.rematchRequest = {
+      id: "",
+      direction: "outgoing",
+      status: "sending",
+      player: opponent(),
+      settings: {
+        minutes: Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes) || 5,
+        mode: state.setup.mode,
+        rated: state.setup.rated !== false,
+        color: "swap"
+      }
+    };
     render();
-    void beginMatchmaking();
+    if (!sendRealtime({ type: "rematch-request" })) {
+      state.rematchRequest = null;
+      render();
+      toast("The rematch request could not be sent. Reconnect and try again.");
+    }
+    return;
+  }
+  if (action === "open-rematch-request") {
+    if (!state.rematchRequest) return;
+    state.modal = "rematch-request";
+    render();
+    return;
+  }
+  if (action === "rematch-response") {
+    const request = state.rematchRequest;
+    const response = actionEl.dataset.response;
+    if (!request?.id || !["accept", "decline"].includes(response)) return;
+    if (!sendRealtime({ type: "rematch-response", requestId: request.id, action: response })) {
+      toast("The rematch response could not be sent. Reconnect and try again.");
+      return;
+    }
+    state.modal = null;
+    render();
+    return;
+  }
+  if (action === "cancel-rematch") {
+    const request = state.rematchRequest;
+    if (!request?.id) return;
+    if (!sendRealtime({ type: "rematch-cancel", requestId: request.id })) {
+      toast("The rematch request could not be cancelled. Reconnect and try again.");
+    }
     return;
   }
   if (action === "open-review") { state.resultVisible = false; state.reviewTrial = null; state.reviewMode = "played"; state.reviewIndex = state.game.history.length; setView("review"); }

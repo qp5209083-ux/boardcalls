@@ -3,6 +3,7 @@ import { AccountError } from "./account-service.mjs";
 import { createGame, playMove, resignGame, timeoutGame } from "./chess-engine.js";
 
 const WAITING_TTL_MS = 30_000;
+const REMATCH_TTL_MS = 45_000;
 const CHAT_BLOCKED_WORDS = ["idiot", "nazi", "racist", "fuck", "shit"];
 
 function matchError(status, message, code) {
@@ -36,12 +37,15 @@ function normalizeSettings(input = {}) {
 }
 
 export class MatchService {
-  constructor({ now = () => Date.now(), random = Math.random } = {}) {
+  constructor({ now = () => Date.now(), random = Math.random, rematchTtlMs = REMATCH_TTL_MS } = {}) {
     this.now = now;
     this.random = random;
+    this.rematchTtlMs = Math.max(1_000, Number(rematchTtlMs) || REMATCH_TTL_MS);
     this.waiting = new Map();
     this.matches = new Map();
     this.userMatches = new Map();
+    this.rematchRequests = new Map();
+    this.rematchByMatch = new Map();
   }
 
   cleanupWaiting(now = this.now()) {
@@ -75,7 +79,7 @@ export class MatchService {
       minutes: settings.minutes,
       mode: settings.mode,
       rated: input.rated !== false,
-      source: "challenge",
+      source: input.source === "rematch" ? "rematch" : "challenge",
       game: createGame(settings.minutes),
       messages: [], drawOfferBy: null, processedMoveIds: new Map(), revision: 0,
       createdAt: now, updatedAt: now, turnStartedAt: now
@@ -170,6 +174,131 @@ export class MatchService {
       throw matchError(404, "Match not found.", "MATCH_NOT_FOUND");
     }
     return match;
+  }
+
+  rematchRequestView(request, userId) {
+    if (!request || ![request.fromUserId, request.toUserId].includes(userId)) return null;
+    const match = this.matches.get(request.previousMatchId);
+    const otherId = request.fromUserId === userId ? request.toUserId : request.fromUserId;
+    const other = Object.values(match?.players || {}).find(player => player.id === otherId);
+    return {
+      id: request.id,
+      direction: request.fromUserId === userId ? "outgoing" : "incoming",
+      previousMatchId: request.previousMatchId,
+      player: other ? publicOpponent(other) : { username: "Opponent", avatar: null, rating: 1200 },
+      settings: {
+        minutes: request.settings.minutes,
+        mode: request.settings.mode,
+        rated: request.settings.rated,
+        color: "swap"
+      },
+      status: request.status,
+      createdAt: request.createdAt,
+      expiresAt: request.expiresAt
+    };
+  }
+
+  pendingRematchFor(matchId, userId) {
+    const requestId = this.rematchByMatch.get(matchId);
+    const request = requestId ? this.rematchRequests.get(requestId) : null;
+    if (!request || request.status !== "pending") return null;
+    if (request.expiresAt <= this.now()) {
+      this.expireRematch(request.id);
+      return null;
+    }
+    return this.rematchRequestView(request, userId);
+  }
+
+  requestRematch(user, matchId) {
+    const match = this.getForUser(matchId, user.id);
+    if (match.game.status === "active") throw matchError(409, "Finish this game before requesting a rematch.", "REMATCH_GAME_ACTIVE");
+    const existingId = this.rematchByMatch.get(match.id);
+    const existing = existingId ? this.rematchRequests.get(existingId) : null;
+    if (existing?.status === "pending" && existing.expiresAt > this.now()) {
+      const message = existing.fromUserId === user.id ? "A rematch request is already pending." : "Your opponent already requested a rematch.";
+      throw matchError(409, message, existing.fromUserId === user.id ? "REMATCH_PENDING" : "REMATCH_RESPONSE_REQUIRED");
+    }
+    if (existing) this.expireRematch(existing.id, { force: true });
+    const fromColor = this.colorFor(match, user.id);
+    const toColor = fromColor === "w" ? "b" : "w";
+    const activeRequester = this.activeMatchFor(user.id);
+    const activeOpponent = this.activeMatchFor(match.players[toColor].id);
+    if ((activeRequester && activeRequester.id !== match.id && activeRequester.game.status === "active")
+      || (activeOpponent && activeOpponent.id !== match.id && activeOpponent.game.status === "active")) {
+      throw matchError(409, "One of the players is already in another game.", "REMATCH_PLAYER_IN_GAME");
+    }
+    const now = this.now();
+    const request = {
+      id: randomUUID(), previousMatchId: match.id,
+      fromUserId: user.id, toUserId: match.players[toColor].id,
+      settings: { minutes: match.minutes, mode: match.mode, rated: match.rated !== false },
+      status: "pending", createdAt: now, updatedAt: now,
+      expiresAt: now + this.rematchTtlMs, matchId: null
+    };
+    this.rematchRequests.set(request.id, request);
+    this.rematchByMatch.set(match.id, request.id);
+    return request;
+  }
+
+  respondRematch(user, matchId, requestId, action) {
+    if (!['accept', 'decline'].includes(action)) throw matchError(400, "Choose a valid rematch response.", "INVALID_REMATCH_ACTION");
+    const previousMatch = this.getForUser(matchId, user.id);
+    const request = this.rematchRequests.get(requestId);
+    if (!request || request.previousMatchId !== previousMatch.id || request.toUserId !== user.id || request.status !== "pending") {
+      throw matchError(404, "Rematch request not found.", "REMATCH_NOT_FOUND");
+    }
+    if (request.expiresAt <= this.now()) {
+      this.expireRematch(request.id, { force: true });
+      throw matchError(410, "Rematch request expired.", "REMATCH_EXPIRED");
+    }
+    request.updatedAt = this.now();
+    if (action === "decline") {
+      request.status = "declined";
+      this.rematchByMatch.delete(previousMatch.id);
+      return { request, match: null };
+    }
+    for (const userId of [request.fromUserId, request.toUserId]) {
+      const active = this.activeMatchFor(userId);
+      if (active && active.id !== previousMatch.id && active.game.status === "active") {
+        throw matchError(409, "One of the players is already in another game.", "REMATCH_PLAYER_IN_GAME");
+      }
+    }
+    const fromColor = this.colorFor(previousMatch, request.fromUserId);
+    const toColor = fromColor === "w" ? "b" : "w";
+    const currentProfile = color => ({
+      ...previousMatch.players[color],
+      rating: Number(previousMatch.ratingResults?.[color]?.after) || Number(previousMatch.players[color].rating) || 1200
+    });
+    const rematch = this.createPrivateMatch(currentProfile(fromColor), currentProfile(toColor), {
+      ...request.settings,
+      color: fromColor === "w" ? "b" : "w",
+      source: "rematch"
+    });
+    request.status = "accepted";
+    request.matchId = rematch.id;
+    this.rematchByMatch.delete(previousMatch.id);
+    return { request, match: rematch };
+  }
+
+  cancelRematch(user, matchId, requestId) {
+    const previousMatch = this.getForUser(matchId, user.id);
+    const request = this.rematchRequests.get(requestId);
+    if (!request || request.previousMatchId !== previousMatch.id || request.fromUserId !== user.id || request.status !== "pending") {
+      throw matchError(404, "Rematch request not found.", "REMATCH_NOT_FOUND");
+    }
+    request.status = "cancelled";
+    request.updatedAt = this.now();
+    this.rematchByMatch.delete(previousMatch.id);
+    return request;
+  }
+
+  expireRematch(requestId, { force = false } = {}) {
+    const request = this.rematchRequests.get(requestId);
+    if (!request || request.status !== "pending" || (!force && request.expiresAt > this.now())) return null;
+    request.status = "expired";
+    request.updatedAt = this.now();
+    this.rematchByMatch.delete(request.previousMatchId);
+    return request;
   }
 
   colorFor(match, userId) {
