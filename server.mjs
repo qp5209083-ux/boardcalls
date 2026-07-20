@@ -17,6 +17,8 @@ import { MatchService } from "./match-service.mjs";
 import { createPostgresStore } from "./postgres-store.mjs";
 import { createRealtimeService } from "./realtime-service.mjs";
 import { SocialService } from "./social-service.mjs";
+import { MessagingService } from "./messaging-service.mjs";
+import { ModerationService } from "./moderation-service.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const assetsRoot = join(root, "assets");
@@ -188,6 +190,7 @@ export async function createBoardCallServer(options = {}) {
   const logDatabaseEvent = options.logDatabaseEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall database.", details));
   const production = environment.NODE_ENV === "production";
   const databaseURLConfigured = Boolean(String(environment.DATABASE_URL || "").trim());
+  const ownsStore = !options.store;
   let store = options.store || null;
   if (!store && databaseURLConfigured) {
     try {
@@ -243,12 +246,18 @@ export async function createBoardCallServer(options = {}) {
     throw new AccountError(503, message, "AUTH_STORAGE_UNAVAILABLE");
   };
   let realtime;
+  const moderation = options.moderation || new ModerationService({ store, now: options.now });
   const social = options.social || new SocialService({
     store,
     now: options.now,
     isOnline: userId => realtime?.isOnline(userId) || false,
     activeMatchFor: userId => matches.activeMatchFor(userId),
     createPrivateMatch: (challenger, receiver, settings) => matches.createPrivateMatch(challenger, receiver, settings)
+  });
+  const messaging = options.messaging || new MessagingService({
+    store,
+    now: options.now,
+    isOnline: userId => realtime?.isOnline(userId) || false
   });
   const persistCompletedMatch = async match => {
     if (!match || match.game.status === "active" || match.historyRecorded) return;
@@ -330,10 +339,11 @@ export async function createBoardCallServer(options = {}) {
         throw new AccountError(403, "Cross-origin request blocked.", "ORIGIN_BLOCKED");
       }
 
-      const authenticated = async () => {
+      const authenticated = async ({ allowSuspended = false, staff = false } = {}) => {
         const user = await accounts.session(rawToken);
         if (!user) throw new AccountError(401, "Please log in to continue.", "AUTH_REQUIRED");
-        return user;
+        if (staff) return moderation.assertStaff(user);
+        return allowSuspended ? moderation.sessionState(user) : moderation.assertActive(user);
       };
 
       if (req.method === "GET" && url.pathname === "/api/health") {
@@ -384,18 +394,19 @@ export async function createBoardCallServer(options = {}) {
         requireAccountStorage("signup");
         takeRateLimit(rateKey, 8, 15 * 60 * 1000);
         const result = await accounts.signup(await readJSON(req));
-        return sendJSON(res, 201, { user: result.user }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+        return sendJSON(res, 201, { user: await moderation.sessionState(result.user) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/login") {
         requireAccountStorage("login");
         takeRateLimit(rateKey, 12, 15 * 60 * 1000);
         const result = await accounts.login(await readJSON(req));
-        return sendJSON(res, 200, { user: result.user }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+        return sendJSON(res, 200, { user: await moderation.sessionState(result.user) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
 
       if (req.method === "GET" && url.pathname === "/api/auth/session") {
-        const user = await accounts.session(rawToken);
+        const sessionUser = await accounts.session(rawToken);
+        const user = sessionUser ? await moderation.sessionState(sessionUser) : null;
         return sendJSON(res, 200, {
           authenticated: Boolean(user),
           user,
@@ -505,6 +516,62 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "GET" && url.pathname === "/api/social") {
         return sendJSON(res, 200, await social.overview((await authenticated()).id));
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/conversations") {
+        return sendJSON(res, 200, await messaging.overview((await authenticated()).id));
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/conversations") {
+        takeRateLimit(rateKey, 40, 15 * 60 * 1000);
+        const user = await authenticated();
+        const { friendId } = await readJSON(req);
+        return sendJSON(res, 201, await messaging.openConversation(user.id, String(friendId || "")));
+      }
+
+      const conversationRoute = /^\/api\/conversations\/([0-9a-f-]+)(?:\/(messages|read))?$/.exec(url.pathname);
+      if (conversationRoute) {
+        const user = await authenticated();
+        const [, conversationId, action] = conversationRoute;
+        if (req.method === "GET" && !action) return sendJSON(res, 200, await messaging.getConversation(user.id, conversationId));
+        if (req.method === "POST" && action === "messages") {
+          takeRateLimit(rateKey, 60, 60 * 1000);
+          const { text } = await readJSON(req);
+          return sendJSON(res, 201, await messaging.sendMessage(user.id, conversationId, text));
+        }
+        if (req.method === "PATCH" && action === "read") return sendJSON(res, 200, await messaging.markRead(user.id, conversationId));
+      }
+
+      const reportMessageRoute = /^\/api\/direct-messages\/([0-9a-f-]+)\/report$/.exec(url.pathname);
+      if (req.method === "POST" && reportMessageRoute) {
+        const user = await authenticated();
+        const { details = "" } = await readJSON(req);
+        return sendJSON(res, 201, await messaging.reportMessage(user.id, reportMessageRoute[1], details));
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/admin") {
+        const user = await authenticated({ staff: true });
+        return sendJSON(res, 200, await moderation.dashboard(user.id, url.searchParams.get("query") || ""));
+      }
+
+      const adminUserRoute = /^\/api\/admin\/users\/([0-9a-f-]+)\/(warn|ban|unban)$/.exec(url.pathname);
+      if (req.method === "POST" && adminUserRoute) {
+        const user = await authenticated({ staff: true });
+        const [, targetUserId, action] = adminUserRoute;
+        const payload = await readJSON(req);
+        const result = action === "warn"
+          ? await moderation.warn(user.id, targetUserId, payload.reason)
+          : action === "ban"
+            ? await moderation.ban(user.id, targetUserId, payload)
+            : await moderation.unban(user.id, targetUserId, payload.reason);
+        if (action === "ban") realtime?.disconnectUser(targetUserId, "Account suspended");
+        return sendJSON(res, 200, result);
+      }
+
+      const adminReportRoute = /^\/api\/admin\/reports\/([0-9a-f-]+)\/(resolve|dismiss)$/.exec(url.pathname);
+      if (req.method === "POST" && adminReportRoute) {
+        const user = await authenticated({ staff: true });
+        return sendJSON(res, 200, await moderation.resolveReport(user.id, adminReportRoute[1], adminReportRoute[2]));
       }
 
       if (req.method === "GET" && url.pathname === "/api/friends") {
@@ -719,23 +786,33 @@ export async function createBoardCallServer(options = {}) {
     server,
     accounts,
     matches,
-    authenticateRequest: async request => accounts.session(parseCookies(request.headers.cookie).bc_session || ""),
+    authenticateRequest: async request => {
+      const user = await accounts.session(parseCookies(request.headers.cookie).bc_session || "");
+      return user ? moderation.assertActive(user) : null;
+    },
+    authorizeUser: async userId => {
+      return moderation.assertActive({ id: userId });
+    },
     originAllowed: request => sameOriginRequest(request, nativeAppOrigins),
     persistCompletedMatch,
     rtcConfigForUser,
     social
   });
   social.setPublisher(realtime.publishSocial);
+  messaging.setPublisher(realtime.publishSocial);
+  moderation.setPublisher(realtime.publishSocial);
   const challengeExpiryTimer = authAvailable
     ? setInterval(() => { void social.expireChallenges().catch(error => console.error("Challenge expiry failed", { code: String(error?.code || "CHALLENGE_EXPIRY_FAILED") })); }, 1000)
     : null;
   challengeExpiryTimer?.unref?.();
   server.once("close", () => {
     if (challengeExpiryTimer) clearInterval(challengeExpiryTimer);
-    void store.close?.().catch(error => logDatabaseEvent({ event: "database.close", code: String(error?.code || "DATABASE_CLOSE_FAILED") }));
+    if (ownsStore) void store.close?.().catch(error => logDatabaseEvent({ event: "database.close", code: String(error?.code || "DATABASE_CLOSE_FAILED") }));
   });
   server.realtime = realtime;
   server.social = social;
+  server.messaging = messaging;
+  server.moderation = moderation;
   server.accountStore = store;
   logRuntimeEvent({ event: "server.startup", durationMs: Date.now() - startupStartedAt, ready: true, callRelayConfigured });
 

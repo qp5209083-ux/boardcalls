@@ -15,6 +15,8 @@ function ensure(database) {
   database.blocks ||= [];
   database.notifications ||= [];
   database.challenges ||= [];
+  database.bans ||= [];
+  database.moderationActions ||= [];
 }
 
 function pair(left, right) {
@@ -40,6 +42,7 @@ function publicPlayer(user, isOnline, inGame = false) {
     username: user.username,
     avatar: user.avatar || null,
     rating: Number(user.rating) || 1200,
+    role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user",
     online: Boolean(isOnline(user.id)),
     inGame: Boolean(inGame)
   };
@@ -56,7 +59,8 @@ function publicGame(record, userId, database) {
     opponent: {
       username: currentOpponent?.username || savedOpponent.username || "Former player",
       avatar: currentOpponent?.avatar || null,
-      rating: Number(savedOpponent.rating) || Number(currentOpponent?.rating) || 1200
+      rating: Number(savedOpponent.rating) || Number(currentOpponent?.rating) || 1200,
+      role: currentOpponent?.role || savedOpponent.role || "user"
     },
     result: record.winner == null ? "draw" : record.winner === color ? "win" : "loss",
     minutes: Number(record.minutes) || 5,
@@ -70,7 +74,7 @@ function publicGame(record, userId, database) {
 function notification(database, userId, type, message, actor = null, entityId = null, data = {}) {
   const entry = {
     id: randomUUID(), userId, type, message, actorId: actor?.id || null,
-    actor: actor ? { id: actor.id, username: actor.username, avatar: actor.avatar || null, rating: Number(actor.rating) || 1200 } : null,
+    actor: actor ? { id: actor.id, username: actor.username, avatar: actor.avatar || null, rating: Number(actor.rating) || 1200, role: actor.role || "user" } : null,
     entityId, data, read: false, createdAt: Date.now()
   };
   database.notifications.unshift(entry);
@@ -149,14 +153,18 @@ export class SocialService {
 
   async publicProfile(viewerId, inputUsername) {
     const username = String(inputUsername || "").trim().toLowerCase();
-    return readCollections(this.store, ["users", "friendships", "friendRequests", "blocks", "games"], database => {
+    return readCollections(this.store, ["users", "friendships", "friendRequests", "blocks", "games", "bans", "moderationActions"], database => {
       ensure(database);
       database.games ||= [];
       const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);
       if (!target?.username) throw new AccountError(404, "Player not found.", "PLAYER_NOT_FOUND");
       const viewer = viewerId ? database.users.find(candidate => candidate.id === viewerId) : null;
+      const roleRank = { user: 0, moderator: 1, admin: 2, owner: 3 };
+      const viewerRole = roleRank[viewer?.role] ? viewer.role : "user";
+      const targetRole = roleRank[target.role] ? target.role : "user";
+      const viewerIsStaff = ["admin", "owner"].includes(viewerRole);
       const viewerBlockedTarget = Boolean(viewer && database.blocks.some(block => block.blockerId === viewer.id && block.blockedId === target.id));
-      const targetBlockedViewer = Boolean(viewer && database.blocks.some(block => block.blockerId === target.id && block.blockedId === viewer.id));
+      const targetBlockedViewer = Boolean(viewer && !viewerIsStaff && database.blocks.some(block => block.blockerId === target.id && block.blockedId === viewer.id));
       let relationship = "guest";
       let requestId = null;
       if (viewer?.id === target.id) relationship = "self";
@@ -174,6 +182,7 @@ export class SocialService {
         return {
           username: target.username,
           avatar: target.avatar || null,
+          role: targetRole,
           limited: true,
           relationship: { status: relationship, requestId: null, canInteract: false }
         };
@@ -183,9 +192,12 @@ export class SocialService {
       const wins = games.filter(game => game.result === "win").length;
       const losses = games.filter(game => game.result === "loss").length;
       const draws = games.filter(game => game.result === "draw").length;
+      const canModerate = Boolean(viewerIsStaff && viewer.id !== target.id && roleRank[viewerRole] > roleRank[targetRole]);
+      const activeBan = canModerate ? database.bans.find(ban => ban.userId === target.id && ban.status === "active") : null;
       return {
         username: target.username,
         avatar: target.avatar || null,
+        role: targetRole,
         rating: Number(target.rating) || 1200,
         wins,
         losses,
@@ -197,6 +209,20 @@ export class SocialService {
         createdAt: target.createdAt,
         recentGames: games.slice(0, 10),
         limited: false,
+        canModerate,
+        ...(canModerate ? {
+          moderationTargetId: target.id,
+          moderation: {
+            accountStatus: target.accountStatus || "active",
+            warningsCount: database.moderationActions.filter(action => action.targetUserId === target.id && action.action === "WARNING").length,
+            banCount: database.bans.filter(ban => ban.userId === target.id).length,
+            currentBan: activeBan ? {
+              reason: activeBan.reason,
+              permanent: Boolean(activeBan.permanent),
+              expiresAt: activeBan.expiresAt || null
+            } : null
+          }
+        } : {}),
         relationship: { status: relationship, requestId, canInteract: !["blocked", "unavailable", "guest"].includes(relationship) }
       };
     });
@@ -211,6 +237,7 @@ export class SocialService {
       const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);
       if (!target) throw new AccountError(404, "User not found.", "USER_NOT_FOUND");
       if (target.id === userId) throw new AccountError(409, "You cannot add yourself.", "CANNOT_ADD_SELF");
+      if (target.accountStatus && target.accountStatus !== "active") throw new AccountError(403, "You cannot add this user.", "FRIEND_INTERACTION_BLOCKED");
       if (isBlocked(database, userId, target.id)) throw new AccountError(403, "You cannot add this user.", "FRIEND_INTERACTION_BLOCKED");
       if (database.friendships.some(friendship => hasPair(friendship, userId, target.id))) {
         throw new AccountError(409, "You are already friends.", "ALREADY_FRIENDS");
@@ -244,6 +271,9 @@ export class SocialService {
       if (!request) throw new AccountError(404, "Friend request not found.", "FRIEND_REQUEST_NOT_FOUND");
       const sender = database.users.find(candidate => candidate.id === request.fromUserId);
       const receiver = database.users.find(candidate => candidate.id === userId);
+      if (action === "accept" && sender?.accountStatus && sender.accountStatus !== "active") {
+        throw new AccountError(403, "You cannot interact with this user.", "INTERACTION_BLOCKED");
+      }
       if (isBlocked(database, userId, request.fromUserId)) throw new AccountError(403, "You cannot interact with this user.", "INTERACTION_BLOCKED");
       request.status = action === "accept" ? "accepted" : "declined";
       request.updatedAt = now;
@@ -333,6 +363,9 @@ export class SocialService {
       const target = database.users.find(candidate => candidate.id === friendId);
       if (!target || !database.friendships.some(friendship => hasPair(friendship, userId, friendId))) {
         throw new AccountError(403, "You can only challenge a friend.", "CHALLENGE_FRIEND_REQUIRED");
+      }
+      if ((challenger?.accountStatus && challenger.accountStatus !== "active") || (target.accountStatus && target.accountStatus !== "active")) {
+        throw new AccountError(403, "You cannot interact with this user.", "INTERACTION_BLOCKED");
       }
       if (isBlocked(database, userId, friendId)) throw new AccountError(403, "You cannot interact with this user.", "INTERACTION_BLOCKED");
       if (!this.isOnline(friendId)) throw new AccountError(409, "This friend is offline.", "FRIEND_OFFLINE");

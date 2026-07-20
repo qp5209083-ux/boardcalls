@@ -64,6 +64,7 @@ export function createRealtimeService({
   accounts,
   matches,
   authenticateRequest,
+  authorizeUser = async user => user,
   originAllowed,
   persistCompletedMatch,
   rtcConfigForUser,
@@ -173,6 +174,14 @@ export function createRealtimeService({
     socket.isAlive = true;
     if (message.type === "ping") {
       return send(socket, { type: "pong", sentAt: Number(message.sentAt) || 0, serverNow: Date.now() });
+    }
+
+    try {
+      await authorizeUser(socket.user.id);
+    } catch (error) {
+      send(socket, { type: "error", ...publicError(error) });
+      socket.close(4003, "Account access restricted.");
+      return;
     }
 
     let match;
@@ -425,5 +434,11 @@ export function createRealtimeService({
   };
   server.once("close", close);
 
-  return { broadcastMatch, publishSocial, isOnline, close, websocketServer };
+  const disconnectUser = (userId, reason = "Account connection closed") => {
+    for (const socket of websocketServer.clients) {
+      if (socket.user?.id === userId) socket.close(4003, String(reason).slice(0, 120));
+    }
+  };
+
+  return { broadcastMatch, publishSocial, isOnline, disconnectUser, close, websocketServer };
 }
