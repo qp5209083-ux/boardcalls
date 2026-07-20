@@ -23,6 +23,9 @@ import {
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
 const applicationStartedAt = Date.now();
+const nativeConfig = window.__BOARDCALL_NATIVE_CONFIG__ || {};
+const apiOrigin = typeof nativeConfig.apiOrigin === "string" ? nativeConfig.apiOrigin.replace(/\/$/, "") : "";
+const publicOrigin = typeof nativeConfig.publicOrigin === "string" ? nativeConfig.publicOrigin.replace(/\/$/, "") : window.location.origin;
 const initialSoundEnabled = (() => {
   try { return localStorage.getItem("boardcall:sounds") !== "off"; } catch { return true; }
 })();
@@ -71,6 +74,7 @@ const state = {
     turnAvailable: false
   },
   realtime: { status: "offline", latency: null },
+  networkOnline: window.__BOARDCALL_NATIVE_NETWORK__?.connected ?? navigator.onLine,
   clockSync: null,
   reviewIndex: 0,
   reviewTrial: null,
@@ -210,6 +214,7 @@ const iconPaths = {
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>',
   micOff: '<path d="m2 2 20 20M9 9v2a3 3 0 0 0 5.1 2.1M15 9V5a3 3 0 0 0-5.6-1.5M5 10a7 7 0 0 0 11.7 5.2M19 10c0 1-.2 2-.6 2.8M12 19v3M8 22h8"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  wifiOff: '<path d="m2 2 20 20"/><path d="M8.5 8.5A9.8 9.8 0 0 1 12 8c3.4 0 6.4 1.7 8.2 4.2"/><path d="M5 9a13.7 13.7 0 0 1 1.8-1.4M2 5.8A17 17 0 0 1 4 4.6M9 16a4.2 4.2 0 0 1 6-.1M12 20h.01"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"/>',
@@ -294,9 +299,9 @@ async function apiRequest(path, { method = "GET", body, timeoutMs = 20_000 } = {
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response;
   try {
-    response = await fetch(path, {
+    response = await fetch(apiOrigin ? new URL(path, `${apiOrigin}/`).href : path, {
       method,
-      credentials: "same-origin",
+      credentials: apiOrigin ? "include" : "same-origin",
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal
@@ -511,7 +516,8 @@ function authVisual() {
 }
 
 function loadErrorView() {
-  return `<main class="load-error-page"><section class="load-error-card stack">${brandLogo(false, true)}<span class="load-error-icon">${icon("clock",26)}</span><div><h1>BoardCall is taking longer than expected to load.</h1><p>Check your connection and try again. Your account and game data remain safely stored.</p></div><button class="btn btn-primary" data-action="retry-app">Retry</button></section></main>`;
+  const offline = state.networkOnline === false;
+  return `<main class="load-error-page"><section class="load-error-card stack">${brandLogo(false, true)}<span class="load-error-icon">${icon(offline ? "wifiOff" : "clock",26)}</span><div><h1>${offline ? "You’re offline. Check your internet connection." : "BoardCall is temporarily unavailable. Try again."}</h1><p>${offline ? "Reconnect to continue. Your account and game data remain safely stored." : "The service may be restarting. Your account and game data remain safely stored."}</p></div><button class="btn btn-primary" data-action="retry-app">Retry</button></section></main>`;
 }
 
 function welcomeView() {
@@ -1886,13 +1892,15 @@ function stopMatchPolling() {
 }
 
 function realtimeURL(matchId) {
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${window.location.host}/api/realtime?matchId=${encodeURIComponent(matchId)}`;
+  const url = new URL(`/api/realtime?matchId=${encodeURIComponent(matchId)}`, apiOrigin || window.location.origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
 }
 
 function socialRealtimeURL() {
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${protocol}//${window.location.host}/api/social-realtime`;
+  const url = new URL("/api/social-realtime", apiOrigin || window.location.origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
 }
 
 function disconnectSocialRealtime({ reconnect = false } = {}) {
@@ -3885,7 +3893,7 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "copy-profile-link") {
-    const url = `${window.location.origin}/u/${encodeURIComponent(actionEl.dataset.username || state.publicProfile?.username || "")}`;
+    const url = `${publicOrigin}/u/${encodeURIComponent(actionEl.dataset.username || state.publicProfile?.username || "")}`;
     await navigator.clipboard?.writeText(url).catch(() => {});
     toast("Profile link copied");
     return;
@@ -4344,6 +4352,68 @@ window.addEventListener("pageshow", event => {
   if (event.persisted && state.setup.mode === "call") void restoreCallAfterForeground();
 });
 
+function updateNetworkStatus(connected) {
+  const wasOnline = state.networkOnline;
+  state.networkOnline = connected !== false;
+  if (state.view === "loadError") {
+    render();
+    if (state.networkOnline && wasOnline === false) void initializeApp();
+  } else if (!state.networkOnline && wasOnline !== false) {
+    toast("You’re offline. Check your internet connection.");
+  }
+}
+
+window.addEventListener("online", () => updateNetworkStatus(true));
+window.addEventListener("offline", () => updateNetworkStatus(false));
+window.addEventListener("boardcall:native-network", event => updateNetworkStatus(event.detail?.connected));
+window.addEventListener("boardcall:native-app-state", event => {
+  if (!event.detail?.isActive || state.view !== "game" || state.game?.status !== "active") return;
+  if (realtimeRuntime.socket?.readyState !== WebSocket.OPEN) connectRealtime(state.gameId);
+  if (state.setup.mode === "call") void restoreCallAfterForeground();
+});
+
+function openNativePath(path) {
+  const profilePath = typeof path === "string" && /^\/(u|profile)\/[a-zA-Z0-9_.]+\/?$/.test(path);
+  const publicPath = ["/", "/practice", "/privacy-policy", "/terms-of-play"].includes(path);
+  if (!profilePath && !publicPath) return;
+  if (window.location.pathname === path) return;
+  window.history.pushState({ native: true }, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+window.addEventListener("boardcall:native-deep-link", event => openNativePath(event.detail?.path));
+
+window.BoardCallAndroid = Object.freeze({
+  handleBack() {
+    if (state.modal) {
+      state.modal = null;
+      state.modalData = null;
+      render();
+      return true;
+    }
+    if (state.resultVisible) {
+      state.resultVisible = false;
+      render();
+      return true;
+    }
+    if (state.view === "game" && state.game?.status === "active") {
+      state.modal = "resign";
+      render();
+      return true;
+    }
+    const rootView = state.user.id ? "home" : "welcome";
+    if (window.location.pathname !== "/") {
+      window.history.back();
+      return true;
+    }
+    if (state.view !== rootView) {
+      setView(rootView);
+      return true;
+    }
+    return false;
+  }
+});
+
 async function restoreMatchmakingState() {
   try {
     const matchStatus = await apiRequest("/api/matchmaking/status");
@@ -4364,6 +4434,11 @@ async function restoreMatchmakingState() {
 }
 
 async function initializeApp() {
+  const pendingNativePath = window.__BOARDCALL_PENDING_NATIVE_PATH__;
+  if (pendingNativePath) {
+    window.__BOARDCALL_PENDING_NATIVE_PATH__ = null;
+    if (window.location.pathname !== pendingNativePath) window.history.replaceState({ native: true }, "", pendingNativePath);
+  }
   const initialPublicView = publicRoutes[window.location.pathname];
   const initialAppView = appRoutes[window.location.pathname];
   const initialProfileUsername = profileUsernameFromPath();
