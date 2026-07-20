@@ -76,10 +76,12 @@ function actionRecord({ adminId, targetUserId, action, reason = null, durationMs
 }
 
 export class ModerationService {
-  constructor({ store, now = () => Date.now(), publish = async () => {} }) {
+  constructor({ store, now = () => Date.now(), publish = async () => {}, logError = () => {} }) {
     this.store = store;
     this.now = now;
     this.publish = publish;
+    this.logError = logError;
+    this.lastDegradedLogAt = Number.NEGATIVE_INFINITY;
   }
 
   setPublisher(publish) {
@@ -91,7 +93,22 @@ export class ModerationService {
     const now = this.now();
     let state;
     if (typeof this.store.moderationState === "function") {
-      const stored = await this.store.moderationState(user.id);
+      let stored;
+      try {
+        stored = await this.store.moderationState(user.id);
+      } catch (error) {
+        if (now - this.lastDegradedLogAt >= 30_000) {
+          this.lastDegradedLogAt = now;
+          this.logError({ event: "moderation.session-degraded", code: String(error?.code || "MODERATION_QUERY_FAILED") });
+        }
+        return {
+          ...user,
+          role: normalizedRole(user),
+          accountStatus: user.accountStatus || "active",
+          suspension: null,
+          moderationAvailable: false
+        };
+      }
       state = stored ? {
         role: normalizedRole(stored),
         accountStatus: stored.accountStatus,
@@ -128,7 +145,7 @@ export class ModerationService {
         };
       });
     }
-    return state ? { ...user, role: state.role, accountStatus: state.accountStatus, suspension: state.suspension } : null;
+    return state ? { ...user, role: state.role, accountStatus: state.accountStatus, suspension: state.suspension, moderationAvailable: true } : null;
   }
 
   async assertActive(user) {
@@ -142,6 +159,7 @@ export class ModerationService {
 
   async assertStaff(user) {
     const active = await this.assertActive(user);
+    if (active.moderationAvailable === false) throw new AccountError(503, "Moderation is temporarily unavailable.", "MODERATION_UNAVAILABLE");
     if (!STAFF_ROLES.has(active.role)) throw new AccountError(403, "Access denied.", "ADMIN_ACCESS_DENIED");
     return active;
   }

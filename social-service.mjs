@@ -437,6 +437,12 @@ export class SocialService {
 
   async expireChallenges() {
     const now = this.now();
+    if (typeof this.store.expireChallenges === "function") {
+      const expired = await this.store.expireChallenges(now);
+      const affected = [...new Set(expired.flatMap(challenge => [challenge.fromUserId, challenge.toUserId]))];
+      if (affected.length) await this.publish(affected, { type: "challenge-expired" });
+      return expired.length;
+    }
     const affected = await this.store.mutate(database => {
       ensure(database);
       const userIds = new Set();

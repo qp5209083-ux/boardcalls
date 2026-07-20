@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -77,6 +77,10 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   const messages = [];
   const first = await startServer(harness.store, messages);
 
+  const health = await request(first, "/api/health");
+  assert.equal(health.response.status, 200);
+  assert.equal(health.payload.databaseConnection, "ok");
+
   const white = await signup(first, "pg-white@boardcall.test", "PgWhite");
   const black = await signup(first, "pg-black@boardcall.test", "PgBlack");
 
@@ -133,6 +137,17 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   });
   assert.equal(accepted.response.status, 200);
 
+  const expiredChallengeId = "55555555-5555-4555-8555-555555555555";
+  const expiryNow = Date.now();
+  await harness.pool.query(`INSERT INTO boardcall_challenges
+    (id, from_user_id, to_user_id, settings, status, created_at, updated_at, expires_at, match_id)
+    VALUES ($1, $2, $3, '{}'::jsonb, 'pending', $4, $4, $5, NULL)`,
+  [expiredChallengeId, white.user.id, black.user.id, new Date(expiryNow - 2_000), new Date(expiryNow - 1_000)]);
+  const expiredChallenges = await harness.store.expireChallenges(expiryNow);
+  assert.deepEqual(expiredChallenges, [{ challengeId: expiredChallengeId, fromUserId: white.user.id, toUserId: black.user.id }]);
+  const expiryNotification = await harness.pool.query("SELECT type, entity_id FROM boardcall_notifications WHERE entity_id = $1", [expiredChallengeId]);
+  assert.deepEqual(expiryNotification.rows[0], { type: "challenge-expired", entity_id: expiredChallengeId });
+
   const conversation = await request(first, "/api/conversations", {
     method: "POST", cookie: newLogin.cookie, body: { friendId: black.user.id }
   });
@@ -143,6 +158,26 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   assert.equal(privateMessage.response.status, 201);
   const unreadPrivateMessage = await request(first, "/api/conversations", { cookie: black.cookie });
   assert.equal(unreadPrivateMessage.payload.unreadCount, 1);
+
+  const moderationActionId = "44444444-4444-4444-8444-444444444444";
+  await harness.store.mutate(database => {
+    database.moderationActions.push({
+      id: moderationActionId,
+      adminId: white.user.id,
+      targetUserId: black.user.id,
+      action: "WARNING",
+      reason: "Persistence test",
+      durationMs: null,
+      expiresAt: null,
+      relatedReportId: null,
+      metadata: {},
+      createdAt: Date.now()
+    });
+  });
+  await assert.rejects(
+    harness.pool.query("UPDATE boardcall_moderation_actions SET reason = 'tampered' WHERE id = $1", [moderationActionId]),
+    error => String(error?.code) === "55000"
+  );
 
   await request(first, "/api/matchmaking/join", {
     method: "POST", cookie: newLogin.cookie, body: { minutes: 5, mode: "chat" }
@@ -194,7 +229,7 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   ]);
   assert.deepEqual(counts.map(result => result.rows[0].count), [2, 1, 1, 0, 1, 1, 1]);
   const migrations = await harness.pool.query("SELECT version, name FROM boardcall_schema_migrations ORDER BY version");
-  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"]]);
+  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"], [3, "chat-moderation-repair"]]);
   harness.queries.length = 0;
   await harness.store.initialize();
   assert.ok(!harness.queries.some(sql => sql.includes("CREATE TABLE IF NOT EXISTS boardcall_users")), "applied schema migration must not rerun");
@@ -236,4 +271,32 @@ test("legacy JSON import is idempotent, remaps relationships, and never overwrit
   assert.equal(persisted.users.find(user => user.id === existing.id).passwordHash, existing.passwordHash);
   assert.equal(persisted.users.find(user => user.id === newUserId).rating, 1337);
   assert.deepEqual(persisted.friendships[0].userIds.sort(), [existing.id, newUserId].sort());
+});
+
+test("repair migration safely completes a ledger-marked partial chat schema", async t => {
+  const database = new PGlite();
+  t.after(() => database.close());
+  const baseMigration = await readFile(new URL("../migrations/001_neon_relational_schema.sql", import.meta.url), "utf8");
+  await database.exec(baseMigration);
+  await database.exec(`CREATE TABLE boardcall_schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  INSERT INTO boardcall_schema_migrations (version, name) VALUES
+    (1, 'neon-relational-schema'),
+    (2, 'direct-chat-and-moderation');`);
+  const queries = [];
+  const store = await new PostgresStore({ pool: pglitePool(database, queries) }).initialize();
+  const repaired = await database.query(`SELECT
+    to_regclass('boardcall_conversations') IS NOT NULL AS conversations,
+    to_regclass('boardcall_bans') IS NOT NULL AS bans,
+    EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_name = 'boardcall_users' AND column_name = 'account_status'
+    ) AS account_status`);
+  assert.deepEqual(repaired.rows[0], { conversations: true, bans: true, account_status: true });
+  const migrations = await database.query("SELECT version FROM boardcall_schema_migrations ORDER BY version");
+  assert.deepEqual(migrations.rows.map(row => row.version), [1, 2, 3]);
+  await store.close();
 });

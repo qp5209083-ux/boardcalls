@@ -234,6 +234,38 @@ export async function createBoardCallServer(options = {}) {
   const matches = options.matches || new MatchService({ now: options.now });
   const rtcConfigForUser = userId => createRTCConfig(environment, userId);
   const callRelayConfigured = createRTCConfig(environment, "health-check").turnAvailable;
+  const databaseHealthTimeoutMs = Number(options.databaseHealthTimeoutMs) > 0 ? Number(options.databaseHealthTimeoutMs) : 1_500;
+  let databaseHealth = { available: databaseReady, checkedAt: 0 };
+  let databaseHealthInFlight = null;
+  const checkDatabaseHealth = async () => {
+    if (store.kind !== "postgresql" || typeof store.healthCheck !== "function") return authAvailable;
+    const checkedAt = Date.now();
+    if (checkedAt - databaseHealth.checkedAt < 5_000) return databaseHealth.available;
+    if (!databaseHealthInFlight) {
+      const check = Promise.resolve()
+        .then(() => store.healthCheck())
+        .then(available => {
+          databaseHealth = { available: Boolean(available), checkedAt: Date.now() };
+          return databaseHealth.available;
+        })
+        .catch(error => {
+          databaseHealth = { available: false, checkedAt: Date.now() };
+          logDatabaseEvent({ event: "database.health", ready: false, code: String(error?.code || "DATABASE_HEALTH_FAILED") });
+          return false;
+        })
+        .finally(() => {
+          if (databaseHealthInFlight === check) databaseHealthInFlight = null;
+        });
+      databaseHealthInFlight = check;
+    }
+    const timeout = new Promise(resolve => {
+      const timer = setTimeout(() => resolve(false), databaseHealthTimeoutMs);
+      timer.unref?.();
+    });
+    const available = await Promise.race([databaseHealthInFlight, timeout]);
+    if (!available && checkedAt - databaseHealth.checkedAt >= 5_000) databaseHealth = { available: false, checkedAt };
+    return available;
+  };
   const takeRateLimit = createLimiter();
   const requireAccountStorage = action => {
     if (authAvailable) return;
@@ -246,7 +278,11 @@ export async function createBoardCallServer(options = {}) {
     throw new AccountError(503, message, "AUTH_STORAGE_UNAVAILABLE");
   };
   let realtime;
-  const moderation = options.moderation || new ModerationService({ store, now: options.now });
+  const moderation = options.moderation || new ModerationService({
+    store,
+    now: options.now,
+    logError: details => logDatabaseEvent(details)
+  });
   const social = options.social || new SocialService({
     store,
     now: options.now,
@@ -347,10 +383,12 @@ export async function createBoardCallServer(options = {}) {
       };
 
       if (req.method === "GET" && url.pathname === "/api/health") {
+        const databaseConnectionReady = await checkDatabaseHealth();
         return sendJSON(res, 200, {
-          status: authAvailable ? "ok" : "degraded",
+          status: authAvailable && databaseConnectionReady ? "ok" : "degraded",
           emailDelivery: sendEmail.configured === true ? "configured" : "unconfigured",
           database: persistenceMode,
+          databaseConnection: databaseConnectionReady ? "ok" : "unavailable",
           accountStorage: persistenceMode,
           authAvailable,
           callRelay: callRelayConfigured ? "configured" : "stun-only"
@@ -801,9 +839,20 @@ export async function createBoardCallServer(options = {}) {
   social.setPublisher(realtime.publishSocial);
   messaging.setPublisher(realtime.publishSocial);
   moderation.setPublisher(realtime.publishSocial);
-  const challengeExpiryTimer = authAvailable
-    ? setInterval(() => { void social.expireChallenges().catch(error => console.error("Challenge expiry failed", { code: String(error?.code || "CHALLENGE_EXPIRY_FAILED") })); }, 1000)
-    : null;
+  let challengeExpiryRunning = false;
+  const runChallengeExpiry = async () => {
+    if (challengeExpiryRunning) return;
+    challengeExpiryRunning = true;
+    try {
+      await social.expireChallenges();
+    } catch (error) {
+      console.error("Challenge expiry failed", { code: String(error?.code || "CHALLENGE_EXPIRY_FAILED") });
+    } finally {
+      challengeExpiryRunning = false;
+    }
+  };
+  const challengeExpiryIntervalMs = Number(options.challengeExpiryIntervalMs) > 0 ? Number(options.challengeExpiryIntervalMs) : 5_000;
+  const challengeExpiryTimer = authAvailable ? setInterval(() => { void runChallengeExpiry(); }, challengeExpiryIntervalMs) : null;
   challengeExpiryTimer?.unref?.();
   server.once("close", () => {
     if (challengeExpiryTimer) clearInterval(challengeExpiryTimer);

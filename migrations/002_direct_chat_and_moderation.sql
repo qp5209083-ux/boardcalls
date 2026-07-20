@@ -87,7 +87,10 @@ CREATE INDEX IF NOT EXISTS boardcall_moderation_actions_target_idx
 CREATE INDEX IF NOT EXISTS boardcall_moderation_actions_admin_idx
   ON boardcall_moderation_actions (admin_id, created_at DESC);
 
-CREATE RULE boardcall_moderation_actions_no_update AS
-  ON UPDATE TO boardcall_moderation_actions DO INSTEAD NOTHING;
-CREATE RULE boardcall_moderation_actions_no_delete AS
-  ON DELETE TO boardcall_moderation_actions DO INSTEAD NOTHING;
+DROP RULE IF EXISTS boardcall_moderation_actions_no_update ON boardcall_moderation_actions;
+DROP RULE IF EXISTS boardcall_moderation_actions_no_delete ON boardcall_moderation_actions;
+CREATE OR REPLACE FUNCTION boardcall_prevent_moderation_action_mutation() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''boardcall_moderation_actions is append-only'' USING ERRCODE = ''55000''; END;';
+DROP TRIGGER IF EXISTS boardcall_moderation_actions_immutable ON boardcall_moderation_actions;
+CREATE TRIGGER boardcall_moderation_actions_immutable
+  BEFORE UPDATE OR DELETE ON boardcall_moderation_actions
+  FOR EACH ROW EXECUTE FUNCTION boardcall_prevent_moderation_action_mutation();

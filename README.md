@@ -153,7 +153,7 @@ Production never falls back to `.data` when PostgreSQL is missing or unavailable
 
 ## Neon PostgreSQL storage and migrations
 
-`migrations/001_neon_relational_schema.sql` defines the base account, social, game, report, and legacy-import schema. `migrations/002_direct_chat_and_moderation.sql` adds roles/account status, one-to-one friend conversations, direct messages, unread receipts, suspensions, and append-only moderation actions. The schema uses primary/foreign keys, normalized unique email and username constraints, relationship uniqueness, status checks, timestamps, and lookup indexes.
+`migrations/001_neon_relational_schema.sql` defines the base account, social, game, report, and legacy-import schema. `migrations/002_direct_chat_and_moderation.sql` adds roles/account status, one-to-one friend conversations, direct messages, unread receipts, suspensions, and append-only moderation actions. `migrations/003_chat_moderation_repair.sql` is a data-preserving repair migration that safely completes a partially initialized optional schema and replaces legacy audit rules with an append-only trigger. The schema uses primary/foreign keys, normalized unique email and username constraints, relationship uniqueness, status checks, timestamps, and lookup indexes.
 
 `postgres-store.mjs` runs pending migrations on startup. Mutations use serializable PostgreSQL transactions plus a cross-process advisory transaction lock, so a completed game, both ratings, both player statistics, and social/account changes commit together. Reads use a repeatable-read snapshot. Live matchmaking, active chess positions, WebRTC media, and WebSocket rooms stay in memory because they are temporary realtime state.
 
