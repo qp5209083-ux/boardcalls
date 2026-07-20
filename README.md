@@ -1,6 +1,6 @@
 # BoardCall
 
-BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, real-time friends/challenges/private messages, owner moderation, engine-powered Practice games, synced multi-premoves, private board drawings, move sounds, and game review.
+BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, real-time friends/challenges, engine-powered Practice games, synced multi-premoves, private board drawings, move sounds, and game review.
 
 ## Does this need Node hosting?
 
@@ -75,28 +75,6 @@ Every account starts with zero friends. Adding a registered username creates a p
 
 Friend challenges support Chat Only or Call Mode, 1/3/5/10/custom time, rated or casual play, and the challenger's random/White/Black color preference. Both users are validated as online friends who are not already in a game. Accepting creates one private server-authoritative match; casual results do not change ratings.
 
-## Private friend messages
-
-Accepted friends can open **Chat** from the Friends page or either public profile. Conversations and messages are stored in PostgreSQL, delivered through the authenticated account WebSocket when the recipient is online, and retained for offline delivery. Unread counts are stored per participant and update when the conversation is opened.
-
-Conversation membership is checked on every server request. A third account cannot read a conversation, and new messages are rejected after either participant removes or blocks the other. Existing history remains available to the two participants. Messages are plain text, limited to 2,000 characters, and cannot be edited or deleted. Reporting a received message stores an immutable content snapshot for staff review without exposing that evidence publicly.
-
-## Owner and moderation
-
-Roles and account status are persisted in PostgreSQL. The owner receives BoardCall's original green verified-owner badge anywhere the role is present in public-safe account data. The badge is an app-owned SVG/CSS mark and does not grant authority; every moderation endpoint independently checks the signed-in database role.
-
-The `/admin` dashboard is available only to active `owner` or `admin` accounts. It supports user/email search, warnings, 24-hour/7-day/permanent suspensions, unban, message/game report review, and a chronological audit history. Admins cannot moderate themselves or an equal/higher role. Suspensions immediately close the user's realtime connections and block authenticated gameplay, social, messaging, and settings actions. Temporary suspensions expire from server time; a permanent suspension has no automatic expiry.
-
-### One-time owner bootstrap
-
-The only permitted owner email is `mm4329824@gmail.com`. Migration 002 promotes that exact account if it already exists and no owner has been assigned. If the account is created after the migration, create it through the normal signup flow first, then run this once from a trusted Render shell with `DATABASE_URL` configured:
-
-```powershell
-npm run db:bootstrap-owner
-```
-
-The script refuses a different email, refuses to replace an existing owner, and never accepts a browser-supplied role. Do not run it from a public client and do not put database credentials in the repository.
-
 ## Practice
 
 `/practice` replaces the old empty Classes page, and `/classes` redirects to it. Six bot profiles use different search depths and engine-evaluated candidate pools in `practice-worker.js`; lower levels select from a wider set of evaluated moves while advanced levels search deeper. Engine calculation runs off the UI thread.
@@ -145,15 +123,14 @@ Repository: `https://github.com/qp5209083-ux/boardcalls`
 7. Keep the service at one instance while matchmaking uses in-memory live state.
 8. Configure email delivery using the steps below.
 9. Configure production STUN/TURN using the Call Mode steps above. Do not put TURN secrets in the repository.
-10. Deploy. Startup applies unapplied SQL migrations before listening. If the intended owner account did not exist when migration 002 ran, use the trusted-shell owner bootstrap described above once.
-11. Check `/api/health` for `database: "postgresql"`, then test signup, login, reset, a completed rated game, WebSocket reconnection, private messages, and logout.
-12. Keep the existing custom domains `boardcalls.com` and `www.boardcalls.com` attached to the same web service. No frontend API or WebSocket URL is needed because the browser uses same-origin `/api/...` and automatically chooses `wss://` on HTTPS.
+10. Deploy. Startup applies unapplied SQL migrations before listening. Check `/api/health` for `database: "postgresql"`, then test signup, login, reset, a completed rated game, WebSocket reconnection, and logout.
+11. Keep the existing custom domains `boardcalls.com` and `www.boardcalls.com` attached to the same web service. No frontend API or WebSocket URL is needed because the browser uses same-origin `/api/...` and automatically chooses `wss://` on HTTPS.
 
 Production never falls back to `.data` when PostgreSQL is missing or unavailable. A missing `DATABASE_URL` leaves auth disabled with a clear health diagnostic; a failed PostgreSQL connection stops startup with a sanitized error. The connection string is read only from `process.env.DATABASE_URL` and is never returned or logged.
 
 ## Neon PostgreSQL storage and migrations
 
-`migrations/001_neon_relational_schema.sql` defines the base account, social, game, report, and legacy-import schema. `migrations/002_direct_chat_and_moderation.sql` adds roles/account status, one-to-one friend conversations, direct messages, unread receipts, suspensions, and append-only moderation actions. The schema uses primary/foreign keys, normalized unique email and username constraints, relationship uniqueness, status checks, timestamps, and lookup indexes.
+`migrations/001_neon_relational_schema.sql` defines relational tables for users, sessions, password reset/change challenges, friendships, requests, blocks, notifications, challenges, completed games, practice games, reports, and legacy-import audit records. The schema uses primary/foreign keys, normalized unique email and username constraints, relationship uniqueness, status checks, timestamps, and lookup indexes.
 
 `postgres-store.mjs` runs pending migrations on startup. Mutations use serializable PostgreSQL transactions plus a cross-process advisory transaction lock, so a completed game, both ratings, both player statistics, and social/account changes commit together. Reads use a repeatable-read snapshot. Live matchmaking, active chess positions, WebRTC media, and WebSocket rooms stay in memory because they are temporary realtime state.
 
@@ -248,9 +225,6 @@ Use `/api/health` to confirm both `emailDelivery: "configured"` and `database: "
 - WebSocket upgrades require the signed-in session, enforce same origin, and authorize the account against the requested match room.
 - SDP and ICE payloads are size/type validated and relayed only to the other player in that room.
 - Audio/video remains peer-to-peer and is never recorded or persisted by BoardCall.
-- Direct-message membership, friendship, and block status are enforced server-side; report evidence is available only through a staff-authorized endpoint.
-- Browser requests cannot assign roles. Owner/admin actions enforce role hierarchy on the server and are recorded in the moderation audit log.
-- Suspended accounts are rejected by authenticated HTTP and realtime game actions until the server determines that a temporary ban has expired or staff unbans the account.
 
 ## Checks before merging
 
@@ -283,8 +257,6 @@ Then verify on desktop and mobile:
 - a lone signed-in account remains waiting without receiving a bot opponent;
 - a new account displays no recent games, a completed match appears once for both participants with the correct result, and only participants can open its saved moves;
 - a new account displays zero friends; request/accept/decline/remove/block/unblock update both accounts, persist offline notifications, and synchronize without refresh;
-- accepted friends can exchange persistent private messages in real time, offline unread counts survive login, strangers cannot read conversations, removal/blocking stops new messages, and reporting preserves the original message snapshot;
-- the owner badge follows the persisted owner role, normal users cannot access `/api/admin`, moderation hierarchy is enforced, and 24-hour/7-day/permanent ban, unban, warning, report resolution, audit, and suspended-account flows work;
 - online friends can send, cancel, decline, expire, and accept configured challenges; accepted Call Mode and Chat Only games open the same private match for both players;
 - all six Practice bots return legal engine moves, no-timer and timed games start, undo/rematch/resign work, `/classes` redirects, and Practice history never changes ranked rating;
 - `/u/:username` and `/profile/:username` open directly, expose no private account fields, respect block state, and reuse real friend/challenge actions;

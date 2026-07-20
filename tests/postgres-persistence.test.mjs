@@ -133,17 +133,6 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   });
   assert.equal(accepted.response.status, 200);
 
-  const conversation = await request(first, "/api/conversations", {
-    method: "POST", cookie: newLogin.cookie, body: { friendId: black.user.id }
-  });
-  assert.equal(conversation.response.status, 201);
-  const privateMessage = await request(first, `/api/conversations/${conversation.payload.conversation.id}/messages`, {
-    method: "POST", cookie: newLogin.cookie, body: { text: "Persist this private message" }
-  });
-  assert.equal(privateMessage.response.status, 201);
-  const unreadPrivateMessage = await request(first, "/api/conversations", { cookie: black.cookie });
-  assert.equal(unreadPrivateMessage.payload.unreadCount, 1);
-
   await request(first, "/api/matchmaking/join", {
     method: "POST", cookie: newLogin.cookie, body: { minutes: 5, mode: "chat" }
   });
@@ -180,21 +169,17 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   assert.equal(history.payload.games[0].id, matchId);
   assert.equal(history.payload.games[0].result, "win");
   assert.deepEqual(history.payload.stats, { wins: 1, losses: 0 });
-  const persistedConversation = await request(restarted, `/api/conversations/${conversation.payload.conversation.id}`, { cookie: relogin.cookie });
-  assert.equal(persistedConversation.payload.messages[0].text, "Persist this private message");
 
   const counts = await Promise.all([
     harness.pool.query("SELECT count(*)::int AS count FROM boardcall_users"),
     harness.pool.query("SELECT count(*)::int AS count FROM boardcall_friendships"),
     harness.pool.query("SELECT count(*)::int AS count FROM boardcall_games"),
     harness.pool.query("SELECT count(*)::int AS count FROM boardcall_password_resets"),
-    harness.pool.query("SELECT count(*)::int AS count FROM boardcall_reports"),
-    harness.pool.query("SELECT count(*)::int AS count FROM boardcall_conversations"),
-    harness.pool.query("SELECT count(*)::int AS count FROM boardcall_direct_messages")
+    harness.pool.query("SELECT count(*)::int AS count FROM boardcall_reports")
   ]);
-  assert.deepEqual(counts.map(result => result.rows[0].count), [2, 1, 1, 0, 1, 1, 1]);
-  const migrations = await harness.pool.query("SELECT version, name FROM boardcall_schema_migrations ORDER BY version");
-  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"]]);
+  assert.deepEqual(counts.map(result => result.rows[0].count), [2, 1, 1, 0, 1]);
+  const migration = await harness.pool.query("SELECT name FROM boardcall_schema_migrations WHERE version = 1");
+  assert.equal(migration.rows[0].name, "neon-relational-schema");
   harness.queries.length = 0;
   await harness.store.initialize();
   assert.ok(!harness.queries.some(sql => sql.includes("CREATE TABLE IF NOT EXISTS boardcall_users")), "applied schema migration must not rerun");

@@ -15,8 +15,7 @@ function playerProfile(user) {
     id: user.id,
     username: user.username,
     avatar: user.avatar || null,
-    rating: Number(user.rating) || 1200,
-    role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user"
+    rating: Number(user.rating) || 1200
   };
 }
 
@@ -24,8 +23,7 @@ function publicOpponent(player) {
   return {
     username: player.username,
     avatar: player.avatar,
-    rating: player.rating,
-    role: player.role || "user"
+    rating: player.rating
   };
 }
 

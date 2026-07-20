@@ -7,10 +7,7 @@ import { createEmptyDatabase } from "./account-service.mjs";
 
 const { Pool } = pg;
 const migrationsRoot = fileURLToPath(new URL("./migrations/", import.meta.url));
-const MIGRATIONS = [
-  { version: 1, name: "neon-relational-schema", file: "001_neon_relational_schema.sql" },
-  { version: 2, name: "direct-chat-and-moderation", file: "002_direct_chat_and_moderation.sql" }
-];
+const MIGRATIONS = [{ version: 1, name: "neon-relational-schema", file: "001_neon_relational_schema.sql" }];
 const DATA_LOCK_ID = 2_024_070_190;
 
 function timestamp(value) {
@@ -49,15 +46,12 @@ const TABLES = [
       column("password_hash", record.passwordHash), column("username", record.username || null),
       column("avatar", record.avatar || null), column("rating", Number(record.rating) || 1200),
       column("wins", Math.max(0, Number(record.wins) || 0)), column("losses", Math.max(0, Number(record.losses) || 0)),
-      column("role", ["moderator", "admin", "owner"].includes(record.role) ? record.role : "user"),
-      column("account_status", ["suspended", "permanently_banned"].includes(record.accountStatus) ? record.accountStatus : "active"),
       column("preferences", JSON.stringify(record.preferences || {}), "::jsonb"),
       column("created_at", date(record.createdAt)), column("updated_at", date(record.updatedAt || record.createdAt))
     ],
     decode: row => ({
       id: row.id, email: row.email, passwordHash: row.password_hash, username: row.username,
       avatar: row.avatar, rating: Number(row.rating), wins: Number(row.wins), losses: Number(row.losses),
-      role: row.role || "user", accountStatus: row.account_status || "active",
       preferences: json(row.preferences, {}), createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at)
     })
   },
@@ -180,44 +174,6 @@ const TABLES = [
     })
   },
   {
-    collection: "conversations", table: "boardcall_conversations", keyColumn: "id", key: record => record.id,
-    columns: record => {
-      const [userA, userB] = normalizedPair(record.userIds);
-      return [
-        column("id", record.id), column("user_a", userA), column("user_b", userB),
-        column("created_at", date(record.createdAt)), column("updated_at", date(record.updatedAt || record.createdAt)),
-        column("last_message_at", date(record.lastMessageAt))
-      ];
-    },
-    decode: row => ({
-      id: row.id, userIds: [row.user_a, row.user_b], createdAt: timestamp(row.created_at),
-      updatedAt: timestamp(row.updated_at), lastMessageAt: timestamp(row.last_message_at)
-    })
-  },
-  {
-    collection: "directMessages", table: "boardcall_direct_messages", keyColumn: "id", key: record => record.id,
-    columns: record => [
-      column("id", record.id), column("conversation_id", record.conversationId),
-      column("sender_id", record.senderId), column("receiver_id", record.receiverId),
-      column("body", record.text), column("created_at", date(record.createdAt))
-    ],
-    decode: row => ({
-      id: row.id, conversationId: row.conversation_id, senderId: row.sender_id,
-      receiverId: row.receiver_id, text: row.body, createdAt: timestamp(row.created_at)
-    })
-  },
-  {
-    collection: "messageReads", table: "boardcall_message_reads", keyColumn: "id", key: record => record.id,
-    columns: record => [
-      column("id", record.id), column("conversation_id", record.conversationId),
-      column("user_id", record.userId), column("last_read_at", date(record.lastReadAt))
-    ],
-    decode: row => ({
-      id: row.id, conversationId: row.conversation_id, userId: row.user_id,
-      lastReadAt: timestamp(row.last_read_at)
-    })
-  },
-  {
     collection: "games", table: "boardcall_games", keyColumn: "id", key: record => record.id,
     columns: record => [
       column("id", record.id), column("white_user_id", record.players?.w?.id || null),
@@ -272,44 +228,12 @@ const TABLES = [
       createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at),
       ...(row.resolved_at ? { resolvedAt: timestamp(row.resolved_at) } : {})
     })
-  },
-  {
-    collection: "bans", table: "boardcall_bans", keyColumn: "id", key: record => record.id,
-    columns: record => [
-      column("id", record.id), column("user_id", record.userId), column("admin_id", record.adminId),
-      column("reason", record.reason), column("status", record.status), column("starts_at", date(record.startsAt)),
-      column("expires_at", date(record.expiresAt)), column("permanent", Boolean(record.permanent)),
-      column("related_report_id", record.relatedReportId || null), column("ended_at", date(record.endedAt)),
-      column("ended_by", record.endedBy || null), column("created_at", date(record.createdAt))
-    ],
-    decode: row => ({
-      id: row.id, userId: row.user_id, adminId: row.admin_id, reason: row.reason, status: row.status,
-      startsAt: timestamp(row.starts_at), expiresAt: timestamp(row.expires_at), permanent: Boolean(row.permanent),
-      relatedReportId: row.related_report_id, endedAt: timestamp(row.ended_at), endedBy: row.ended_by,
-      createdAt: timestamp(row.created_at)
-    })
-  },
-  {
-    collection: "moderationActions", table: "boardcall_moderation_actions", keyColumn: "id", key: record => record.id,
-    columns: record => [
-      column("id", record.id), column("admin_id", record.adminId), column("target_user_id", record.targetUserId),
-      column("action", record.action), column("reason", record.reason || null),
-      column("duration_ms", record.durationMs == null ? null : Number(record.durationMs)),
-      column("expires_at", date(record.expiresAt)), column("related_report_id", record.relatedReportId || null),
-      column("metadata", JSON.stringify(record.metadata || {}), "::jsonb"), column("created_at", date(record.createdAt))
-    ],
-    decode: row => ({
-      id: row.id, adminId: row.admin_id, targetUserId: row.target_user_id, action: row.action,
-      reason: row.reason, durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
-      expiresAt: timestamp(row.expires_at), relatedReportId: row.related_report_id,
-      metadata: json(row.metadata, {}), createdAt: timestamp(row.created_at)
-    })
   }
 ];
 
 const tableByCollection = new Map(TABLES.map(definition => [definition.collection, definition]));
-const deleteOrder = ["moderationActions", "bans", "reports", "messageReads", "directMessages", "conversations", "sessions", "resets", "passwordChanges", "notifications", "challenges", "friendRequests", "blocks", "friendships", "practiceGames", "games", "pending", "users"];
-const upsertOrder = ["users", "pending", "sessions", "resets", "passwordChanges", "friendships", "friendRequests", "blocks", "notifications", "challenges", "conversations", "directMessages", "messageReads", "games", "practiceGames", "reports", "bans", "moderationActions"];
+const deleteOrder = ["reports", "sessions", "resets", "passwordChanges", "notifications", "challenges", "friendRequests", "blocks", "friendships", "practiceGames", "games", "pending", "users"];
+const upsertOrder = ["users", "pending", "sessions", "resets", "passwordChanges", "friendships", "friendRequests", "blocks", "notifications", "challenges", "games", "practiceGames", "reports"];
 
 function recordMap(definition, records = []) {
   return new Map(records.map(record => [String(definition.key(record)), record]));
@@ -408,8 +332,7 @@ export function mergeLegacyDatabase(database, legacyInput) {
     const user = {
       ...structuredClone(source), id, email, username, avatar: source.avatar || null,
       rating: Number(source.rating) || 1200, wins: Math.max(0, Number(source.wins) || 0),
-      losses: Math.max(0, Number(source.losses) || 0), role: "user", accountStatus: "active",
-      preferences: source.preferences || { premove: true, maxPremoves: 5 }
+      losses: Math.max(0, Number(source.losses) || 0), preferences: source.preferences || { premove: true, maxPremoves: 5 }
     };
     database.users.push(user);
     usersById.set(id, user); usersByEmail.set(email, user);
@@ -588,39 +511,6 @@ export class PostgresStore {
     FROM active_session
     JOIN boardcall_users AS users ON users.id = active_session.user_id`, [tokenHash, new Date(now)]);
     return result.rows[0] ? tableByCollection.get("users").decode(result.rows[0]) : null;
-  }
-
-  async moderationState(userId) {
-    const result = await this.pool.query(`SELECT
-      users.role,
-      users.account_status,
-      active_ban.id AS ban_id,
-      active_ban.reason AS ban_reason,
-      active_ban.starts_at AS ban_starts_at,
-      active_ban.expires_at AS ban_expires_at,
-      active_ban.permanent AS ban_permanent
-    FROM boardcall_users AS users
-    LEFT JOIN LATERAL (
-      SELECT id, reason, starts_at, expires_at, permanent
-      FROM boardcall_bans
-      WHERE user_id = users.id AND status = 'active'
-      ORDER BY starts_at DESC
-      LIMIT 1
-    ) AS active_ban ON TRUE
-    WHERE users.id = $1`, [userId]);
-    const row = result.rows[0];
-    if (!row) return null;
-    return {
-      role: row.role || "user",
-      accountStatus: row.account_status || "active",
-      ban: row.ban_id ? {
-        id: row.ban_id,
-        reason: row.ban_reason,
-        startsAt: timestamp(row.ban_starts_at),
-        expiresAt: timestamp(row.ban_expires_at),
-        permanent: Boolean(row.ban_permanent)
-      } : null
-    };
   }
 
   async deleteSession(tokenHash) {
