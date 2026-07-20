@@ -6,7 +6,7 @@
   "main": "server.mjs",
   "scripts": {
     "start": "node server.mjs",
-    "build": "node --check server.mjs && node --check account-service.mjs && node --check postgres-store.mjs && node --check social-service.mjs && node --check email-service.mjs && node --check match-service.mjs && node --check realtime-service.mjs && node --check app.js && node --check board-drawing.js && node --check chess-engine.js && node --check analysis-worker.js && node --check practice-worker.js && node --check scripts/migrate-database.mjs && node --check scripts/import-legacy-data.mjs && node --check scripts/run-android-gradle.mjs",
+    "build": "node --check server.mjs && node --check account-service.mjs && node --check postgres-store.mjs && node --check social-service.mjs && node --check messaging-service.mjs && node --check moderation-service.mjs && node --check email-service.mjs && node --check match-service.mjs && node --check realtime-service.mjs && node --check app.js && node --check board-drawing.js && node --check chess-engine.js && node --check analysis-worker.js && node --check practice-worker.js && node --check scripts/migrate-database.mjs && node --check scripts/import-legacy-data.mjs && node --check scripts/bootstrap-owner.mjs && node --check scripts/run-android-gradle.mjs",
     "test": "node --test",
     "android:web": "node scripts/build-android-web.mjs",
     "android:assets": "capacitor-assets generate --android --assetPath android-assets --iconBackgroundColor #ffffff --iconBackgroundColorDark #ffffff --splashBackgroundColor #f7faf8 --splashBackgroundColorDark #0b211a",
@@ -15,7 +15,8 @@
     "android:apk": "node scripts/build-android-web.mjs && cap sync android && node scripts/run-android-gradle.mjs assembleDebug",
     "android:aab": "node scripts/build-android-web.mjs && cap sync android && node scripts/run-android-gradle.mjs bundleRelease",
     "db:migrate": "node scripts/migrate-database.mjs",
-    "db:import-legacy": "node scripts/import-legacy-data.mjs"
+    "db:import-legacy": "node scripts/import-legacy-data.mjs",
+    "db:bootstrap-owner": "node scripts/bootstrap-owner.mjs --email mm4329824@gmail.com"
   },
   "engines": {
     "node": ">=18"

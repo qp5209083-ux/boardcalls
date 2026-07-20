@@ -35,10 +35,11 @@ export class AccountError extends Error {
 
 export function createEmptyDatabase() {
   return {
-    version: 6,
+    version: 7,
     users: [], pending: [], sessions: [], resets: [], passwordChanges: [],
     friendships: [], friendRequests: [], blocks: [], notifications: [], challenges: [],
-    games: [], practiceGames: [], reports: []
+    conversations: [], directMessages: [], messageReads: [],
+    games: [], practiceGames: [], reports: [], bans: [], moderationActions: []
   };
 }
 
@@ -111,6 +112,8 @@ function publicUser(user) {
     rating: user.rating,
     wins: user.wins,
     losses: user.losses,
+    role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user",
+    accountStatus: ["suspended", "permanently_banned"].includes(user.accountStatus) ? user.accountStatus : "active",
     preferences: userPreferences(user),
     createdAt: user.createdAt
   };
@@ -129,7 +132,8 @@ function gameForUser(record, userId, database, includeMoves = false) {
     opponent: {
       username: currentOpponent?.username || savedOpponent.username || "Former player",
       avatar: currentOpponent?.avatar || null,
-      rating: Number(savedOpponent.rating) || Number(currentOpponent?.rating) || 1200
+      rating: Number(savedOpponent.rating) || Number(currentOpponent?.rating) || 1200,
+      role: currentOpponent?.role || savedOpponent.role || "user"
     },
     minutes: record.minutes,
     mode: record.mode,
@@ -270,7 +274,7 @@ export class AccountStore {
       this.data = {
         ...createEmptyDatabase(),
         ...saved,
-        version: 6,
+        version: 7,
         friendships,
         friendRequests: Array.isArray(saved.friendRequests) ? saved.friendRequests : [],
         blocks: Array.isArray(saved.blocks) ? saved.blocks : [],
@@ -279,8 +283,15 @@ export class AccountStore {
         games: Array.isArray(saved.games) ? saved.games : [],
         practiceGames: Array.isArray(saved.practiceGames) ? saved.practiceGames : [],
         reports: Array.isArray(saved.reports) ? saved.reports : [],
+        conversations: Array.isArray(saved.conversations) ? saved.conversations : [],
+        directMessages: Array.isArray(saved.directMessages) ? saved.directMessages : [],
+        messageReads: Array.isArray(saved.messageReads) ? saved.messageReads : [],
+        bans: Array.isArray(saved.bans) ? saved.bans : [],
+        moderationActions: Array.isArray(saved.moderationActions) ? saved.moderationActions : [],
         users: (Array.isArray(saved.users) ? saved.users : []).map(user => ({
           ...user,
+          role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user",
+          accountStatus: ["suspended", "permanently_banned"].includes(user.accountStatus) ? user.accountStatus : "active",
           preferences: userPreferences(user)
         }))
       };
@@ -349,6 +360,8 @@ export class AccountService {
         rating: 1200,
         wins: 0,
         losses: 0,
+        role: "user",
+        accountStatus: "active",
         preferences: { premove: true, maxPremoves: 5 },
         createdAt: now,
         updatedAt: now
