@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,8 @@ const { Pool } = pg;
 const migrationsRoot = fileURLToPath(new URL("./migrations/", import.meta.url));
 const MIGRATIONS = [
   { version: 1, name: "neon-relational-schema", file: "001_neon_relational_schema.sql" },
-  { version: 2, name: "direct-chat-and-moderation", file: "002_direct_chat_and_moderation.sql" }
+  { version: 2, name: "direct-chat-and-moderation", file: "002_direct_chat_and_moderation.sql" },
+  { version: 3, name: "chat-moderation-repair", file: "003_chat_moderation_repair.sql" }
 ];
 const DATA_LOCK_ID = 2_024_070_190;
 
@@ -560,7 +561,6 @@ export class PostgresStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-      if (this.advisoryLocks) await client.query("SELECT pg_advisory_xact_lock_shared($1)", [DATA_LOCK_ID]);
       const database = await loadDatabase(client, collections);
       const result = await callback(database);
       await client.query("COMMIT");
@@ -621,6 +621,42 @@ export class PostgresStore {
         permanent: Boolean(row.ban_permanent)
       } : null
     };
+  }
+
+  async healthCheck() {
+    if (!this.pool) return false;
+    const maximumConnections = Number(this.pool.options?.max) || 10;
+    if (Number(this.pool.totalCount) >= maximumConnections && Number(this.pool.idleCount) === 0) return false;
+    const result = await this.pool.query("SELECT 1 AS healthy");
+    return result.rows[0]?.healthy === 1;
+  }
+
+  async expireChallenges(now) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const expired = await client.query(`UPDATE boardcall_challenges
+        SET status = 'expired', updated_at = $1
+        WHERE status = 'pending' AND expires_at <= $1
+        RETURNING id, from_user_id, to_user_id`, [new Date(now)]);
+      for (const challenge of expired.rows) {
+        await client.query(`INSERT INTO boardcall_notifications
+          (id, user_id, type, message, actor_id, actor, entity_id, data, is_read, created_at)
+          VALUES ($1, $2, 'challenge-expired', 'Your challenge expired.', NULL, NULL, $3, '{}'::jsonb, FALSE, $4)`,
+        [randomUUID(), challenge.from_user_id, challenge.id, new Date(now)]);
+      }
+      await client.query("COMMIT");
+      return expired.rows.map(challenge => ({
+        challengeId: challenge.id,
+        fromUserId: challenge.from_user_id,
+        toUserId: challenge.to_user_id
+      }));
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async deleteSession(tokenHash) {

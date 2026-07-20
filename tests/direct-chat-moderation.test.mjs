@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { WebSocket } from "ws";
+import { ModerationService } from "../moderation-service.mjs";
 import { createBoardCallServer } from "../server.mjs";
 
 async function request(app, path, { method = "GET", body, cookie } = {}) {
@@ -68,6 +69,26 @@ function waitForSocketMessage(socket, predicate, timeoutMs = 3_000) {
     socket.on("message", onMessage);
   });
 }
+
+test("moderation query failures preserve core sessions but fail staff access closed", async () => {
+  const events = [];
+  const moderation = new ModerationService({
+    store: {
+      moderationState: async () => { throw Object.assign(new Error("optional schema unavailable"), { code: "42P01" }); }
+    },
+    now: () => 100_000,
+    logError: event => events.push(event)
+  });
+  const user = { id: "10000000-0000-4000-8000-000000000001", role: "user", accountStatus: "active" };
+  const active = await moderation.assertActive(user);
+  assert.equal(active.id, user.id);
+  assert.equal(active.moderationAvailable, false);
+  await assert.rejects(
+    moderation.assertStaff({ ...user, role: "owner" }),
+    error => error.code === "MODERATION_UNAVAILABLE" && error.status === 503
+  );
+  assert.deepEqual(events, [{ event: "moderation.session-degraded", code: "42P01" }]);
+});
 
 test("private direct chat requires friendship, persists unread messages, and preserves report evidence", async t => {
   const app = await startApp();
