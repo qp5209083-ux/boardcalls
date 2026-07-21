@@ -18,6 +18,12 @@ test("mobile navigation exposes Settings and all account destinations through th
   assert.match(appSource, /class="btn btn-danger wide mobile-menu-logout" data-action="logout"/);
 });
 
+test("mobile header keeps the notification bell visible", () => {
+  assert.match(appSource, /class="btn btn-light btn-icon notification-bell" data-action="notifications"/);
+  assert.match(stylesSource, /\.top-actions \.btn:not\(\.notification-bell\) \{ display: none; \}/);
+  assert.doesNotMatch(stylesSource, /\.top-actions \.btn \{ display: none; \}/);
+});
+
 test("Light, Dark, and System appearance is persistent and mobile-safe", () => {
   assert.match(appSource, /\["Account","user"\],\["Appearance","sparkles"\]/);
   assert.match(appSource, /id="theme-setting"/);
