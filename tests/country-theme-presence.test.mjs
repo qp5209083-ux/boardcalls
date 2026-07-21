@@ -75,6 +75,7 @@ test("country, gender, appearance, language, and animation preferences are valid
   assert.equal(initial.payload.user.countryCode, null);
   assert.equal(initial.payload.user.gender, "male");
   assert.equal(initial.payload.user.preferences.theme, "system");
+  assert.equal(initial.payload.user.preferences.boardTheme, "boardcall-green");
   assert.equal(initial.payload.user.preferences.language, "en");
   assert.equal(initial.payload.user.preferences.pieceAnimation, "fast");
   assert.ok(initial.payload.config.countries.some(country => country.code === "BE"));
@@ -91,13 +92,17 @@ test("country, gender, appearance, language, and animation preferences are valid
   const gender = await request(app, "/api/account/gender", { method: "PATCH", cookie, body: { gender: "female" } });
   assert.equal(gender.payload.user.gender, "female");
 
-  const themed = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: "midnight", language: "ar", pieceAnimation: "smooth" } });
+  const themed = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: "midnight", boardTheme: "wood", language: "ar", pieceAnimation: "smooth" } });
   assert.equal(themed.payload.user.preferences.theme, "midnight");
+  assert.equal(themed.payload.user.preferences.boardTheme, "wood");
   assert.equal(themed.payload.user.preferences.language, "ar");
   assert.equal(themed.payload.user.preferences.pieceAnimation, "smooth");
-  const invalidPreferences = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: "neon", language: "xx", pieceAnimation: "slow" } });
+  const invalidPreferences = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: "neon", boardTheme: "fake", language: "xx", pieceAnimation: "slow" } });
   assert.equal(invalidPreferences.response.status, 400);
   assert.equal(invalidPreferences.payload.code, "INVALID_THEME");
+  const invalidBoardTheme = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { boardTheme: "fake" } });
+  assert.equal(invalidBoardTheme.response.status, 400);
+  assert.equal(invalidBoardTheme.payload.code, "INVALID_BOARD_THEME");
   const profile = await request(app, "/api/public-profiles/CountryPlayer", { cookie });
   assert.equal(profile.payload.profile.countryCode, "BE");
   assert.equal(Object.hasOwn(profile.payload.profile, "email"), false);
@@ -107,6 +112,7 @@ test("country, gender, appearance, language, and animation preferences are valid
   assert.equal(stored.users[0].countryCode, "BE");
   assert.equal(stored.users[0].gender, "female");
   assert.equal(stored.users[0].preferences.theme, "midnight");
+  assert.equal(stored.users[0].preferences.boardTheme, "wood");
   assert.equal(stored.users[0].preferences.language, "ar");
   assert.equal(stored.users[0].preferences.pieceAnimation, "smooth");
   assert.doesNotMatch(JSON.stringify(stored.users[0]), /ipAddress|latitude|longitude|preciseLocation/i);
@@ -117,6 +123,9 @@ test("country, gender, appearance, language, and animation preferences are valid
   const preferenceMigration = await readFile(new URL("../migrations/006_gender_and_player_preferences.sql", import.meta.url), "utf8");
   assert.match(preferenceMigration, /ADD COLUMN IF NOT EXISTS gender TEXT/);
   assert.match(preferenceMigration, /gender IN \('male', 'female'\)/);
+  const boardThemeMigration = await readFile(new URL("../migrations/007_board_theme_preference.sql", import.meta.url), "utf8");
+  assert.match(boardThemeMigration, /UPDATE boardcall_users/);
+  assert.match(boardThemeMigration, /boardcall-green/);
 });
 
 test("public presence counts unique authenticated accounts across multiple sockets", async t => {

@@ -12,7 +12,7 @@ test("dedicated Neon PostgreSQL accepts BoardCall migrations and transactions", 
   const store = await createPostgresStore({ DATABASE_URL: testDatabaseURL });
   try {
     const snapshot = await store.read(database => ({ version: database.version, collections: Object.keys(database).length }));
-    assert.equal(snapshot.version, 6);
+    assert.equal(snapshot.version, 7);
     assert.ok(snapshot.collections >= 14);
   } finally {
     await store.close();

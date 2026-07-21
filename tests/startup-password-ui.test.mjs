@@ -25,8 +25,8 @@ test("every BoardCall password entry uses an accessible visibility control", () 
     assert.match(appSource, new RegExp(`passwordInput\\(\\{ id: ["']${id}["']`));
   }
   assert.match(appSource, /data-action="toggle-password"/);
-  assert.match(appSource, /aria-label="Show password"/);
-  assert.match(appSource, /reveal \? "Hide password" : "Show password"/);
+  assert.match(appSource, /t\("auth\.showPassword", "Show password"\)/);
+  assert.match(appSource, /reveal \? t\("auth\.hidePassword", "Hide password"\) : t\("auth\.showPassword", "Show password"\)/);
   assert.match(appSource, /input\.type = reveal \? "text" : "password"/);
   assert.match(appSource, /input\.focus\(\{ preventScroll: true \}\)/);
   assert.match(stylesSource, /\.password-wrap input \{ padding-right: 56px; \}/);
