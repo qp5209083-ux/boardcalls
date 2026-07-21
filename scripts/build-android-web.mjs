@@ -35,7 +35,7 @@ const nativeIndex = index.replace(
   '<script type="module" src="/app.js"></script>',
   '<script type="module" src="/native-runtime.js"></script>\n    <script type="module" src="/app.js"></script>'
 );
-if (nativeIndex === index) throw new Error("Could not inject the BoardCall native runtime.");
+if (nativeIndex === index) throw new Error("Could not inject the BoardCalls native runtime.");
 await writeFile(resolve(output, "index.html"), nativeIndex);
 
 await build({
@@ -53,9 +53,9 @@ await build({
 });
 
 const offlineHTML = `<!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b211a"><title>BoardCall - Offline</title><style>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b211a"><title>BoardCalls - Offline</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 15%,#e1f7ee,transparent 32rem),#f7faf8;color:#0c201a;font-family:Inter,system-ui,sans-serif}.card{width:min(100%,390px);padding:34px;border:1px solid #dce8e3;border-radius:24px;background:#fff;box-shadow:0 18px 50px rgba(12,48,37,.1);text-align:center}.logo{width:76px;height:76px;border-radius:20px}.brand{font-size:26px;font-weight:850}.brand i{color:#0aa36c;font-style:normal}h1{font-size:22px;margin:24px 0 8px}p{color:#687a74;line-height:1.55}button{min-height:48px;width:100%;margin-top:14px;border:0;border-radius:13px;background:#078b5c;color:#fff;font:inherit;font-weight:800}
-</style></head><body><main class="card"><img class="logo" src="/assets/boardcall-app-icon.svg" alt=""><div class="brand">Board<i>Call</i></div><h1>You’re offline. Check your internet connection.</h1><p>Your BoardCall account and game history remain safely stored. Reconnect, then try again.</p><button type="button" onclick="location.href='/'">Retry</button></main></body></html>`;
+</style></head><body><main class="card"><picture><source media="(prefers-color-scheme: dark)" srcset="/assets/boardcalls-logo-dark.jpg"><img class="logo" src="/assets/boardcalls-logo-light.jpg" alt="BoardCalls"></picture><div class="brand">Board<i>Calls</i></div><h1>You’re offline. Check your internet connection.</h1><p>Your BoardCalls account and game history remain safely stored. Reconnect, then try again.</p><button type="button" onclick="location.href='/'">Retry</button></main></body></html>`;
 await writeFile(resolve(output, "offline.html"), offlineHTML);
 
-console.log(`BoardCall Android web assets built for ${apiOrigin}`);
+console.log(`BoardCalls Android web assets built for ${apiOrigin}`);

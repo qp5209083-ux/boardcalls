@@ -98,8 +98,8 @@ function apiError(res, error) {
       ...(error.details || {})
     });
   }
-  console.error("BoardCall request failed.", { code: String(error?.code || "SERVER_ERROR") });
-  return sendJSON(res, 500, { error: "BoardCall server error", code: "SERVER_ERROR" });
+  console.error("BoardCalls request failed.", { code: String(error?.code || "SERVER_ERROR") });
+  return sendJSON(res, 500, { error: "BoardCalls server error", code: "SERVER_ERROR" });
 }
 
 function environmentURLs(value, fallback = []) {
@@ -120,7 +120,7 @@ function environmentOrigins(value, fallback = []) {
 
 function unavailableStore() {
   const unavailable = () => {
-    throw new AccountError(503, "BoardCall account storage is temporarily unavailable.", "AUTH_STORAGE_UNAVAILABLE");
+    throw new AccountError(503, "BoardCalls account storage is temporarily unavailable.", "AUTH_STORAGE_UNAVAILABLE");
   };
   return { kind: "unavailable", read: unavailable, mutate: unavailable, close: async () => {} };
 }
@@ -161,10 +161,10 @@ export async function createBoardCallServer(options = {}) {
     .filter(value => /^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/.test(value));
   const configuredPrivacyEmail = String(environment.PRIVACY_CONTACT_EMAIL || "privacy@boardcalls.com").trim();
   const privacyContactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(configuredPrivacyEmail) ? configuredPrivacyEmail : "privacy@boardcalls.com";
-  const logRuntimeEvent = options.logRuntimeEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall runtime configuration.", details));
-  const logAuthEvent = options.logAuthEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall authentication.", details));
-  const logEmailEvent = options.logEmailEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall email delivery.", details));
-  const logDatabaseEvent = options.logDatabaseEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall database.", details));
+  const logRuntimeEvent = options.logRuntimeEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCalls runtime configuration.", details));
+  const logAuthEvent = options.logAuthEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCalls authentication.", details));
+  const logEmailEvent = options.logEmailEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCalls email delivery.", details));
+  const logDatabaseEvent = options.logDatabaseEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCalls database.", details));
   const production = environment.NODE_ENV === "production";
   const proxyTrust = createProxyTrustConfig(environment);
   const countries = countryOptions("en");
@@ -176,7 +176,7 @@ export async function createBoardCallServer(options = {}) {
       store = await createPostgresStore(environment, { logDatabaseEvent, ...(options.postgres || {}) });
     } catch (error) {
       logDatabaseEvent({ event: "database.initialization", ready: false, code: String(error?.code || "DATABASE_INITIALIZATION_FAILED") });
-      throw Object.assign(new Error("BoardCall PostgreSQL initialization failed. No file fallback was used."), { code: "DATABASE_INITIALIZATION_FAILED", cause: error });
+      throw Object.assign(new Error("BoardCalls PostgreSQL initialization failed. No file fallback was used."), { code: "DATABASE_INITIALIZATION_FAILED", cause: error });
     }
   }
   if (!store && production) store = unavailableStore();
@@ -200,7 +200,7 @@ export async function createBoardCallServer(options = {}) {
     trustedProxyHops: proxyTrust.hops
   });
   const logEmailError = options.logEmailError || (environment.NODE_ENV === "test" ? () => {} : details => {
-    console.error("BoardCall email delivery failed.", {
+    console.error("BoardCalls email delivery failed.", {
       purpose: details?.purpose || "account-email",
       code: details?.code || "EMAIL_SEND_FAILED"
     });
@@ -890,13 +890,13 @@ if (isMainModule) {
     }
     const server = await createBoardCallServer();
     server.listen(configuredPort, host, () => {
-      console.log(`BoardCall is listening on http://${host}:${configuredPort}`);
+      console.log(`BoardCalls is listening on http://${host}:${configuredPort}`);
     });
     for (const signal of ["SIGINT", "SIGTERM"]) {
       process.once(signal, () => server.close(() => process.exit(0)));
     }
   } catch (error) {
-    console.error("BoardCall could not start.", { code: String(error?.code || "STARTUP_FAILED") });
+    console.error("BoardCalls could not start.", { code: String(error?.code || "STARTUP_FAILED") });
     process.exitCode = 1;
   }
 }

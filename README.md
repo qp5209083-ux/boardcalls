@@ -1,10 +1,10 @@
-# BoardCall
+# BoardCalls
 
-BoardCall is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, real-time friends/challenges/private messages, owner moderation, engine-powered Practice games, synced multi-premoves, private board drawings, move sounds, and game review.
+BoardCalls is a Node.js chess application with a browser frontend, authenticated real-player matchmaking, server-authoritative WebSocket games, peer-to-peer WebRTC Call Mode, secure accounts, real-time friends/challenges/private messages, owner moderation, engine-powered Practice games, synced multi-premoves, private board drawings, move sounds, and game review.
 
 ## Does this need Node hosting?
 
-Yes. Deploy BoardCall as a **Node.js web service**, not a static site.
+Yes. Deploy BoardCalls as a **Node.js web service**, not a static site.
 
 The HTML, CSS, images, `app.js`, `chess-engine.js`, and `analysis-worker.js` are static assets, but `server.mjs` provides account/session APIs, password recovery, avatar storage, health checks, and move validation. Those features cannot run on static-only hosting.
 
@@ -31,21 +31,21 @@ The health response reports only non-secret feature states; it never returns pat
 
 ## Android application
 
-The repository includes a Capacitor Android project with package ID `com.boardcall.app`. It bundles the shared BoardCall frontend while connecting over HTTPS/WSS to the same production Node service, Neon database, accounts, matchmaking, games, ratings, friends, notifications, challenges, WebRTC signaling, and server-generated TURN configuration as `boardcalls.com`. It does not contain a database connection or backend secret.
+The repository includes a Capacitor Android project with package ID `com.boardcall.app`. It bundles the shared BoardCalls frontend while connecting over HTTPS/WSS to the same production Node service, Neon database, accounts, matchmaking, games, ratings, friends, notifications, challenges, WebRTC signaling, and server-generated TURN configuration as `boardcalls.com`. It does not contain a database connection or backend secret.
 
 Build commands, Android Studio prerequisites, output paths, signing, App Links, Firebase preparation, production environment settings, and the physical-device QA matrix are documented in [ANDROID.md](ANDROID.md).
 
 ## Real-player online games
 
-Competitive online play matches only signed-in BoardCall accounts with completed usernames. Players are paired by time control and communication mode; if no compatible account is waiting, the queue remains open and does not substitute a computer opponent. Active matches use an authenticated same-origin WebSocket room, so validated moves and match events are pushed to both players immediately. The browser applies a legal local move optimistically, then confirms or rolls it back against the server-authoritative revision. The existing HTTP move route remains as a connection-loss fallback and uses the same move ID to prevent duplicate execution.
+Competitive online play matches only signed-in BoardCalls accounts with completed usernames. Players are paired by time control and communication mode; if no compatible account is waiting, the queue remains open and does not substitute a computer opponent. Active matches use an authenticated same-origin WebSocket room, so validated moves and match events are pushed to both players immediately. The browser applies a legal local move optimistically, then confirms or rolls it back against the server-authoritative revision. The existing HTTP move route remains as a connection-loss fallback and uses the same move ID to prevent duplicate execution.
 
 Clocks use server timestamps and turn deadlines. Browsers calculate the visible countdown locally instead of writing or polling every second, and the server remains authoritative for timeouts. A heartbeat reports Good, Unstable, or Reconnecting status and restores the latest authoritative snapshot after a connection interruption.
 
 The current live-match queue and active games are held in server memory. Run one Render service instance: a deploy or restart clears waiting and active matches, and multiple instances would not share matches. Before horizontal scaling, move live-match state to a shared service such as Redis while keeping accounts and avatars in their durable store.
 
-The public online-player total counts unique signed-in account IDs with at least one active authenticated match or social WebSocket. Opening more tabs does not increase the total, identities are never included in the public response, and a temporary count failure does not block the app. Presence is currently instance-local, so the displayed total is accurate only while BoardCall runs one service instance; use shared presence before horizontal scaling.
+The public online-player total counts unique signed-in account IDs with at least one active authenticated match or social WebSocket. Opening more tabs does not increase the total, identities are never included in the public response, and a temporary count failure does not block the app. Presence is currently instance-local, so the displayed total is accurate only while BoardCalls runs one service instance; use shared presence before horizontal scaling.
 
-When a server-authoritative game finishes by checkmate, resignation, draw, stalemate, or timeout, BoardCall writes the move record and atomic rating/stat updates to PostgreSQL. Home and Profile load only those completed games for the signed-in participant. New accounts display an empty history; no demo opponents or results are inserted. Saved moves can be reopened in Game Review, and other accounts cannot fetch a game they did not play.
+When a server-authoritative game finishes by checkmate, resignation, draw, stalemate, or timeout, BoardCalls writes the move record and atomic rating/stat updates to PostgreSQL. Home and Profile load only those completed games for the signed-in participant. New accounts display an empty history; no demo opponents or results are inserted. Saved moves can be reopened in Game Review, and other accounts cannot fetch a game they did not play.
 
 ## Real Call Mode
 
@@ -65,7 +65,7 @@ STUN alone is not enough for production Call Mode. Configure a TURN service befo
 
 1. Obtain TURN URLs and credentials from a TURN service you control or trust.
 2. In Render, set `STUN_URLS` and `TURN_URLS` as comma-separated URL lists.
-3. Prefer coturn's time-limited REST credential mechanism: store `TURN_SHARED_SECRET` only in Render and optionally set `TURN_CREDENTIAL_TTL_SECONDS` (default 3600). BoardCall creates a short-lived HMAC credential per authenticated player and never sends the shared secret to the browser.
+3. Prefer coturn's time-limited REST credential mechanism: store `TURN_SHARED_SECRET` only in Render and optionally set `TURN_CREDENTIAL_TTL_SECONDS` (default 3600). BoardCalls creates a short-lived HMAC credential per authenticated player and never sends the shared secret to the browser.
 4. If the provider only supplies a fixed credential, set `TURN_USERNAME` and `TURN_CREDENTIAL` instead. Keep the credential only in Render; never commit it.
 5. Redeploy and verify candidates containing `relay` appear during a cross-network call. Test Wi-Fi to mobile data, not only two devices on the same network.
 
@@ -81,7 +81,7 @@ Friend challenges support Chat Only or Call Mode, 1/3/5/10/custom time, rated or
 
 New accounts start at **400 Elo**. Migration 005 changes only the database default and does not rewrite ratings for existing accounts; the existing 100-Elo rating floor remains in place. Practice bot Elo values are independent and unchanged.
 
-Players may optionally select an ISO 3166-1 alpha-2 country in Account settings. BoardCall stores only that chosen two-letter code and displays its accessible Unicode flag in public player contexts. It does not infer country from IP addresses, request geolocation, store precise location, or depend on a paid geo provider. Country is optional and can be removed.
+Players may optionally select an ISO 3166-1 alpha-2 country in Account settings. BoardCalls stores only that chosen two-letter code and displays its accessible Unicode flag in public player contexts. It does not infer country from IP addresses, request geolocation, store precise location, or depend on a paid geo provider. Country is optional and can be removed.
 
 Appearance settings offer Light, Dark, and System. The preference is stored with the account and cached locally so the correct theme is applied before the main stylesheet paints. System mode follows the device preference, and the Capacitor runtime updates Android status/navigation bar colors with the resolved theme.
 
@@ -93,7 +93,7 @@ Conversation membership is checked on every server request. A third account cann
 
 ## Owner and moderation
 
-Roles and account status are persisted in PostgreSQL. The owner receives BoardCall's original green verified-owner badge anywhere the role is present in public-safe account data. The badge is an app-owned SVG/CSS mark and does not grant authority; every moderation endpoint independently checks the signed-in database role.
+Roles and account status are persisted in PostgreSQL. The owner receives BoardCalls's original green verified-owner badge anywhere the role is present in public-safe account data. The badge is an app-owned SVG/CSS mark and does not grant authority; every moderation endpoint independently checks the signed-in database role.
 
 The `/admin` dashboard is available only to active `owner` or `admin` accounts. It supports user/email search, warnings, 24-hour/7-day/permanent suspensions, unban, message/game report review, and a chronological audit history. Admins cannot moderate themselves or an equal/higher role. Suspensions immediately close the user's realtime connections and block authenticated gameplay, social, messaging, and settings actions. Temporary suspensions expire from server time; a permanent suspension has no automatic expiry.
 
@@ -131,7 +131,7 @@ Profile actions reuse the real friends and challenge services. The page shows Ad
 
 ## Engine-powered Game Review
 
-Game Review analyzes saved online and Practice moves in `analysis-worker.js`. Each move receives an engine-derived BoardCall quality classification, explanation, recommendation, and target-square marker that follows board orientation. The review summary calculates accuracy, average centipawn loss, error counts, biggest turning point, and missed wins from the analyzed positions.
+Game Review analyzes saved online and Practice moves in `analysis-worker.js`. Each move receives an engine-derived BoardCalls quality classification, explanation, recommendation, and target-square marker that follows board orientation. The review summary calculates accuracy, average centipawn loss, error counts, biggest turning point, and missed wins from the analyzed positions.
 
 Estimated Game Ratings are calculated from actual accuracy, centipawn loss, classification distribution, and both players' ratings. Opening, middlegame, and endgame scores use a modular phase heuristic; a phase that did not occur displays a dash instead of an invented score. Review results use a versioned local cache so an older or incomplete analysis is recalculated.
 
@@ -150,7 +150,7 @@ Repository: `https://github.com/qp5209083-ux/boardcalls`
    | Health check path | `/api/health` |
 
 4. Keep automatic deploys on the `main` branch if that is how the current live service is configured.
-5. Keep the existing secret `DATABASE_URL` connected to the BoardCall Neon PostgreSQL database. Set `TRUST_PROXY=render`; only a verified Render runtime then treats the **first** `X-Forwarded-For` entry as the real client address, following Render's documented header behavior. Set `RATE_LIMIT_STORE=postgres` for shared production rate limits. Do not also set `TRUST_PROXY_HOPS` on Render.
+5. Keep the existing secret `DATABASE_URL` connected to the BoardCalls Neon PostgreSQL database. Set `TRUST_PROXY=render`; only a verified Render runtime then treats the **first** `X-Forwarded-For` entry as the real client address, following Render's documented header behavior. Set `RATE_LIMIT_STORE=postgres` for shared production rate limits. Do not also set `TRUST_PROXY_HOPS` on Render.
 6. Do not add a persistent disk or `DATA_DIR` for production account storage. PostgreSQL is the production source of truth.
 7. Keep the service at one instance while matchmaking uses in-memory live state.
 8. Configure email delivery using the steps below.
@@ -187,7 +187,7 @@ The importer preserves compatible IDs, remaps references when an email already e
 
 ## Configure account email
 
-BoardCall sends a welcome message after signup and real password reset/change codes through the Resend HTTPS API without adding an SDK dependency. The welcome message is not verification and never blocks account access. The backend sends responsive BoardCall HTML and plain-text alternatives.
+BoardCalls sends a welcome message after signup and real password reset/change codes through the Resend HTTPS API without adding an SDK dependency. The welcome message is not verification and never blocks account access. The backend sends responsive BoardCalls HTML and plain-text alternatives.
 
 Password recovery uses a random four-digit numeric code. The server stores only a salted hash, expires it after 10 minutes, invalidates it on resend, allows at most five attempts, and enforces a 60-second resend cooldown. Successful verification consumes the code and creates a short-lived random proof for the separate password-completion request. Signed-in password changes also require the current password before the first email code is sent.
 
@@ -199,7 +199,7 @@ Password recovery uses a random four-digit numeric code. The server stores only 
    ```text
    EMAIL_PROVIDER=resend
    EMAIL_PROVIDER_API_KEY=<value stored only in Render>
-   EMAIL_FROM_NAME=BoardCall
+   EMAIL_FROM_NAME=BoardCalls
    EMAIL_FROM_ADDRESS=no-reply@boardcalls.com
    APP_URL=https://boardcalls.com
    ```
@@ -223,7 +223,7 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `RATE_LIMIT_MAX_ENTRIES` | No | Maximum bounded in-memory limiter buckets; defaults to 10,000 |
 | `EMAIL_PROVIDER` | Yes for account email | Set to `resend` |
 | `EMAIL_PROVIDER_API_KEY` | Yes for account email | Secret Resend API key |
-| `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCall` |
+| `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCalls` |
 | `EMAIL_FROM_ADDRESS` | Yes for account email | Sender on a verified domain, such as `no-reply@boardcalls.com` |
 | `APP_URL` | Yes for branded email links | Public HTTPS URL used by the welcome email, such as `https://boardcalls.com` |
 | `PRIVACY_CONTACT_EMAIL` | No | Public privacy contact shown in the app; defaults to `privacy@boardcalls.com` |
@@ -236,13 +236,13 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `NATIVE_APP_ORIGINS` | Yes for Android | Exact trusted Capacitor origin; use `https://app.boardcalls.com` |
 | `ANDROID_APP_LINK_SHA256_CERTS` | For verified App Links | Public comma-separated signing-certificate fingerprints; no private keys |
 
-For compatibility with an existing Render service, `RESEND_API_KEY` and `EMAIL_FROM` are still accepted. New deployments should use the provider-neutral variable names above. BoardCall always applies the BoardCall sender name to the configured address.
+For compatibility with an existing Render service, `RESEND_API_KEY` and `EMAIL_FROM` are still accepted. New deployments should use the provider-neutral variable names above. BoardCalls always applies the BoardCalls sender name to the configured address.
 
 Copy `.env.example` only as a list of variable names. Never commit populated secrets.
 
 ## Production diagnostics
 
-At startup, BoardCall logs configuration presence as booleans only: production mode, PostgreSQL readiness, auth availability, Resend, sender name/address, and `APP_URL`. Authentication logs record request/lookup/password/delivery outcomes without email addresses, passwords, hashes, reset codes, API keys, connection strings, or session tokens. Database logs contain only event names, migration versions, and sanitized error codes. Resend request/response logs include only purpose, HTTP status, acceptance, and whether a provider message ID was returned.
+At startup, BoardCalls logs configuration presence as booleans only: production mode, PostgreSQL readiness, auth availability, Resend, sender name/address, and `APP_URL`. Authentication logs record request/lookup/password/delivery outcomes without email addresses, passwords, hashes, reset codes, API keys, connection strings, or session tokens. Database logs contain only event names, migration versions, and sanitized error codes. Resend request/response logs include only purpose, HTTP status, acceptance, and whether a provider message ID was returned.
 
 Use `/api/health` to confirm both `emailDelivery: "configured"` and `database: "postgresql"` after every production deploy. The endpoint never exposes environment-variable values or secrets.
 
@@ -265,7 +265,7 @@ Use `/api/health` to confirm both `emailDelivery: "configured"` and `database: "
 - Responses include a CSP without `unsafe-eval` or inline scripts, clickjacking/MIME/referrer/permissions protections, cross-origin isolation headers, and HSTS only on secure production requests.
 - WebSocket upgrades require the signed-in session, enforce same origin, and authorize the account against the requested match room.
 - SDP and ICE payloads are size/type validated and relayed only to the other player in that room.
-- Audio/video remains peer-to-peer and is never recorded or persisted by BoardCall.
+- Audio/video remains peer-to-peer and is never recorded or persisted by BoardCalls.
 - Direct-message membership, friendship, and block status are enforced server-side; report evidence is available only through a staff-authorized endpoint.
 - Browser requests cannot assign roles. Owner/admin actions enforce role hierarchy on the server and are recorded in the moderation audit log.
 - Suspended accounts are rejected by authenticated HTTP and realtime game actions until the server determines that a temporary ban has expired or staff unbans the account.

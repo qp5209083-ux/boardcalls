@@ -153,7 +153,7 @@ export class ModerationService {
     const enriched = await this.sessionState(user);
     if (!enriched) throw new AccountError(401, "Please log in to continue.", "AUTH_REQUIRED");
     if (enriched.accountStatus !== "active") {
-      throw new AccountError(403, "Your BoardCall account has been suspended.", "ACCOUNT_SUSPENDED", { suspension: enriched.suspension });
+      throw new AccountError(403, "Your BoardCalls account has been suspended.", "ACCOUNT_SUSPENDED", { suspension: enriched.suspension });
     }
     return enriched;
   }
@@ -210,7 +210,7 @@ export class ModerationService {
 
   async warn(adminId, targetUserId, reason = "") {
     const now = this.now();
-    const normalizedReason = String(reason || "").trim().slice(0, 1_000) || "Please review the BoardCall community standards.";
+    const normalizedReason = String(reason || "").trim().slice(0, 1_000) || "Please review the BoardCalls community standards.";
     const result = await this.store.mutate(database => {
       ensure(database);
       expireBans(database, now);
@@ -219,7 +219,7 @@ export class ModerationService {
       assertTargetAllowed(actor, target);
       database.moderationActions.push(actionRecord({ adminId, targetUserId, action: "WARNING", reason: normalizedReason, now }));
       database.notifications.unshift({
-        id: randomUUID(), userId: targetUserId, type: "moderation-warning", message: "BoardCall moderation sent you a warning.",
+        id: randomUUID(), userId: targetUserId, type: "moderation-warning", message: "BoardCalls moderation sent you a warning.",
         actorId: adminId, actor: publicStaff(actor), entityId: null, data: { reason: normalizedReason }, read: false, createdAt: now
       });
       return { targetId: targetUserId };
@@ -232,7 +232,7 @@ export class ModerationService {
     const durations = { "24h": DAY_MS, "7d": 7 * DAY_MS, permanent: null };
     const duration = Object.hasOwn(durations, input.duration) ? input.duration : null;
     if (!duration) throw new AccountError(400, "Choose a valid ban duration.", "INVALID_BAN_DURATION");
-    const reason = String(input.reason || "").trim().slice(0, 1_000) || "Your account has been suspended for violating BoardCall community standards.";
+    const reason = String(input.reason || "").trim().slice(0, 1_000) || "Your account has been suspended for violating BoardCalls community standards.";
     const relatedReportId = input.relatedReportId ? String(input.relatedReportId) : null;
     const now = this.now();
     const durationMs = durations[duration];
@@ -260,7 +260,7 @@ export class ModerationService {
       const action = permanent ? "BAN_PERMANENT" : duration === "24h" ? "BAN_24H" : "BAN_7D";
       database.moderationActions.push(actionRecord({ adminId, targetUserId, action, reason, durationMs, expiresAt, relatedReportId, now }));
       database.notifications.unshift({
-        id: randomUUID(), userId: targetUserId, type: "moderation-ban", message: "Your BoardCall account has been suspended.",
+        id: randomUUID(), userId: targetUserId, type: "moderation-ban", message: "Your BoardCalls account has been suspended.",
         actorId: adminId, actor: publicStaff(actor), entityId: ban.id,
         data: { reason, duration: permanent ? "Permanent" : duration === "24h" ? "24 hours" : "7 days", expiresAt }, read: false, createdAt: now
       });
@@ -272,7 +272,7 @@ export class ModerationService {
 
   async unban(adminId, targetUserId, reason = "") {
     const now = this.now();
-    const normalizedReason = String(reason || "").trim().slice(0, 1_000) || "Suspension lifted by BoardCall moderation.";
+    const normalizedReason = String(reason || "").trim().slice(0, 1_000) || "Suspension lifted by BoardCalls moderation.";
     const result = await this.store.mutate(database => {
       ensure(database);
       expireBans(database, now);
@@ -288,7 +288,7 @@ export class ModerationService {
       target.updatedAt = now;
       database.moderationActions.push(actionRecord({ adminId, targetUserId, action: "UNBAN", reason: normalizedReason, metadata: { banId: ban.id }, now }));
       database.notifications.unshift({
-        id: randomUUID(), userId: targetUserId, type: "moderation-unban", message: "Your BoardCall suspension has been lifted.",
+        id: randomUUID(), userId: targetUserId, type: "moderation-unban", message: "Your BoardCalls suspension has been lifted.",
         actorId: adminId, actor: publicStaff(actor), entityId: ban.id, data: { reason: normalizedReason }, read: false, createdAt: now
       });
       return { targetId: targetUserId };

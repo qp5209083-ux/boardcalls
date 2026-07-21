@@ -22,7 +22,7 @@ try {
     if (!target.rows[0]) throw new Error("The intended owner account does not exist yet. Create it first, then rerun this command.");
     await client.query("UPDATE boardcall_users SET role = 'owner', updated_at = now() WHERE id = $1", [target.rows[0].id]);
     await client.query("COMMIT");
-    console.log("BoardCall owner role assigned.", { userId: target.rows[0].id });
+    console.log("BoardCalls owner role assigned.", { userId: target.rows[0].id });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;

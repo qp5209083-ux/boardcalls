@@ -1,6 +1,7 @@
 @import url("data:text/css,");
 
 :root {
+  --brand-logo-image: url("/assets/boardcalls-logo-light.jpg");
   --ink: #0c201a;
   --ink-2: #243b34;
   --muted: #687a74;
@@ -53,6 +54,7 @@
 :root[data-board-theme="high-contrast"], [data-preview-theme="high-contrast"] { --board-light:#fff; --board-dark:#171b1a; --board-border:#000; --board-coord-light:#000; --board-coord-dark:#fff; --board-selected:rgba(0,220,145,.68); --board-last:rgba(0,170,255,.45); --board-legal:rgba(0,0,0,.55); --board-premove:rgba(32,90,255,.62); --board-check:rgba(255,0,30,.68); }
 
 :root[data-theme="dark"] {
+  --brand-logo-image: url("/assets/boardcalls-logo-dark.jpg");
   --ink: #eef8f4;
   --ink-2: #d5e8e0;
   --muted: #9db5ac;
@@ -157,7 +159,11 @@ p { line-height: 1.6; }
 
 /* Brand */
 .brand { border: 0; display: inline-flex; align-items: center; gap: 11px; text-decoration: none; color: var(--ink); background: transparent; }
-.brand-mark { width: 39px; height: 39px; flex: 0 0 auto; display: block; object-fit: cover; border-radius: 25%; box-shadow: 0 5px 13px rgba(5, 49, 36, .14); }
+.brand-mark { width: 39px; height: 39px; position: relative; flex: 0 0 auto; display: block; overflow: hidden; border-radius: 25%; box-shadow: 0 5px 13px rgba(5, 49, 36, .14); }
+.theme-logo img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; }
+.theme-logo-dark { visibility: hidden; }
+:root[data-theme="dark"] .theme-logo-light { visibility: hidden; }
+:root[data-theme="dark"] .theme-logo-dark { visibility: visible; }
 .brand-name { font-size: 21px; font-weight: 800; letter-spacing: -.04em; }
 .brand-name i { color: var(--green); font-style: normal; }
 .brand.large .brand-mark { width: 48px; height: 48px; }
@@ -791,6 +797,14 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .challenge-waiting-modal h2 { overflow-wrap:anywhere; }
 .challenge-waiting-spinner { width:58px; height:58px; display:grid; place-items:center; border-radius:50%; color:var(--green-2); background:var(--green-3); animation:challenge-waiting-pulse 1.4s ease-in-out infinite; }
 @keyframes challenge-waiting-pulse { 50% { transform:scale(1.05); box-shadow:0 0 0 10px color-mix(in srgb,var(--green) 9%,transparent); } }
+.challenge-alert { position:fixed; z-index:90; top:max(14px,env(safe-area-inset-top,0px)); left:50%; width:min(calc(100% - 28px),720px); min-width:0; padding:13px 14px; display:flex; align-items:center; justify-content:space-between; gap:14px; translate:-50% 0; border:1px solid color-mix(in srgb,var(--green) 46%,var(--line)); border-radius:16px; color:var(--ink); background:var(--surface-elevated); box-shadow:0 18px 45px rgba(0,0,0,.22); }
+.challenge-alert-player { min-width:0; display:flex; align-items:center; gap:11px; }
+.challenge-alert-player > div { min-width:0; }
+.challenge-alert-player strong,.challenge-alert-player span { display:block; overflow-wrap:anywhere; }
+.challenge-alert-player span { margin-top:3px; color:var(--muted); font-size:11px; }
+.challenge-alert-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:7px; }
+.incoming-challenges { border-color:color-mix(in srgb,var(--green) 50%,var(--line)); }
+.challenge-card { background:var(--green-3); }
 .toast-region { position: fixed; z-index: 200; right: 22px; top: 22px; display: grid; gap: 9px; pointer-events: none; }
 .toast { min-width: 250px; max-width: 350px; padding: 13px 16px; display: flex; align-items: center; gap: 10px; border-radius: 12px; color: white; background: #102d24; box-shadow: 0 15px 40px rgba(0,0,0,.2); font-size: 12px; font-weight: 650; animation: toast-in .25s ease; }
 @keyframes toast-in { from { transform: translateY(-10px); opacity: 0; } }
@@ -1014,7 +1028,10 @@ html[dir="rtl"] .eval-wrap { direction: ltr; }
   .auth-page { grid-template-columns: 1fr; }
   .auth-visual { display: none; }
   .auth-side { min-height: 100vh; background: radial-gradient(circle at 100% 0%, var(--green-3), transparent 45%), white; }
-  .auth-card::before { content: ""; display: block; width: 62px; height: 62px; margin: 0 0 28px; border-radius: 18px; background: white url("/assets/boardcall-app-icon.svg") center/cover no-repeat; box-shadow: var(--shadow-sm); }
+  .auth-card::before { content: ""; display: block; width: 62px; height: 62px; margin: 0 0 28px; border-radius: 18px; background: var(--surface) var(--brand-logo-image) center/contain no-repeat; box-shadow: var(--shadow-sm); }
+  .challenge-alert { top:max(76px,calc(68px + env(safe-area-inset-top,0px))); align-items:stretch; flex-direction:column; }
+  .challenge-alert-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .challenge-alert-actions .btn { min-width:0; padding-inline:8px; }
   .app-shell { min-height: 100dvh; padding: 0 0 calc(78px + env(safe-area-inset-bottom, 0px)); }
   .sidebar { display: none; }
   .app-topbar { min-height: calc(68px + env(safe-area-inset-top, 0px)); padding-top: env(safe-area-inset-top, 0px); }

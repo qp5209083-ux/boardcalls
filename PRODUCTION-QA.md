@@ -1,8 +1,8 @@
-# BoardCall Production QA Audit
+# BoardCalls Production QA Audit
 
 **Audit date:** July 19, 2026
 
-This audit is intentionally limited to verified defects and regression checks. It does not redesign BoardCall or change the desktop Call Mode layout.
+This audit is intentionally limited to verified defects and regression checks. It does not redesign BoardCalls or change the desktop Call Mode layout.
 
 ## Verified defects fixed
 

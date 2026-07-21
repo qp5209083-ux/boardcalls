@@ -14,7 +14,7 @@ const [appSource, indexSource, stylesSource, serverSource, bootSource] = await P
   readFile(new URL("boot.js", root), "utf8")
 ]);
 
-test("every BoardCall password entry uses an accessible visibility control", () => {
+test("every BoardCalls password entry uses an accessible visibility control", () => {
   for (const id of [
     "signup-password",
     "login-password",
@@ -36,9 +36,9 @@ test("every BoardCall password entry uses an accessible visibility control", () 
 
 test("the HTML response contains an immediate branded shell and retry fallback", () => {
   assert.match(indexSource, /class="boot-shell"/);
-  assert.match(indexSource, /Loading BoardCall/);
+  assert.match(indexSource, /Loading BoardCalls/);
   assert.match(indexSource, /src="\/boot\.js"/);
-  assert.match(bootSource, /BoardCall is taking longer than expected to load\./);
+  assert.match(bootSource, /BoardCalls is taking longer than expected to load\./);
   assert.match(indexSource, /id="boot-retry"/);
   assert.match(appSource, /state\.view = "loadError"/);
   assert.match(appSource, /data-action="retry-app"/);
@@ -47,7 +47,7 @@ test("the HTML response contains an immediate branded shell and retry fallback",
 test("initial rendering waits only for the session and defers optional account data", () => {
   assert.match(appSource, /apiRequest\("\/api\/auth\/session", \{ timeoutMs: 12_000 \}\)/);
   assert.match(serverSource, /config: \{ privacyContactEmail, countries \}/);
-  assert.match(appSource, /render\(\);\s*void refreshOnlineCount\(\);\s*console\.info\("BoardCall performance\.", \{ event: "first-render"/);
+  assert.match(appSource, /render\(\);\s*void refreshOnlineCount\(\);\s*console\.info\("BoardCalls performance\.", \{ event: "first-render"/);
   assert.match(appSource, /void refreshAccountData\(\)/);
   assert.match(serverSource, /event: "session\.performance"/);
   assert.match(serverSource, /event: "server\.startup"/);
