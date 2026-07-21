@@ -62,7 +62,7 @@ async function request(app, path, { method = "GET", body, cookie } = {}) {
 }
 
 async function signup(app, email, username, password = "postgres-test-password") {
-  const created = await request(app, "/api/auth/signup", { method: "POST", body: { email, password } });
+  const created = await request(app, "/api/auth/signup", { method: "POST", body: { email, password, gender: "male" } });
   assert.equal(created.response.status, 201);
   const named = await request(app, "/api/profile/username", {
     method: "PUT", cookie: created.cookie, body: { username }
@@ -85,7 +85,7 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   const black = await signup(first, "pg-black@boardcall.test", "PgBlack");
 
   const duplicateEmail = await request(first, "/api/auth/signup", {
-    method: "POST", body: { email: " PG-WHITE@BOARDCALL.TEST ", password: "another-password" }
+    method: "POST", body: { email: " PG-WHITE@BOARDCALL.TEST ", password: "another-password", gender: "male" }
   });
   assert.equal(duplicateEmail.response.status, 409);
   const duplicateUsername = await request(first, "/api/profile/username", {
@@ -229,7 +229,7 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   ]);
   assert.deepEqual(counts.map(result => result.rows[0].count), [2, 1, 1, 0, 1, 1, 1]);
   const migrations = await harness.pool.query("SELECT version, name FROM boardcall_schema_migrations ORDER BY version");
-  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"], [3, "chat-moderation-repair"], [4, "shared-rate-limits"], [5, "player-country-and-starting-rating"]]);
+  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"], [3, "chat-moderation-repair"], [4, "shared-rate-limits"], [5, "player-country-and-starting-rating"], [6, "gender-and-player-preferences"]]);
   const firstLimit = await harness.store.consumeRateLimit({ scope: "auth:login", subjectHash: "fixture", windowMs: 60_000, now: 120_000 });
   const secondLimit = await harness.store.consumeRateLimit({ scope: "auth:login", subjectHash: "fixture", windowMs: 60_000, now: 120_001 });
   assert.deepEqual([firstLimit.count, secondLimit.count], [1, 2], "shared rate-limit increments must be atomic");
@@ -300,6 +300,6 @@ test("repair migration safely completes a ledger-marked partial chat schema", as
     ) AS account_status`);
   assert.deepEqual(repaired.rows[0], { conversations: true, bans: true, account_status: true });
   const migrations = await database.query("SELECT version FROM boardcall_schema_migrations ORDER BY version");
-  assert.deepEqual(migrations.rows.map(row => row.version), [1, 2, 3, 4, 5]);
+  assert.deepEqual(migrations.rows.map(row => row.version), [1, 2, 3, 4, 5, 6]);
   await store.close();
 });

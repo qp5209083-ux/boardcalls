@@ -33,7 +33,7 @@ async function request(app, path, { method = "GET", cookie = "", body } = {}) {
 async function createPlayer(app, email, username) {
   const signup = await request(app, "/api/auth/signup", {
     method: "POST",
-    body: { email, password: "BoardCall123!", acceptedTerms: true }
+    body: { email, password: "BoardCall123!", gender: "male", acceptedTerms: true }
   });
   const cookie = signup.response.headers.get("set-cookie").split(";")[0];
   const named = await request(app, "/api/profile/username", { method: "PUT", cookie, body: { username } });

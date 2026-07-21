@@ -33,7 +33,7 @@ async function request(app, path, { method = "GET", body, cookie } = {}) {
 }
 
 async function createPlayer(app, email, username) {
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email, password: "country-theme-password" } });
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email, password: "country-theme-password", gender: "male" } });
   await request(app, "/api/profile/username", { method: "PUT", cookie: signup.cookie, body: { username } });
   return signup.cookie;
 }
@@ -65,7 +65,7 @@ async function waitForCount(app, expected) {
   assert.fail(`online count did not reach ${expected}`);
 }
 
-test("country and theme are optional, validated, persistent, public-safe account fields", async t => {
+test("country, gender, appearance, language, and animation preferences are validated, persistent, and public-safe", async t => {
   const app = await startApp();
   t.after(() => app.close());
   const cookie = await createPlayer(app, "country@boardcall.test", "CountryPlayer");
@@ -73,7 +73,10 @@ test("country and theme are optional, validated, persistent, public-safe account
   const initial = await request(app, "/api/auth/session", { cookie });
   assert.equal(initial.payload.user.rating, 400);
   assert.equal(initial.payload.user.countryCode, null);
-  assert.equal(initial.payload.user.preferences.theme, "light");
+  assert.equal(initial.payload.user.gender, "male");
+  assert.equal(initial.payload.user.preferences.theme, "system");
+  assert.equal(initial.payload.user.preferences.language, "en");
+  assert.equal(initial.payload.user.preferences.pieceAnimation, "fast");
   assert.ok(initial.payload.config.countries.some(country => country.code === "BE"));
 
   const country = await request(app, "/api/account/country", { method: "PATCH", cookie, body: { countryCode: "be" } });
@@ -82,20 +85,38 @@ test("country and theme are optional, validated, persistent, public-safe account
   assert.equal(invalid.response.status, 400);
   assert.equal(invalid.payload.code, "INVALID_COUNTRY");
 
-  const themed = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: "dark" } });
-  assert.equal(themed.payload.user.preferences.theme, "dark");
+  const invalidGender = await request(app, "/api/account/gender", { method: "PATCH", cookie, body: { gender: "other" } });
+  assert.equal(invalidGender.response.status, 400);
+  assert.equal(invalidGender.payload.code, "INVALID_GENDER");
+  const gender = await request(app, "/api/account/gender", { method: "PATCH", cookie, body: { gender: "female" } });
+  assert.equal(gender.payload.user.gender, "female");
+
+  const themed = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: "midnight", language: "ar", pieceAnimation: "smooth" } });
+  assert.equal(themed.payload.user.preferences.theme, "midnight");
+  assert.equal(themed.payload.user.preferences.language, "ar");
+  assert.equal(themed.payload.user.preferences.pieceAnimation, "smooth");
+  const invalidPreferences = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: "neon", language: "xx", pieceAnimation: "slow" } });
+  assert.equal(invalidPreferences.response.status, 400);
+  assert.equal(invalidPreferences.payload.code, "INVALID_THEME");
   const profile = await request(app, "/api/public-profiles/CountryPlayer", { cookie });
   assert.equal(profile.payload.profile.countryCode, "BE");
   assert.equal(Object.hasOwn(profile.payload.profile, "email"), false);
+  assert.equal(Object.hasOwn(profile.payload.profile, "gender"), false);
 
   const stored = JSON.parse(await readFile(join(app.dataDir, "boardcall-accounts.json"), "utf8"));
   assert.equal(stored.users[0].countryCode, "BE");
-  assert.equal(stored.users[0].preferences.theme, "dark");
+  assert.equal(stored.users[0].gender, "female");
+  assert.equal(stored.users[0].preferences.theme, "midnight");
+  assert.equal(stored.users[0].preferences.language, "ar");
+  assert.equal(stored.users[0].preferences.pieceAnimation, "smooth");
   assert.doesNotMatch(JSON.stringify(stored.users[0]), /ipAddress|latitude|longitude|preciseLocation/i);
 
   const migration = await readFile(new URL("../migrations/005_player_country_and_starting_rating.sql", import.meta.url), "utf8");
   assert.match(migration, /ALTER COLUMN rating SET DEFAULT 400/);
   assert.doesNotMatch(migration, /UPDATE\s+boardcall_users[\s\S]*rating/i);
+  const preferenceMigration = await readFile(new URL("../migrations/006_gender_and_player_preferences.sql", import.meta.url), "utf8");
+  assert.match(preferenceMigration, /ADD COLUMN IF NOT EXISTS gender TEXT/);
+  assert.match(preferenceMigration, /gender IN \('male', 'female'\)/);
 });
 
 test("public presence counts unique authenticated accounts across multiple sockets", async t => {

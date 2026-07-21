@@ -86,8 +86,8 @@ test("Call Mode includes mobile playback recovery and glare-safe cross-device ne
   assert.match(app, /Tap to enable call audio/g);
   assert.match(app, /Tap to resume video/g);
   assert.match(app, /remote-call-audio[^>]*autoplay playsinline webkit-playsinline/);
-  assert.match(app, /remoteAudio\.muted = false/);
-  assert.match(app, /remoteAudio\.volume = 1/);
+  assert.match(app, /remoteAudio\.muted = state\.call\.deafened/);
+  assert.match(app, /remoteAudio\.volume = state\.call\.deafened \? 0 : 1/);
   assert.match(app, /Microphone access is required for voice chat\./);
   assert.match(app, /Camera access was denied\. Audio call will continue\./);
   assert.match(app, /state\.call\.remoteCameraSignaled = Boolean\(message\.camera\)/);

@@ -19,6 +19,7 @@ import {
   boardDrawingOverlayHTML,
   toggleBoardDrawing
 } from "./board-drawing.js";
+import { detectPreferredLocale, directionForLocale, languageOptions, normalizeLocale, translate } from "./i18n.js";
 
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
@@ -27,16 +28,21 @@ const nativeConfig = window.__BOARDCALL_NATIVE_CONFIG__ || {};
 const apiOrigin = typeof nativeConfig.apiOrigin === "string" ? nativeConfig.apiOrigin.replace(/\/$/, "") : "";
 const publicOrigin = typeof nativeConfig.publicOrigin === "string" ? nativeConfig.publicOrigin.replace(/\/$/, "") : window.location.origin;
 const STARTING_RATING = 400;
-const THEME_MODES = new Set(["light", "dark", "system"]);
+const THEME_MODES = new Set(["system", "light", "dark", "midnight"]);
+const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
+const SAFE_PREMOVE_QUEUE_CAP = 4096;
 const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
-const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "light";
+const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "system";
+const initialLanguage = (() => {
+  try { return normalizeLocale(localStorage.getItem("boardcall:language") || detectPreferredLocale()); } catch { return detectPreferredLocale(); }
+})();
 const initialSoundEnabled = (() => {
   try { return localStorage.getItem("boardcall:sounds") !== "off"; } catch { return true; }
 })();
 
 const state = {
   view: "welcome",
-  user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, maxPremoves: 5, theme: initialThemeMode } },
+  user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, language: initialLanguage, pieceAnimation: "fast" } },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
   playerColor: "w",
@@ -65,6 +71,8 @@ const state = {
   ],
   call: {
     mic: false,
+    deafened: false,
+    micBeforeDeafen: false,
     camera: false,
     cameraStatus: "off",
     remoteCamera: false,
@@ -243,6 +251,8 @@ const iconPaths = {
   heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8z"/>',
   star: '<path d="m12 2 3 6 7 .9-5 4.9 1.3 7-6.3-3.3-6.3 3.3 1.3-7-5-4.9L9 8z"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/>',
+  headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><path d="M4 14h3v7H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2zM20 14h-3v7h2a2 2 0 0 0 2-2v-3a2 2 0 0 0-1-2z"/>',
+  headphonesOff: '<path d="m2 2 20 20M4.8 8.8A8 8 0 0 1 20 12v2M4 14h3v7H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 1-2zM17 17v4h2a2 2 0 0 0 2-2v-3"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="m3 3 18 18"/><path d="M10.6 5.2A11.4 11.4 0 0 1 12 5c6.5 0 10 7 10 7a16.8 16.8 0 0 1-2.1 3.1M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a10.8 10.8 0 0 0 4.2-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   logOut: '<path d="M10 17l5-5-5-5M15 12H3"/><path d="M15 3h5a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-5"/>',
@@ -313,17 +323,36 @@ function countryFlag(code) {
   return `<span class="country-flag" role="img" aria-label="${escapeHTML(name)}" title="${escapeHTML(name)}">${flag}</span>`;
 }
 
+function t(key, fallback = key) {
+  return translate(state.user.preferences?.language || initialLanguage, key, fallback);
+}
+
 function applyThemePreference(inputMode, { persist = true } = {}) {
-  const mode = THEME_MODES.has(inputMode) ? inputMode : "light";
-  const resolved = mode === "dark" || (mode === "system" && themeMedia?.matches) ? "dark" : "light";
+  const mode = THEME_MODES.has(inputMode) ? inputMode : "system";
+  const resolved = mode === "midnight" ? "midnight" : mode === "dark" || (mode === "system" && themeMedia?.matches) ? "dark" : "light";
   document.documentElement.dataset.themeMode = mode;
-  document.documentElement.dataset.theme = resolved;
-  document.documentElement.style.colorScheme = resolved;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "dark" ? "#081b16" : "#0b211a");
+  document.documentElement.dataset.theme = resolved === "midnight" ? "dark" : resolved;
+  document.documentElement.dataset.themeVariant = resolved;
+  document.documentElement.style.colorScheme = resolved === "light" ? "light" : "dark";
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "midnight" ? "#030806" : resolved === "dark" ? "#081b16" : "#f7faf8");
   if (persist) {
     try { localStorage.setItem("boardcall:theme", mode); } catch {}
   }
   window.dispatchEvent(new CustomEvent("boardcall:theme", { detail: { mode, resolved } }));
+}
+
+function applyLanguagePreference(inputLocale, { persist = true } = {}) {
+  const locale = normalizeLocale(inputLocale);
+  document.documentElement.lang = locale;
+  document.documentElement.dir = directionForLocale(locale);
+  if (persist) {
+    try { localStorage.setItem("boardcall:language", locale); } catch {}
+  }
+}
+
+function applyPieceAnimationPreference(inputMode) {
+  const mode = PIECE_ANIMATIONS.has(inputMode) ? inputMode : "fast";
+  document.documentElement.dataset.pieceAnimation = mode;
 }
 
 function avatar(name, extra = "", source = undefined) {
@@ -547,12 +576,15 @@ async function refreshAccountData({ rerender = true } = {}) {
 function applyUser(user) {
   if (!user) return;
   const theme = THEME_MODES.has(user.preferences?.theme) ? user.preferences.theme : "light";
+  const language = normalizeLocale(user.preferences?.language || initialLanguage);
+  const pieceAnimation = PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast";
   state.user = {
     id: user.id,
     username: user.username || "Player",
     email: user.email || "",
     avatar: user.avatar || null,
     countryCode: normalizedCountryCode(user.countryCode),
+    gender: ["male", "female"].includes(user.gender) ? user.gender : null,
     rating: safeRating(user.rating),
     wins: Number(user.wins) || 0,
     losses: Number(user.losses) || 0,
@@ -560,9 +592,11 @@ function applyUser(user) {
     accountStatus: ["suspended", "permanently_banned"].includes(user.accountStatus) ? user.accountStatus : "active",
     suspension: user.suspension || null,
     createdAt: Number(user.createdAt) || null,
-    preferences: { premove: user.preferences?.premove !== false, maxPremoves: 5, theme }
+    preferences: { premove: user.preferences?.premove !== false, theme, language, pieceAnimation }
   };
   applyThemePreference(theme);
+  applyLanguagePreference(language);
+  applyPieceAnimationPreference(pieceAnimation);
 }
 
 function authFeedback() {
@@ -693,8 +727,8 @@ function welcomeView() {
       <h2>Your move. Your way to connect.</h2>
       <p class="lead">Find a worthy opponent, choose how you want to communicate, and make every move count.</p>
       <div class="auth-actions">
-        <button class="btn btn-primary wide" data-view="signup">Create free account ${icon("arrow",18)}</button>
-        <button class="btn btn-light wide" data-view="login">I already have an account</button>
+        <button class="btn btn-primary wide" data-view="signup">${t("auth.createAccount")} ${icon("arrow",18)}</button>
+        <button class="btn btn-light wide" data-view="login">${t("auth.login")}</button>
       </div>
       <div class="auth-separator">Live BoardCall presence</div>
       <div class="live-player-count" aria-live="polite"><span class="status ${Number(state.onlinePlayers) > 0 ? "online" : ""}"></span><strong>${onlineLabel}</strong><small>Unique signed-in accounts with an active realtime connection</small></div>
@@ -709,11 +743,12 @@ function signupView() {
     <form class="auth-card stack" id="signup-form">
       ${authFeedback()}
       <div><div class="eyebrow">Start playing</div><h2>Create your account</h2><p class="lead">Just your email—no social login, no distractions.</p></div>
-      <div class="field"><label for="signup-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
-      <div class="field"><label for="signup-password">Create password</label>${passwordInput({ id: "signup-password", autocomplete: "new-password", placeholder: "At least 8 characters", minlength: 8 })}<span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
+      <div class="field"><label for="signup-email">${t("auth.email")}</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
+      <div class="field"><label for="signup-password">${t("auth.password")}</label>${passwordInput({ id: "signup-password", autocomplete: "new-password", placeholder: "At least 8 characters", minlength: 8 })}<span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
+      <fieldset class="gender-choice"><legend>${t("auth.gender")}</legend><label><input type="radio" name="gender" value="male" required><span>${t("auth.male")}</span></label><label><input type="radio" name="gender" value="female" required><span>${t("auth.female")}</span></label></fieldset>
       <label class="check-row"><input name="terms" type="checkbox" aria-describedby="signup-agreement"><span id="signup-agreement" class="agreement-copy">I agree to the <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></span></label>
-      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Creating account…" : `Continue ${icon("arrow",18)}`}</button>
-      <p class="auth-foot">Already a member? <button class="link-button" type="button" data-view="login">Log in</button></p>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Creating account…" : `${t("auth.createAccount")} ${icon("arrow",18)}`}</button>
+      <p class="auth-foot">Already a member? <button class="link-button" type="button" data-view="login">${t("auth.login")}</button></p>
     </form>
   </section></main>`;
 }
@@ -813,10 +848,10 @@ function loginView() {
     <form class="auth-card stack" id="login-form">
       ${authFeedback()}
       <div><div class="eyebrow">Welcome back</div><h2>Ready for your next game?</h2><p class="lead">Log in with the email you used to create your account.</p></div>
-      <div class="field"><label for="login-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
-      <div class="field"><div class="row between"><label for="login-password">Password</label><button class="link-button" type="button" data-action="forgot">Forgot password?</button></div>${passwordInput({ id: "login-password", autocomplete: "current-password", placeholder: "Your password" })}</div>
+      <div class="field"><label for="login-email">${t("auth.email")}</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
+      <div class="field"><div class="row between"><label for="login-password">${t("auth.password")}</label><button class="link-button" type="button" data-action="forgot">Forgot password?</button></div>${passwordInput({ id: "login-password", autocomplete: "current-password", placeholder: "Your password" })}</div>
       <label class="check-row"><input name="remember" type="checkbox"> Remember me on this device</label>
-      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Logging in…" : `Log in ${icon("arrow",18)}`}</button>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Logging in…" : `${t("auth.login")} ${icon("arrow",18)}`}</button>
       <p class="auth-foot">New to BoardCall? <button class="link-button" type="button" data-view="signup">Create an account</button></p>
     </form>
   </section></main>`;
@@ -900,6 +935,9 @@ const navItems = [
   ["practice", "book", "Practice"], ["profile", "user", "Profile"], ["settings", "settings", "Settings"]
 ];
 
+const navTranslationKeys = { home: "nav.home", gameSetup: "nav.play", friends: "nav.friends", practice: "nav.practice", profile: "nav.profile", settings: "nav.settings" };
+function navLabel(view, fallback) { return navTranslationKeys[view] ? t(navTranslationKeys[view], fallback) : fallback; }
+
 function pageMeta() {
   const data = {
     home: [`Good afternoon, ${state.user.username}`, "Ready to make your next move?"], gameSetup: ["Find a game", "Choose your pace and how you connect"],
@@ -918,8 +956,9 @@ function activeNav(view) {
 
 function shell(content) {
   const [title, subtitle] = pageMeta();
-  const visibleNavItems = ["admin", "owner"].includes(state.user.role) ? [...navItems, ["admin", "shield", "Moderation"]] : navItems;
-  const mobileNavItems = navItems.filter(([view]) => ["home", "gameSetup", "friends", "profile"].includes(view));
+  const localizedNavItems = navItems.map(([view, iconName, label]) => [view, iconName, navLabel(view, label)]);
+  const visibleNavItems = ["admin", "owner"].includes(state.user.role) ? [...localizedNavItems, ["admin", "shield", "Moderation"]] : localizedNavItems;
+  const mobileNavItems = localizedNavItems.filter(([view]) => ["home", "gameSetup", "friends", "profile"].includes(view));
   const mobileMoreActive = ["practice", "settings", "admin"].includes(state.view) || state.modal === "mobile-menu";
   return `<div class="app-shell ${state.view === "game" ? "is-game-view" : ""}">
     <aside class="sidebar">
@@ -1251,6 +1290,19 @@ function cameraControlLabel() {
   }[state.call.cameraStatus] || "Camera Off";
 }
 
+function callControlsHTML({ mobile = false } = {}) {
+  const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
+  const cameraBusy = ["starting", "reconnecting"].includes(state.call.cameraStatus);
+  const size = mobile ? 17 : 18;
+  const label = (key, fallback) => typeof t === "function" ? t(key) : fallback;
+  return `<div class="call-controls ${mobile ? "mobile-call-controls" : ""}">
+    <button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled || state.call.deafened ? "disabled" : ""} aria-label="${state.call.mic ? label("call.micOn", "Mic On") : label("call.micMuted", "Mic Muted")}" aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",size)}<small>${state.call.mic ? label("call.micOn", "Mic On") : label("call.micMuted", "Mic Muted")}</small></button>
+    <button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled || cameraBusy ? "disabled" : ""} aria-label="${cameraControlLabel()}" aria-pressed="${state.call.camera}" aria-busy="${cameraBusy}">${icon(state.call.camera ? "video" : "videoOff",size)}<small>${state.call.camera ? label("call.cameraOn", "Camera On") : label("call.cameraOff", "Camera Off")}</small></button>
+    <button class="call-control ${state.call.deafened ? "deafened" : "active"}" data-action="toggle-deafen" ${controlsDisabled ? "disabled" : ""} aria-label="${state.call.deafened ? label("call.deafened", "Deafened") : label("call.deafen", "Deafen")}" aria-pressed="${state.call.deafened}">${icon(state.call.deafened ? "headphonesOff" : "headphones",size)}<small>${state.call.deafened ? label("call.deafened", "Deafened") : label("call.deafen", "Deafen")}</small></button>
+    <button class="call-more-control" data-action="open-call-menu" aria-label="Call options">${icon("more",size)}</button>
+  </div>`;
+}
+
 function callHTML() {
   const statusLabel = {
     idle: "Call unavailable",
@@ -1259,8 +1311,6 @@ function callHTML() {
     reconnecting: "Reconnecting…",
     unavailable: "Call unavailable"
   }[state.call.status] || "Call unavailable";
-  const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
-  const cameraBusy = ["starting", "reconnecting"].includes(state.call.cameraStatus);
   return `<div class="panel-body"><div class="call-view">
     <div class="call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for your opponent’s call</small>"}</div>
     <div class="video-tile remote ${state.call.remoteCamera ? "has-video" : ""}"><video id="remote-call-media" class="call-video-media" data-call-media="remote" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${profileAvatar(opponent().username,"dark",opponent().avatar)}</div><span class="video-label">${profileName(opponent().username)} · ${state.call.remoteCamera ? "camera on" : "camera off"}</span></div>
@@ -1268,7 +1318,7 @@ function callHTML() {
     ${state.call.needsPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to enable call audio</button>` : ""}
     ${state.call.needsVideoPlayback ? `<button class="btn btn-primary wide btn-sm" data-action="resume-call-media">Tap to resume video</button>` : ""}
     ${state.call.error ? `<div class="call-error" role="alert">${escapeHTML(state.call.error)}</div>` : ""}
-    ${state.call.endedByUser ? `<button class="btn btn-primary wide btn-sm" data-action="rejoin-call">Rejoin call</button>` : `<div class="call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",18)}<small>${state.call.mic ? "Mic On" : "Mic Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled || cameraBusy ? "disabled" : ""} aria-pressed="${state.call.camera}" aria-busy="${cameraBusy}">${icon(state.call.camera ? "video" : "videoOff",18)}<small>${cameraControlLabel()}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",18)}<small>Leave Call</small></button></div>`}
+    ${state.call.endedByUser ? `<button class="btn btn-primary wide btn-sm" data-action="rejoin-call">Rejoin call</button>` : callControlsHTML()}
     <div class="privacy-note">${icon("shield",16)} <span>Media is peer-to-peer and is not recorded or stored by BoardCall.</span></div>
   </div></div>`;
 }
@@ -1282,8 +1332,6 @@ function mobileCallStageHTML() {
     reconnecting: "Reconnecting…",
     unavailable: "Call unavailable"
   }[state.call.status] || "Call unavailable";
-  const controlsDisabled = !callRuntime.localStream || state.call.endedByUser;
-  const cameraBusy = ["starting", "reconnecting"].includes(state.call.cameraStatus);
   const remoteActive = Boolean(state.call.remoteCamera);
   const localActive = Boolean(state.call.camera);
   const videoActive = remoteActive || localActive;
@@ -1291,7 +1339,7 @@ function mobileCallStageHTML() {
   const localVideo = localActive ? `<div class="video-tile mobile-call-video you has-video"><video id="mobile-local-call-media" class="call-video-media" data-call-media="local" autoplay playsinline webkit-playsinline muted></video><div class="video-fallback">${avatar(state.user.username)}</div><span class="video-label">You</span></div>` : "";
   const callControls = state.call.endedByUser
     ? `<button class="btn btn-primary btn-sm mobile-call-rejoin" data-action="rejoin-call">Rejoin call</button>`
-    : `<div class="call-controls mobile-call-controls"><button class="call-control ${state.call.mic ? "active" : "off"}" data-action="toggle-mic" ${controlsDisabled ? "disabled" : ""} aria-pressed="${state.call.mic}">${icon(state.call.mic ? "mic" : "micOff",17)}<small>${state.call.mic ? "Mic On" : "Muted"}</small></button><button class="call-control ${state.call.camera ? "active" : "off"}" data-action="toggle-camera" ${controlsDisabled || cameraBusy ? "disabled" : ""} aria-pressed="${state.call.camera}" aria-busy="${cameraBusy}">${icon(state.call.camera ? "video" : "videoOff",17)}<small>${cameraControlLabel()}</small></button><button class="call-control leave" data-action="leave-call">${icon("x",17)}<small>Leave</small></button></div>`;
+    : callControlsHTML({ mobile: true });
   return `<section class="mobile-call-stage ${videoActive ? "video-active" : "audio-only"} ${localActive && !remoteActive ? "local-only" : ""}" aria-label="Call status and controls">
     <div class="mobile-call-bar"><div class="call-status mobile-call-status ${state.call.status}"><span class="call-status-dot"></span><strong>${statusLabel}</strong>${state.call.peerPresent ? "" : "<small>Waiting for opponent</small>"}</div>${callControls}</div>
     ${videoActive ? `<div class="mobile-call-video-stage ${localActive && remoteActive ? "two-up" : "single"}">${remoteVideo}${localVideo}</div>` : ""}
@@ -1313,9 +1361,9 @@ function connectionIndicatorHTML() {
 }
 
 function gamePanelHTML() {
-  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} Moves</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} Coach hints are enabled. Review highlights appear after the game.</div>` : ""}</div></section>`;
+  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} ${t("game.moves")}</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} Coach hints are enabled. Review highlights appear after the game.</div>` : ""}</div></section>`;
   const commLabel = state.setup.mode === "call" ? "Call" : "Chat";
-  return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab ${state.gamePanel === "moves" ? "active" : ""}" data-game-panel="moves">${icon("clock",14)} Moves</button><button class="panel-tab ${state.gamePanel === "comm" ? "active" : ""}" data-game-panel="comm">${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${commLabel}</button></div>
+  return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab ${state.gamePanel === "moves" ? "active" : ""}" data-game-panel="moves">${icon("clock",14)} ${t("game.moves")}</button><button class="panel-tab ${state.gamePanel === "comm" ? "active" : ""}" data-game-panel="comm">${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${commLabel}</button></div>
     ${state.gamePanel === "moves" ? `<div class="panel-body">${moveHistoryHTML()}</div>` : (state.setup.mode === "call" ? callHTML() : chatHTML())}
   </section>`;
 }
@@ -1346,7 +1394,7 @@ function gameView() {
       ${playerRow(state.playerColor, false)}
     </aside>
     ${mobileCallStageHTML()}
-    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>Undo</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? "Draw offered" : "½ Offer draw"}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">Clear premoves (${state.premoves.length})</button>` : ""}${boardDrawingButtonsHTML()}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} Resign</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
+    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>Undo</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? "Draw offered" : `½ ${t("game.offerDraw")}`}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">Clear premoves (${state.premoves.length})</button>` : ""}${boardDrawingButtonsHTML()}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} ${t("game.resign")}</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
     ${gamePanelHTML()}${state.setup.type !== "practice" && state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay playsinline webkit-playsinline></audio>' : ""}
   </div>`);
 }
@@ -1387,7 +1435,7 @@ function renderGameLiveUpdate() {
   const draw = document.querySelector('[data-action="offer-draw"]');
   if (draw) {
     draw.disabled = state.drawOfferPending;
-    draw.textContent = state.drawOfferPending ? "Draw offered" : "½ Offer draw";
+    draw.textContent = state.drawOfferPending ? "Draw offered" : `½ ${t("game.offerDraw")}`;
   }
   syncBoardDrawingControls();
   syncCallMediaElements();
@@ -1841,12 +1889,12 @@ function rematchSettingsHTML(request = state.rematchRequest) {
 function onlineResultActionsHTML() {
   const request = state.rematchRequest;
   if (request?.direction === "outgoing" || request?.status === "sending") {
-    return `<div class="rematch-pending"><strong>Rematch request sent</strong><p>Waiting for ${identityLabel(request.player?.username || opponent().username, request.player?.role || opponent().role)} to respond.</p>${rematchSettingsHTML(request)}</div><div class="row"><button class="btn btn-light grow" data-action="cancel-rematch" ${request.id ? "" : "disabled"}>Cancel request</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>`;
+    return `<div class="rematch-pending"><strong>Rematch request sent</strong><p>Waiting for ${identityLabel(request.player?.username || opponent().username, request.player?.role || opponent().role)} to respond.</p>${rematchSettingsHTML(request)}</div><div class="row"><button class="btn btn-light grow" data-action="cancel-rematch" ${request.id ? "" : "disabled"}>Cancel request</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} ${t("game.review")}</button></div>`;
   }
   if (request?.direction === "incoming") {
-    return `<div class="rematch-pending incoming"><strong>${identityLabel(request.player?.username || opponent().username, request.player?.role || opponent().role)} wants a rematch</strong>${rematchSettingsHTML(request)}</div><div class="row"><button class="btn btn-primary grow" data-action="open-rematch-request">Respond</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>`;
+    return `<div class="rematch-pending incoming"><strong>${identityLabel(request.player?.username || opponent().username, request.player?.role || opponent().role)} wants a rematch</strong>${rematchSettingsHTML(request)}</div><div class="row"><button class="btn btn-primary grow" data-action="open-rematch-request">Respond</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} ${t("game.review")}</button></div>`;
   }
-  return `<div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div>`;
+  return `<div class="row"><button class="btn btn-primary grow" data-action="rematch">${icon("rotate",16)} Rematch</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} ${t("game.review")}</button></div>`;
 }
 
 function resultOverlay() {
@@ -1858,7 +1906,7 @@ function resultOverlay() {
   return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${identityLabel(winner.username, winner.role)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${identityLabel(opponent().username, opponent().role)}'s profile</button>`}</div><div class="result-body stack">
     ${practice ? `<div class="rating-change"><div><small class="muted">Practice game</small><strong>${escapeHTML(state.practice.bot?.name || "Bot")}</strong></div><span class="badge">No rating change</span></div>` : state.setup.rated === false ? `<div class="rating-change"><div><small class="muted">Casual game</small><strong>No rating impact</strong></div><span class="badge">±0</span></div>` : ratedResultHTML()}
     <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
-    ${practice ? `<div class="row"><button class="btn btn-primary grow" data-action="practice-rematch">${icon("rotate",16)} Rematch Bot</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} Review Game</button></div><div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `${onlineResultActionsHTML()}<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
+    ${practice ? `<div class="row"><button class="btn btn-primary grow" data-action="practice-rematch">${icon("rotate",16)} Rematch Bot</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} ${t("game.review")}</button></div><div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `${onlineResultActionsHTML()}<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
   </div></section></div>`;
 }
 
@@ -1993,7 +2041,7 @@ function publicProfileView() {
 }
 
 const settingsSections = [
-  ["Account","user"],["Appearance","sparkles"],["Gameplay","play"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
+  ["Account","user"],["Appearance","sparkles"],["Language","globe"],["Gameplay","play"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
 ];
 
 function suspensionView() {
@@ -2029,6 +2077,10 @@ function adminView() {
   return shell(`<div class="admin-layout"><section class="card card-pad admin-users"><div class="section-head"><div><div class="eyebrow">Owner controls</div><h2>User management</h2><p class="muted">Every action is checked server-side and added to the audit log.</p></div><span class="badge">${state.admin.users.length} users</span></div><form id="admin-search-form" class="search-box"><span>${icon("search",18)}</span><input name="query" value="${escapeHTML(state.admin.query)}" placeholder="Search username or email"><button class="btn btn-primary btn-sm">Search</button></form><div class="admin-user-list">${users}</div></section><aside class="stack"><section class="card card-pad"><div class="section-head"><div><h2>Reports</h2><p class="muted">Private evidence visible only to staff</p></div><span class="badge">${state.admin.reports.filter(report => report.status === "open").length} open</span></div><div class="moderation-report-list">${reports}</div></section><section class="card card-pad"><h2>Immutable audit history</h2><div class="audit-list">${history}</div></section></aside></div>`);
 }
 
+function genderSettingsHTML() {
+  return `<div class="setting-row"><div><h4>${t("auth.gender")}</h4><p>Private account information. It is not shown on public profiles.</p></div><select id="gender-setting" aria-label="${t("auth.gender")}"><option value="male" ${state.user.gender === "male" ? "selected" : ""}>${t("auth.male")}</option><option value="female" ${state.user.gender === "female" ? "selected" : ""}>${t("auth.female")}</option></select></div>`;
+}
+
 function settingsContent() {
   if (state.settingsTab === "Account") {
     const staffTools = ["admin", "owner"].includes(state.user.role) ? `<div class="setting-row"><div><h4>Moderation dashboard</h4><p>Review reports, warnings, suspensions, and audit history.</p></div><button class="btn btn-primary btn-sm" data-view="admin">Open dashboard</button></div>` : "";
@@ -2037,9 +2089,14 @@ function settingsContent() {
   }
   if (state.settingsTab === "Appearance") {
     const selectedTheme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "light";
-    return `<h2>Appearance</h2><p class="muted">Choose how BoardCall looks on this account and device.</p><div class="setting-row"><div><h4>Theme</h4><p>System follows your device's light or dark appearance.</p></div><select id="theme-setting" aria-label="BoardCall theme"><option value="light" ${selectedTheme === "light" ? "selected" : ""}>Light</option><option value="dark" ${selectedTheme === "dark" ? "selected" : ""}>Dark</option><option value="system" ${selectedTheme === "system" ? "selected" : ""}>System</option></select></div><div class="theme-preview" aria-hidden="true"><span></span><div><i></i><i></i><i></i></div></div>`;
+    const selectedAnimation = PIECE_ANIMATIONS.has(state.user.preferences?.pieceAnimation) ? state.user.preferences.pieceAnimation : "fast";
+    return `<h2>${t("settings.appearance")}</h2><p class="muted">Choose how BoardCall looks and moves on this account and device.</p><div class="setting-row"><div><h4>Theme</h4><p>System follows your device immediately. Midnight uses an AMOLED-friendly near-black palette.</p></div><select id="theme-setting" aria-label="BoardCall theme"><option value="system" ${selectedTheme === "system" ? "selected" : ""}>${t("theme.system")}</option><option value="light" ${selectedTheme === "light" ? "selected" : ""}>${t("theme.light")}</option><option value="dark" ${selectedTheme === "dark" ? "selected" : ""}>${t("theme.dark")}</option><option value="midnight" ${selectedTheme === "midnight" ? "selected" : ""}>${t("theme.midnight")}</option></select></div><div class="setting-row"><div><h4>${t("animation.label")}</h4><p>Animation never delays game state or network synchronization. Reduced-motion preferences are always respected.</p></div><select id="piece-animation-setting" aria-label="${t("animation.label")}"><option value="off" ${selectedAnimation === "off" ? "selected" : ""}>${t("animation.off")}</option><option value="fast" ${selectedAnimation === "fast" ? "selected" : ""}>${t("animation.fast")}</option><option value="smooth" ${selectedAnimation === "smooth" ? "selected" : ""}>${t("animation.smooth")}</option></select></div><div class="theme-preview" aria-hidden="true"><span></span><div><i></i><i></i><i></i></div></div>`;
   }
-  if (state.settingsTab === "Gameplay") return `<h2>Gameplay</h2><p class="muted">Control how the board behaves during live games.</p><div class="setting-row"><div><h4>Premove</h4><p>Queue moves while your opponent is thinking. Up to 5 premoves can be queued.</p></div><label class="toggle"><input id="premove-setting" type="checkbox" ${state.user.preferences?.premove !== false ? "checked" : ""}><span></span></label></div><div class="setting-row"><div><h4>Maximum premove queue</h4><p>Premoves execute one at a time after each opponent move and are revalidated by the server.</p></div><strong>5</strong></div>`;
+  if (state.settingsTab === "Language") {
+    const selectedLanguage = normalizeLocale(state.user.preferences?.language || initialLanguage);
+    return `<h2>${t("settings.language")}</h2><p class="muted">Core BoardCall controls update immediately. Missing advanced text safely falls back to English.</p><div class="setting-row"><div><h4>${t("settings.language")}</h4><p>Arabic, Persian, and Urdu automatically use right-to-left layout without flipping the board.</p></div><select id="language-setting" aria-label="${t("settings.language")}">${languageOptions.map(option => `<option value="${option.code}" ${selectedLanguage === option.code ? "selected" : ""}>${escapeHTML(option.name)}</option>`).join("")}</select></div>`;
+  }
+  if (state.settingsTab === "Gameplay") return `<h2>${t("settings.gameplay")}</h2><p class="muted">Control how the board behaves during live games.</p><div class="setting-row"><div><h4>Premove</h4><p>Queue a long sequence while your opponent is thinking. Each move executes only on your next legal turn and is revalidated by the server.</p></div><label class="toggle"><input id="premove-setting" type="checkbox" ${state.user.preferences?.premove !== false ? "checked" : ""}><span></span></label></div>`;
   if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
   if (state.settingsTab === "Audio & camera") return `<h2>Audio & camera</h2><p class="muted">Set defaults for games and Call Mode. Camera always starts off.</p><div class="setting-row"><div><h4>Chess move sounds</h4><p>Move, capture, check, checkmate, start, and end cues.</p></div><button class="btn btn-light btn-sm" data-action="toggle-sounds" aria-pressed="${state.soundsEnabled}">${state.soundsEnabled ? "Turn off" : "Turn on"}</button></div><div class="setting-row"><div><h4>Microphone</h4><p>Default system microphone</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>External microphone</option></select></div><div class="setting-row"><div><h4>Speaker</h4><p>Where call audio is played</p></div><select style="width:210px;min-height:40px"><option>System default</option><option>Headphones</option></select></div><div class="setting-row"><div><h4>Join with microphone on</h4><p>You can mute at any point during a game.</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>Camera on by default</h4><p>For your privacy, this setting is always off.</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} Test devices</button>`;
   if (state.settingsTab === "Privacy") return `<h2>Privacy</h2><p class="muted">Control who can contact you and view your activity.</p>${[["Show online status","Friends can see when you're available",true],["Allow friend requests","Players can add you by username",true],["Show match history","Other players can see your recent games",true],["Messages from non-friends","Allow post-game messages from opponents",false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}<div class="setting-row"><div><h4>Privacy Policy</h4><p>See how BoardCall collects, uses, and protects your information.</p></div><a class="btn btn-light btn-sm" href="/privacy-policy" data-route="privacyPolicy">View policy</a></div>`;
@@ -2047,7 +2104,11 @@ function settingsContent() {
 }
 
 function settingsView() {
-  return shell(`<div class="settings-layout"><nav class="card settings-menu">${settingsSections.map(([label,ico])=>`<button class="${state.settingsTab===label?"active":""}" data-settings-tab="${label}">${icon(ico,16)}${label}</button>`).join("")}</nav><section class="card settings-section">${settingsContent()}</section></div>`);
+  const content = settingsContent();
+  const decoratedContent = state.settingsTab === "Account"
+    ? content.replace('</p><div class="setting-row">', `</p>${genderSettingsHTML()}<div class="setting-row">`)
+    : content;
+  return shell(`<div class="settings-layout"><nav class="card settings-menu">${settingsSections.map(([label,ico])=>`<button class="${state.settingsTab===label?"active":""}" data-settings-tab="${label}">${icon(ico,16)}${label === "Appearance" ? t("settings.appearance") : label === "Language" ? t("settings.language") : label === "Gameplay" ? t("settings.gameplay") : label}</button>`).join("")}</nav><section class="card settings-section">${decoratedContent}</section></div>`);
 }
 
 function modalView() {
@@ -2101,6 +2162,9 @@ function modalView() {
     if (state.passwordChangeStep === "current") return `<div class="modal-backdrop"><form class="modal stack" id="password-change-current-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Confirm your current password</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">After confirmation, BoardCall will email a 4-digit code to ${escapeHTML(state.user.email)}.</p><div class="field"><label for="password-change-current">Current password</label>${passwordInput({ id: "password-change-current", name: "currentPassword", autocomplete: "current-password" })}</div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Send code</button></div></form></div>`;
     const changeCooldown = cooldownSeconds("passwordChangeCooldownUntil");
     return `<div class="modal-backdrop"><form class="modal stack" id="password-change-code-form"><div class="row between"><div><div class="eyebrow">Secure account change</div><h2>Enter your 4-digit code</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">We sent a password change code to ${escapeHTML(state.user.email)}. It expires in 10 minutes.</p><div class="field"><label for="password-change-code">Password change code</label><input id="password-change-code" class="code-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" placeholder="0000" required></div><button class="btn btn-primary wide" type="submit">Continue</button><div class="recovery-actions"><span>Didn’t receive it?</span><button class="link-button" type="button" data-action="resend-password-change-code" ${changeCooldown ? "disabled" : ""}>${changeCooldown ? `Resend in ${changeCooldown}s` : "Resend Code"}</button></div></form></div>`;
+  }
+  if (state.modal === "call-menu") {
+    return `<div class="modal-backdrop"><section class="modal call-options-modal" role="dialog" aria-modal="true" aria-labelledby="call-options-title"><div class="row between"><div><div class="eyebrow">Call Mode</div><h2 id="call-options-title">Call options</h2></div><button class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="Close call options">${icon("x",18)}</button></div><p class="muted">Leaving disconnects audio and video but does not resign the chess game.</p><button class="btn btn-danger wide" data-action="leave-call">${icon("logOut",16)} ${t("call.leave")}</button></section></div>`;
   }
   if (state.modal === "draw-response") {
     return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>Draw offered</h2></div><p class="muted">${escapeHTML(opponent().username)} offered a draw. You can accept it or keep playing.</p><div class="modal-actions"><button class="btn btn-light" data-action="decline-draw">Keep playing</button><button class="btn btn-primary" data-action="accept-draw">Accept draw</button></div></section></div>`;
@@ -2582,8 +2646,9 @@ function syncCallMediaElements() {
   if (!remoteAudio || !callRuntime.remoteStream?.getAudioTracks().some(track => track.readyState === "live")) return;
   if (remoteAudio.srcObject !== callRuntime.remoteStream) remoteAudio.srcObject = callRuntime.remoteStream;
   remoteAudio.autoplay = true;
-  remoteAudio.muted = false;
-  remoteAudio.volume = 1;
+  remoteAudio.muted = state.call.deafened;
+  remoteAudio.volume = state.call.deafened ? 0 : 1;
+  if (state.call.deafened) return;
   if (!callRuntime.playbackAttempt) {
     let playback;
     try { playback = remoteAudio.play(); } catch (error) { playback = Promise.reject(error); }
@@ -2920,6 +2985,8 @@ function cleanupCall({ notify = false, endedByUser = false, rerender = true } = 
   callRuntime.playbackAttempt = null;
   callRuntime.videoPlaybackAttempt = null;
   state.call.mic = false;
+  state.call.deafened = false;
+  state.call.micBeforeDeafen = false;
   state.call.camera = false;
   state.call.cameraStatus = "off";
   state.call.remoteCamera = false;
@@ -2934,6 +3001,7 @@ function cleanupCall({ notify = false, endedByUser = false, rerender = true } = 
 }
 
 async function toggleMicrophone() {
+  if (state.call.deafened) return;
   const track = callRuntime.localStream?.getAudioTracks()?.[0];
   if (!track) {
     await initializeCall(callRuntime.rtcConfig);
@@ -2941,6 +3009,23 @@ async function toggleMicrophone() {
   }
   track.enabled = !track.enabled;
   state.call.mic = track.enabled;
+  sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
+  render();
+}
+
+function toggleDeafen() {
+  const track = callRuntime.localStream?.getAudioTracks()?.[0];
+  if (!track || state.call.endedByUser) return;
+  if (!state.call.deafened) {
+    state.call.micBeforeDeafen = Boolean(track.enabled);
+    state.call.deafened = true;
+    track.enabled = false;
+    state.call.mic = false;
+  } else {
+    state.call.deafened = false;
+    track.enabled = Boolean(state.call.micBeforeDeafen);
+    state.call.mic = track.enabled;
+  }
   sendRealtime({ type: "call-state", mic: state.call.mic, camera: state.call.camera });
   render();
 }
@@ -3496,10 +3581,9 @@ function queuePremove(move) {
     toast("Premove is disabled in Settings.");
     return;
   }
-  if (state.premoves.length >= 5) {
-    toast("You can queue up to 5 premoves.");
-    return;
-  }
+  // A high silent safety ceiling prevents hostile memory exhaustion without imposing
+  // a normal gameplay limit. Queued moves remain lightweight and private.
+  if (state.premoves.length >= SAFE_PREMOVE_QUEUE_CAP) return;
   state.premoves.push({ from: { ...move.from }, to: { ...move.to }, promotion: move.promotion || null });
   state.premoveSelection = null;
   state.premoveLegal = [];
@@ -4117,7 +4201,9 @@ app.addEventListener("click", async event => {
   }
   if (action === "toggle-mic") { await toggleMicrophone(); return; }
   if (action === "toggle-camera") { await toggleCamera(); return; }
-  if (action === "leave-call") { cleanupCall({ notify: true, endedByUser: true }); return; }
+  if (action === "toggle-deafen") { toggleDeafen(); return; }
+  if (action === "open-call-menu") { state.modal = "call-menu"; render(); return; }
+  if (action === "leave-call") { state.modal = null; cleanupCall({ notify: true, endedByUser: true }); return; }
   if (action === "rejoin-call") {
     state.call.endedByUser = false;
     state.call.error = "";
@@ -4360,7 +4446,10 @@ app.addEventListener("click", async event => {
     state.opponent = null;
     state.passwordResetProof = "";
     state.passwordChangeProof = "";
-    state.user = { id: null, username: "Player", email: "", avatar: null, countryCode: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, maxPremoves: 5, theme: initialThemeMode } };
+    state.user = { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, language: initialLanguage, pieceAnimation: "fast" } };
+    applyThemePreference(initialThemeMode);
+    applyLanguagePreference(initialLanguage);
+    applyPieceAnimationPreference("fast");
     applyFriends({ friends: [], onlineCount: 0 });
     applyConversations({ conversations: [], unreadCount: 0 });
     state.activeConversation = null;
@@ -4456,13 +4545,15 @@ app.addEventListener("submit", async event => {
   if (form.id === "signup-form") {
     const email = String(data.get("email") || "").trim();
     const password = String(data.get("password") || "");
+    const gender = String(data.get("gender") || "");
     if (data.get("terms") !== "on") { state.authError = "You must agree to the Terms of Play and Privacy Policy to continue."; render(); return; }
     if (password.length < 8) { state.authError = "Password must be at least 8 characters."; render(); return; }
+    if (!["male", "female"].includes(gender)) { state.authError = "Choose Male or Female."; render(); return; }
     state.authBusy = true;
     state.authError = "";
     render();
     try {
-      const result = await apiRequest("/api/auth/signup", { method: "POST", body: { email, password } });
+      const result = await apiRequest("/api/auth/signup", { method: "POST", body: { email, password, gender, language: normalizeLocale(state.user.preferences?.language || initialLanguage) } });
       applyUser(result.user);
       state.usernameDraft = "";
       state.view = "username";
@@ -4665,6 +4756,20 @@ async function prepareAvatar(file) {
 }
 
 app.addEventListener("change", async event => {
+  if (event.target.id === "gender-setting") {
+    const previous = state.user.gender;
+    try {
+      const result = await apiRequest("/api/account/gender", { method: "PATCH", body: { gender: event.target.value } });
+      applyUser(result.user);
+      render();
+      toast("Gender updated privately");
+    } catch (error) {
+      state.user.gender = previous;
+      event.target.value = previous || "male";
+      toast(error.message);
+    }
+    return;
+  }
   if (event.target.id === "country-setting") {
     const previous = state.user.countryCode;
     const next = normalizedCountryCode(event.target.value);
@@ -4693,6 +4798,43 @@ app.addEventListener("change", async event => {
     } catch (error) {
       state.user.preferences.theme = previous;
       applyThemePreference(previous);
+      render();
+      toast(error.message);
+    }
+    return;
+  }
+  if (event.target.id === "language-setting") {
+    const previous = normalizeLocale(state.user.preferences?.language || initialLanguage);
+    const next = normalizeLocale(event.target.value);
+    state.user.preferences.language = next;
+    applyLanguagePreference(next);
+    render();
+    try {
+      const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { language: next } });
+      applyUser(result.user);
+      render();
+      toast(languageOptions.find(option => option.code === next)?.name || "Language updated");
+    } catch (error) {
+      state.user.preferences.language = previous;
+      applyLanguagePreference(previous);
+      render();
+      toast(error.message);
+    }
+    return;
+  }
+  if (event.target.id === "piece-animation-setting") {
+    const previous = state.user.preferences?.pieceAnimation || "fast";
+    const next = PIECE_ANIMATIONS.has(event.target.value) ? event.target.value : "fast";
+    state.user.preferences.pieceAnimation = next;
+    applyPieceAnimationPreference(next);
+    try {
+      const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { pieceAnimation: next } });
+      applyUser(result.user);
+      render();
+      toast(`${t(`animation.${next}`)} animation selected`);
+    } catch (error) {
+      state.user.preferences.pieceAnimation = previous;
+      applyPieceAnimationPreference(previous);
       render();
       toast(error.message);
     }
@@ -4931,6 +5073,9 @@ async function refreshOnlineCount({ rerender = true } = {}) {
   }
   if (rerender && state.view === "welcome") render();
 }
+
+applyLanguagePreference(initialLanguage, { persist: false });
+applyPieceAnimationPreference("fast");
 
 themeMedia?.addEventListener?.("change", () => {
   if (state.user.preferences?.theme === "system") applyThemePreference("system", { persist: false });

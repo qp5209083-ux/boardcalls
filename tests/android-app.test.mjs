@@ -114,7 +114,7 @@ test("trusted Android origin shares authenticated APIs and real-time connections
   const signup = await fetch(`${app.baseURL}/api/auth/signup`, {
     method: "POST",
     headers: { Origin: nativeOrigin, "Content-Type": "application/json" },
-    body: JSON.stringify({ email: "android@boardcall.test", password: "BoardCall123!", acceptedTerms: true })
+    body: JSON.stringify({ email: "android@boardcall.test", password: "BoardCall123!", gender: "male", acceptedTerms: true })
   });
   assert.equal(signup.status, 201);
   assert.equal(signup.headers.get("access-control-allow-origin"), nativeOrigin);

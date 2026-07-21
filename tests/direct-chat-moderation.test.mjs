@@ -19,7 +19,7 @@ async function request(app, path, { method = "GET", body, cookie } = {}) {
 }
 
 async function createPlayer(app, email, username) {
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email, password: "BoardCall-test-123" } });
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email, password: "BoardCall-test-123", gender: "male" } });
   assert.equal(signup.response.status, 201);
   const named = await request(app, "/api/profile/username", { method: "PUT", cookie: signup.cookie, body: { username } });
   assert.equal(named.response.status, 200);

@@ -35,6 +35,7 @@ const publicFiles = new Set([
   "index.html",
   "styles.css",
   "theme-init.js",
+  "i18n.js",
   "boot.js",
   "app.js",
   "board-drawing.js",
@@ -525,6 +526,12 @@ export async function createBoardCallServer(options = {}) {
         const user = await authenticated();
         const { countryCode = null } = await readJSON(req);
         return sendJSON(res, 200, await accounts.updateCountry(user.id, countryCode));
+      }
+
+      if (req.method === "PATCH" && url.pathname === "/api/account/gender") {
+        const user = await authenticated();
+        const { gender } = await readJSON(req);
+        return sendJSON(res, 200, await accounts.updateGender(user.id, gender));
       }
 
       if (req.method === "POST" && url.pathname === "/api/reports") {
