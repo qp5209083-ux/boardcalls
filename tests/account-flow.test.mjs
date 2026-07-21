@@ -60,11 +60,15 @@ test("signup sends a welcome email but creates the session without verification"
   const app = await startTestApp();
   t.after(() => app.close());
 
-  const tooShort = await request(app, "/api/auth/signup", { method: "POST", body: { email: "mia@example.com", password: "short" } });
+  const tooShort = await request(app, "/api/auth/signup", { method: "POST", body: { email: "mia@example.com", password: "short", gender: "female" } });
   assert.equal(tooShort.response.status, 400);
   assert.equal(tooShort.payload.error, "Password must be at least 8 characters.");
 
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "Mia@Example.com", password: "correct-horse" } });
+  const missingGender = await request(app, "/api/auth/signup", { method: "POST", body: { email: "missing-gender@example.com", password: "correct-horse" } });
+  assert.equal(missingGender.response.status, 400);
+  assert.equal(missingGender.payload.code, "INVALID_GENDER");
+
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "Mia@Example.com", password: "correct-horse", gender: "female" } });
   assert.equal(signup.response.status, 201);
   assert.equal(signup.payload.user.email, "mia@example.com");
   assert.equal(app.messages.length, 1);
@@ -77,7 +81,7 @@ test("signup sends a welcome email but creates the session without verification"
   const username = await request(app, "/api/profile/username", { method: "PUT", cookie: signupCookie, body: { username: "rookie_mia" } });
   assert.equal(username.response.status, 200);
 
-  const duplicate = await request(app, "/api/auth/signup", { method: "POST", body: { email: "mia@example.com", password: "another-pass" } });
+  const duplicate = await request(app, "/api/auth/signup", { method: "POST", body: { email: "mia@example.com", password: "another-pass", gender: "female" } });
   assert.equal(duplicate.response.status, 409);
 
   const logout = await request(app, "/api/auth/logout", { method: "POST", cookie: signupCookie, body: {} });
@@ -90,7 +94,7 @@ test("normalized login distinguishes a missing account from an incorrect passwor
   const app = await startTestApp({ logAuthEvent: event => events.push(event) });
   t.after(() => app.close());
 
-  await request(app, "/api/auth/signup", { method: "POST", body: { email: "existing@example.com", password: "correct-password" } });
+  await request(app, "/api/auth/signup", { method: "POST", body: { email: "existing@example.com", password: "correct-password", gender: "male" } });
   const wrongPassword = await request(app, "/api/auth/login", { method: "POST", body: { email: " EXISTING@EXAMPLE.COM ", password: "wrong-password" } });
   assert.equal(wrongPassword.response.status, 401);
   assert.equal(wrongPassword.payload.error, "Incorrect email or password.");
@@ -129,7 +133,7 @@ test("file-backed accounts survive a server restart when the same durable data d
   };
 
   const first = await createApp();
-  const signup = await request(first, "/api/auth/signup", { method: "POST", body: { email: "durable@example.com", password: "durable-password" } });
+  const signup = await request(first, "/api/auth/signup", { method: "POST", body: { email: "durable@example.com", password: "durable-password", gender: "male" } });
   assert.equal(signup.response.status, 201);
   await first.close();
 
@@ -181,7 +185,7 @@ test("signup is never blocked when the optional welcome email cannot be delivere
   });
   t.after(() => app.close());
 
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "direct@example.com", password: "long-enough-password" } });
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "direct@example.com", password: "long-enough-password", gender: "female" } });
   assert.equal(signup.response.status, 201);
   const session = await request(app, "/api/auth/session", { cookie: sessionFrom(signup.setCookie) });
   assert.equal(session.payload.authenticated, true);
@@ -192,7 +196,7 @@ test("four-digit reset and signed-in change codes use staged, single-use proof f
   const app = await startTestApp();
   t.after(() => app.close());
 
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "passwords@example.com", password: "original-password" } });
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email: "passwords@example.com", password: "original-password", gender: "male" } });
   const initialCookie = sessionFrom(signup.setCookie);
 
   const resetRequested = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "passwords@example.com" } });
@@ -257,7 +261,7 @@ test("reset requests protect account privacy and enforce the resend cooldown", a
   assert.equal(missing.payload.message, "If an account exists, we sent a password reset code to your email.");
   assert.equal(app.messages.length, 0);
 
-  await request(app, "/api/auth/signup", { method: "POST", body: { email: "resend@example.com", password: "long-enough-password" } });
+  await request(app, "/api/auth/signup", { method: "POST", body: { email: "resend@example.com", password: "long-enough-password", gender: "female" } });
   await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "resend@example.com" } });
   const original = app.messages.at(-1);
   const countBeforeCooldownRequest = app.messages.length;
@@ -277,7 +281,7 @@ test("reset requests protect account privacy and enforce the resend cooldown", a
 test("expired codes and five wrong attempts require a new reset code", async t => {
   const app = await startTestApp();
   t.after(() => app.close());
-  await request(app, "/api/auth/signup", { method: "POST", body: { email: "late@example.com", password: "long-enough-password" } });
+  await request(app, "/api/auth/signup", { method: "POST", body: { email: "late@example.com", password: "long-enough-password", gender: "male" } });
   await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "late@example.com" } });
   const expiredCode = app.messages.at(-1).code;
   app.advance(11 * 60 * 1000);
@@ -301,7 +305,7 @@ test("a password-email provider failure returns the required neutral error", asy
     if (message.purpose !== "welcome") throw new Error("provider unavailable");
   } });
   t.after(() => app.close());
-  await request(app, "/api/auth/signup", { method: "POST", body: { email: "failure@example.com", password: "long-enough-password" } });
+  await request(app, "/api/auth/signup", { method: "POST", body: { email: "failure@example.com", password: "long-enough-password", gender: "female" } });
   const failed = await request(app, "/api/auth/password-reset/request", { method: "POST", body: { email: "failure@example.com" } });
   assert.equal(failed.response.status, 503);
   assert.equal(failed.payload.error, "Could not send password reset email. Please try again.");

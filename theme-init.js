@@ -1,11 +1,12 @@
 (() => {
-  let mode = "light";
+  let mode = "system";
   try {
     const stored = localStorage.getItem("boardcall:theme");
-    if (["light", "dark", "system"].includes(stored)) mode = stored;
+    if (["system", "light", "dark", "midnight"].includes(stored)) mode = stored;
   } catch {}
-  const dark = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const resolved = mode === "midnight" ? "midnight" : mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
   document.documentElement.dataset.themeMode = mode;
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  document.documentElement.dataset.theme = resolved === "light" ? "light" : "dark";
+  document.documentElement.dataset.themeVariant = resolved;
+  document.documentElement.style.colorScheme = resolved === "light" ? "light" : "dark";
 })();

@@ -13,7 +13,8 @@ const MIGRATIONS = [
   { version: 2, name: "direct-chat-and-moderation", file: "002_direct_chat_and_moderation.sql" },
   { version: 3, name: "chat-moderation-repair", file: "003_chat_moderation_repair.sql" },
   { version: 4, name: "shared-rate-limits", file: "004_shared_rate_limits.sql" },
-  { version: 5, name: "player-country-and-starting-rating", file: "005_player_country_and_starting_rating.sql" }
+  { version: 5, name: "player-country-and-starting-rating", file: "005_player_country_and_starting_rating.sql" },
+  { version: 6, name: "gender-and-player-preferences", file: "006_gender_and_player_preferences.sql" }
 ];
 const DATA_LOCK_ID = 2_024_070_190;
 
@@ -52,6 +53,7 @@ const TABLES = [
       column("id", record.id), column("email", String(record.email || "").trim().toLowerCase()),
       column("password_hash", record.passwordHash), column("username", record.username || null),
       column("avatar", record.avatar || null), column("country_code", normalizeCountryCode(record.countryCode)),
+      column("gender", ["male", "female"].includes(record.gender) ? record.gender : null),
       column("rating", storedRating(record.rating)),
       column("wins", Math.max(0, Number(record.wins) || 0)), column("losses", Math.max(0, Number(record.losses) || 0)),
       column("role", ["moderator", "admin", "owner"].includes(record.role) ? record.role : "user"),
@@ -61,7 +63,7 @@ const TABLES = [
     ],
     decode: row => ({
       id: row.id, email: row.email, passwordHash: row.password_hash, username: row.username,
-      avatar: row.avatar, countryCode: normalizeCountryCode(row.country_code), rating: storedRating(row.rating), wins: Number(row.wins), losses: Number(row.losses),
+      avatar: row.avatar, countryCode: normalizeCountryCode(row.country_code), gender: ["male", "female"].includes(row.gender) ? row.gender : null, rating: storedRating(row.rating), wins: Number(row.wins), losses: Number(row.losses),
       role: row.role || "user", accountStatus: row.account_status || "active",
       preferences: json(row.preferences, {}), createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at)
     })
@@ -412,10 +414,10 @@ export function mergeLegacyDatabase(database, legacyInput) {
     if (username && usersByUsername.has(username.toLowerCase())) { report.users.conflicts += 1; continue; }
     const user = {
       ...structuredClone(source), id, email, username, avatar: source.avatar || null,
-      countryCode: normalizeCountryCode(source.countryCode),
+      countryCode: normalizeCountryCode(source.countryCode), gender: ["male", "female"].includes(source.gender) ? source.gender : null,
       rating: storedRating(source.rating), wins: Math.max(0, Number(source.wins) || 0),
       losses: Math.max(0, Number(source.losses) || 0), role: "user", accountStatus: "active",
-      preferences: source.preferences || { premove: true, maxPremoves: 5 }
+      preferences: source.preferences || { premove: true, theme: "light", language: "en", pieceAnimation: "fast" }
     };
     database.users.push(user);
     usersById.set(id, user); usersByEmail.set(email, user);

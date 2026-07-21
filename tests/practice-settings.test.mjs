@@ -21,13 +21,13 @@ async function call(instance, path, { method = "GET", body, cookie } = {}) {
 test("premove preference persists and practice history stays separate from rated history", async t => {
   const instance = await app();
   t.after(() => instance.close());
-  const signup = await call(instance, "/api/auth/signup", { method: "POST", body: { email: "practice@boardcall.test", password: "practice-test-password" } });
+  const signup = await call(instance, "/api/auth/signup", { method: "POST", body: { email: "practice@boardcall.test", password: "practice-test-password", gender: "female" } });
   const cookie = signup.cookie;
   const preference = await call(instance, "/api/account/preferences", { method: "PATCH", cookie, body: { premove: false } });
   assert.equal(preference.payload.user.preferences.premove, false);
   const session = await call(instance, "/api/auth/session", { cookie });
   assert.equal(session.payload.user.preferences.premove, false);
-  assert.equal(session.payload.user.preferences.maxPremoves, 5);
+  assert.equal(session.payload.user.preferences.pieceAnimation, "fast");
 
   const practice = await call(instance, "/api/practice-games", { method: "POST", cookie, body: {
     id: "0c84a180-0c9e-4af4-bec6-95d5b6374a91",

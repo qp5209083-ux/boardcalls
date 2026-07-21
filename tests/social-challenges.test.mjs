@@ -21,7 +21,7 @@ async function request(app, path, { method = "GET", body, cookie } = {}) {
 }
 
 async function player(app, email, username) {
-  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email, password: "social-test-password" } });
+  const signup = await request(app, "/api/auth/signup", { method: "POST", body: { email, password: "social-test-password", gender: "female" } });
   const named = await request(app, "/api/profile/username", { method: "PUT", cookie: signup.cookie, body: { username } });
   return { cookie: signup.cookie, user: named.payload.user };
 }

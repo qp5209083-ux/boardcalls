@@ -15,6 +15,10 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const REMEMBERED_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
 const MAX_AVATAR_BYTES = 350_000;
+const GENDERS = new Set(["male", "female"]);
+const THEMES = new Set(["system", "light", "dark", "midnight"]);
+const LANGUAGES = new Set(["en", "ar", "fr", "es", "de", "pt", "it", "nl", "tr", "ru", "zh-CN", "hi", "ur", "bn", "ja", "ko", "id", "fa", "pl", "vi"]);
+const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
 export const STARTING_RATING = 400;
 export const MINIMUM_RATING = 100;
 
@@ -58,12 +62,19 @@ function readCollections(store, collections, callback) {
 }
 
 function userPreferences(user) {
-  const theme = ["light", "dark", "system"].includes(user.preferences?.theme) ? user.preferences.theme : "light";
+  const theme = THEMES.has(user.preferences?.theme) ? user.preferences.theme : "light";
   return {
     premove: user.preferences?.premove !== false,
-    maxPremoves: 5,
-    theme
+    theme,
+    language: LANGUAGES.has(user.preferences?.language) ? user.preferences.language : "en",
+    pieceAnimation: PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast"
   };
+}
+
+export function validateGender(value) {
+  const gender = String(value || "").trim().toLowerCase();
+  if (!GENDERS.has(gender)) throw new AccountError(400, "Choose Male or Female.", "INVALID_GENDER");
+  return gender;
 }
 
 function normalizeEmail(value) {
@@ -120,6 +131,7 @@ function publicUser(user) {
     username: user.username,
     avatar: user.avatar || null,
     countryCode: normalizeCountryCode(user.countryCode),
+    gender: GENDERS.has(user.gender) ? user.gender : null,
     rating: storedRating(user.rating),
     wins: user.wins,
     losses: user.losses,
@@ -354,11 +366,13 @@ export class AccountService {
     this.logEmailError({ purpose, code: String(error?.code || "EMAIL_SEND_FAILED") });
   }
 
-  async signup({ email: inputEmail, password }) {
+  async signup({ email: inputEmail, password, gender: inputGender, language: inputLanguage = "en" }) {
     const email = normalizeEmail(inputEmail);
     this.logAuthEvent({ event: "signup.request", emailNormalized: email !== String(inputEmail || "") });
     validateEmail(email);
     validatePassword(password);
+    const gender = validateGender(inputGender);
+    const language = LANGUAGES.has(inputLanguage) ? inputLanguage : "en";
     const passwordHash = await hashPassword(password);
     const now = this.now();
     const result = await this.store.mutate(database => {
@@ -371,12 +385,13 @@ export class AccountService {
         username: null,
         avatar: null,
         countryCode: null,
+        gender,
         rating: STARTING_RATING,
         wins: 0,
         losses: 0,
         role: "user",
         accountStatus: "active",
-        preferences: { premove: true, maxPremoves: 5, theme: "light" },
+        preferences: { premove: true, theme: "system", language, pieceAnimation: "fast" },
         createdAt: now,
         updatedAt: now
       };
@@ -481,14 +496,32 @@ export class AccountService {
   }
 
   async updatePreferences(userId, input = {}) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new AccountError(400, "Invalid preferences.", "INVALID_PREFERENCES");
+    if (Object.hasOwn(input, "premove") && typeof input.premove !== "boolean") throw new AccountError(400, "Premove must be on or off.", "INVALID_PREMOVE_PREFERENCE");
+    if (Object.hasOwn(input, "theme") && !THEMES.has(input.theme)) throw new AccountError(400, "Choose a valid appearance theme.", "INVALID_THEME");
+    if (Object.hasOwn(input, "language") && !LANGUAGES.has(input.language)) throw new AccountError(400, "Choose a supported language.", "INVALID_LANGUAGE");
+    if (Object.hasOwn(input, "pieceAnimation") && !PIECE_ANIMATIONS.has(input.pieceAnimation)) throw new AccountError(400, "Choose a valid piece animation.", "INVALID_PIECE_ANIMATION");
     return this.store.mutate(database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       user.preferences = {
         ...userPreferences(user),
         ...(typeof input.premove === "boolean" ? { premove: input.premove } : {}),
-        ...(["light", "dark", "system"].includes(input.theme) ? { theme: input.theme } : {})
+        ...(THEMES.has(input.theme) ? { theme: input.theme } : {}),
+        ...(LANGUAGES.has(input.language) ? { language: input.language } : {}),
+        ...(PIECE_ANIMATIONS.has(input.pieceAnimation) ? { pieceAnimation: input.pieceAnimation } : {})
       };
+      user.updatedAt = this.now();
+      return { user: publicUser(user) };
+    });
+  }
+
+  async updateGender(userId, inputGender) {
+    const gender = validateGender(inputGender);
+    return this.store.mutate(database => {
+      const user = database.users.find(candidate => candidate.id === userId);
+      if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+      user.gender = gender;
       user.updatedAt = this.now();
       return { user: publicUser(user) };
     });

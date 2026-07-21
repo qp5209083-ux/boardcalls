@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { directionForLocale, languageOptions, normalizeLocale, translate } from "../i18n.js";
+
+test("BoardCall exposes exactly the requested 20 real locales with RTL and English fallback", () => {
+  assert.deepEqual(languageOptions.map(option => option.code), [
+    "en", "ar", "fr", "es", "de", "pt", "it", "nl", "tr", "ru",
+    "zh-CN", "hi", "ur", "bn", "ja", "ko", "id", "fa", "pl", "vi"
+  ]);
+  assert.equal(directionForLocale("ar"), "rtl");
+  assert.equal(directionForLocale("fa"), "rtl");
+  assert.equal(directionForLocale("ur"), "rtl");
+  assert.equal(directionForLocale("fr"), "ltr");
+  assert.equal(normalizeLocale("zh-Hans-CN"), "zh-CN");
+  assert.equal(translate("fr", "nav.friends"), "Amis");
+  assert.equal(translate("ar", "call.deafen") === "Deafen", false);
+  assert.equal(translate("vi", "missing.key", "English fallback"), "English fallback");
+});
+
+test("Deafen changes actual audio tracks while Leave Call remains secondary", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const deafen = app.slice(app.indexOf("function toggleDeafen"), app.indexOf("function liveLocalCameraTrack"));
+  const controls = app.slice(app.indexOf("function callControlsHTML"), app.indexOf("function callHTML"));
+  assert.match(controls, /data-action="toggle-deafen"/);
+  assert.match(controls, /data-action="open-call-menu"/);
+  assert.doesNotMatch(controls, /data-action="leave-call"/);
+  assert.match(deafen, /state\.call\.micBeforeDeafen = Boolean\(track\.enabled\)/);
+  assert.match(deafen, /track\.enabled = false/);
+  assert.match(deafen, /track\.enabled = Boolean\(state\.call\.micBeforeDeafen\)/);
+  assert.match(app, /remoteAudio\.muted = state\.call\.deafened/);
+  assert.match(app, /state\.modal === "call-menu"[\s\S]*data-action="leave-call"/);
+});
+
+test("premoves no longer have a visible five-move limit and retain a silent abuse ceiling", async () => {
+  const [app, accounts] = await Promise.all([
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../account-service.mjs", import.meta.url), "utf8")
+  ]);
+  const queue = app.slice(app.indexOf("function queuePremove"), app.indexOf("function clearPremoveState"));
+  assert.match(app, /const SAFE_PREMOVE_QUEUE_CAP = 4096/);
+  assert.match(queue, /state\.premoves\.push\(\{ from:/);
+  assert.doesNotMatch(app, /queue up to 5 premoves|Maximum premove queue|maxPremoves/i);
+  assert.doesNotMatch(accounts, /maxPremoves/);
+  assert.match(app, /async function attemptPremove/);
+  assert.match(app, /state\.premoves\.shift\(\)/);
+});
+
+test("four tokenized themes and three piece-animation modes include contrast and reduced-motion safeguards", async () => {
+  const [app, styles, themeInit] = await Promise.all([
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../styles.css", import.meta.url), "utf8"),
+    readFile(new URL("../theme-init.js", import.meta.url), "utf8")
+  ]);
+  assert.match(app, /new Set\(\["system", "light", "dark", "midnight"\]\)/);
+  assert.match(themeInit, /prefers-color-scheme: dark/);
+  assert.match(themeInit, /dataset\.themeVariant/);
+  assert.match(styles, /:root\[data-theme-variant="midnight"\]/);
+  assert.match(styles, /--timer-bg:/);
+  assert.match(styles, /--button-dark-bg:/);
+  assert.match(styles, /\.clock\s*\{[^}]*background:\s*var\(--timer-bg\)/);
+  assert.match(styles, /\.btn-dark\s*\{[^}]*background:\s*var\(--button-dark-bg\)[^}]*color:\s*var\(--button-dark-text\)/);
+  assert.match(app, /new Set\(\["off", "fast", "smooth"\]\)/);
+  assert.match(styles, /data-piece-animation="off"/);
+  assert.match(styles, /data-piece-animation="fast"/);
+  assert.match(styles, /data-piece-animation="smooth"/);
+  assert.match(styles, /prefers-reduced-motion: reduce/);
+  assert.match(styles, /html\[dir="rtl"\] \.chess-board[\s\S]*direction: ltr/);
+});
