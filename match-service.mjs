@@ -104,7 +104,7 @@ export class MatchService {
 
   join(user, input) {
     if (!user?.id) throw matchError(401, "Please log in to find an opponent.", "AUTH_REQUIRED");
-    if (!user.username) throw matchError(409, "Choose your BoardCall username before joining matchmaking.", "USERNAME_REQUIRED");
+    if (!user.username) throw matchError(409, "Choose your BoardCalls username before joining matchmaking.", "USERNAME_REQUIRED");
     const settings = normalizeSettings(input);
     const now = this.now();
     this.cleanupWaiting(now);

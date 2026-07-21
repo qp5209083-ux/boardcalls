@@ -1,13 +1,13 @@
 const PASSWORD_EMAIL_CONTENT = {
   "reset-password": {
-    subject: "Your BoardCall password reset code",
+    subject: "Your BoardCalls password reset code",
     title: "Password reset code",
-    intro: "Use this 4-digit code to reset your BoardCall password:"
+    intro: "Use this 4-digit code to reset your BoardCalls password:"
   },
   "change-password": {
-    subject: "Your BoardCall password change code",
+    subject: "Your BoardCalls password change code",
     title: "Password change code",
-    intro: "Use this 4-digit code to change your BoardCall password:"
+    intro: "Use this 4-digit code to change your BoardCalls password:"
   }
 };
 
@@ -39,8 +39,7 @@ function providerConfiguration(environment) {
   const provider = safeHeader(environment.EMAIL_PROVIDER || "resend").toLowerCase();
   const apiKey = safeHeader(environment.EMAIL_PROVIDER_API_KEY || environment.RESEND_API_KEY);
   const fromAddress = safeHeader(environment.EMAIL_FROM_ADDRESS || addressFromLegacy(environment.EMAIL_FROM));
-  const configuredName = safeHeader(environment.EMAIL_FROM_NAME || "BoardCall");
-  const fromName = configuredName.toLowerCase() === "boardcall" ? configuredName : "BoardCall";
+  const fromName = "BoardCalls";
   return {
     provider,
     apiKey,
@@ -67,14 +66,14 @@ function emailFrame(content) {
                 <table role="presentation" cellspacing="0" cellpadding="0" border="0">
                   <tr>
                     <td style="width:42px;height:42px;border-radius:12px;background:#059669;color:#ffffff;text-align:center;font-weight:800;font-size:16px;line-height:42px;">BC</td>
-                    <td style="padding-left:12px;color:#0b211a;font-size:24px;font-weight:800;letter-spacing:-0.5px;">BoardCall</td>
+                    <td style="padding-left:12px;color:#0b211a;font-size:24px;font-weight:800;letter-spacing:-0.5px;">BoardCalls</td>
                   </tr>
                 </table>
               </td>
             </tr>
             <tr><td style="padding:38px 32px 32px;">${content.body}</td></tr>
             <tr>
-              <td style="padding:20px 32px;background:#f7faf8;color:#73837d;text-align:center;font-size:13px;border-top:1px solid #e5eee9;">&copy; BoardCall</td>
+              <td style="padding:20px 32px;background:#f7faf8;color:#73837d;text-align:center;font-size:13px;border-top:1px solid #e5eee9;">&copy; BoardCalls</td>
             </tr>
           </table>
         </td>
@@ -97,18 +96,18 @@ export function buildBoardCallEmail({ code, purpose, username, appURL = "https:/
   if (purpose === "welcome") {
     const playerName = String(username || "player").trim() || "player";
     const safeName = escapeHTML(playerName);
-    const title = "Welcome to BoardCall";
+    const title = "Welcome to BoardCalls";
     const body = `
       <h1 style="margin:0 0 14px;color:#0b211a;font-size:30px;line-height:1.2;">${title}</h1>
       <p style="margin:0 0 18px;color:#263d34;font-size:16px;line-height:1.65;">Hi ${safeName},</p>
-      <p style="margin:0 0 18px;color:#4b6259;font-size:16px;line-height:1.65;">Welcome to BoardCall — where chess meets real connection.</p>
+      <p style="margin:0 0 18px;color:#4b6259;font-size:16px;line-height:1.65;">Welcome to BoardCalls — where chess meets real connection.</p>
       <p style="margin:0 0 28px;color:#4b6259;font-size:16px;line-height:1.65;">You can now play online chess, challenge friends, use chat or Call Mode, practice against bots, review your games, and improve your skills.</p>
       <p style="margin:0 0 28px;color:#263d34;font-size:16px;line-height:1.65;font-weight:700;">Start your first match and make every move count.</p>
-      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 30px;"><tr><td style="border-radius:12px;background:#059669;"><a href="${escapeHTML(appURL)}" style="display:inline-block;padding:15px 24px;color:#ffffff;text-decoration:none;font-size:16px;font-weight:800;">Open BoardCall</a></td></tr></table>
-      <p style="margin:0;color:#73837d;font-size:13px;line-height:1.6;">You received this email because you created a BoardCall account.</p>`;
+      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 30px;"><tr><td style="border-radius:12px;background:#059669;"><a href="${escapeHTML(appURL)}" style="display:inline-block;padding:15px 24px;color:#ffffff;text-decoration:none;font-size:16px;font-weight:800;">Open BoardCalls</a></td></tr></table>
+      <p style="margin:0;color:#73837d;font-size:13px;line-height:1.6;">You received this email because you created a BoardCalls account.</p>`;
     return {
       subject: title,
-      text: `BoardCall\n\n${title}\n\nHi ${playerName},\n\nWelcome to BoardCall — where chess meets real connection.\n\nYou can now play online chess, challenge friends, use chat or Call Mode, practice against bots, review your games, and improve your skills.\n\nStart your first match and make every move count.\n\nOpen BoardCall: ${appURL}\n\nYou received this email because you created a BoardCall account.\n\n© BoardCall`,
+      text: `BoardCalls\n\n${title}\n\nHi ${playerName},\n\nWelcome to BoardCalls — where chess meets real connection.\n\nYou can now play online chess, challenge friends, use chat or Call Mode, practice against bots, review your games, and improve your skills.\n\nStart your first match and make every move count.\n\nOpen BoardCalls: ${appURL}\n\nYou received this email because you created a BoardCalls account.\n\n© BoardCalls`,
       html: emailFrame({ title, body })
     };
   }
@@ -126,7 +125,7 @@ export function buildBoardCallEmail({ code, purpose, username, appURL = "https:/
     <p style="margin:0;color:#64776f;font-size:14px;line-height:1.6;">If you did not request this password ${purpose === "change-password" ? "change" : "reset"}, you can safely ignore this email.</p>`;
   return {
     subject: content.subject,
-    text: `BoardCall\n\n${content.title}\n\n${content.intro}\n\n${code}\n\nThis code expires in 10 minutes.\n\nDo not share this code with anyone.\n\nIf you did not request this password ${purpose === "change-password" ? "change" : "reset"}, you can safely ignore this email.\n\n© BoardCall`,
+    text: `BoardCalls\n\n${content.title}\n\n${content.intro}\n\n${code}\n\nThis code expires in 10 minutes.\n\nDo not share this code with anyone.\n\nIf you did not request this password ${purpose === "change-password" ? "change" : "reset"}, you can safely ignore this email.\n\n© BoardCalls`,
     html: emailFrame({ title: safeTitle, body })
   };
 }

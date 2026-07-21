@@ -343,7 +343,7 @@ export async function analyzeGame(payload) {
     if (typeof self !== "undefined") self.postMessage({ type: "progress", progress: Math.round(((index + 1) / payload.moves.length) * 100), partial: record });
     await new Promise(resolve => setTimeout(resolve, 0));
   }
-  return { version: 2, engine: "BoardCall Search 2.0", depth: CONFIG.depth, records, summary: summaryFor(records, payload.ratings) };
+  return { version: 2, engine: "BoardCalls Search 2.0", depth: CONFIG.depth, records, summary: summaryFor(records, payload.ratings) };
 }
 
 if (typeof self !== "undefined") self.addEventListener("message", async event => {

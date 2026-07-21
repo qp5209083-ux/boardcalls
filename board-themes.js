@@ -1,7 +1,7 @@
 export const DEFAULT_BOARD_THEME = "boardcall-green";
 
 export const boardThemes = Object.freeze([
-  Object.freeze({ id: "boardcall-green", name: "BoardCall Green", light: "#e8f2ee", dark: "#49ab7e", border: "#17362d", whitePiece: "♙", blackPiece: "♟" }),
+  Object.freeze({ id: "boardcall-green", name: "BoardCalls Green", light: "#e8f2ee", dark: "#49ab7e", border: "#17362d", whitePiece: "♙", blackPiece: "♟" }),
   Object.freeze({ id: "classic-green", name: "Classic Green", light: "#eeeed2", dark: "#769656", border: "#4a603b", whitePiece: "♙", blackPiece: "♟" }),
   Object.freeze({ id: "wood", name: "Wood", light: "#e7c79a", dark: "#a76e45", border: "#6b432b", whitePiece: "♙", blackPiece: "♟" }),
   Object.freeze({ id: "blue", name: "Blue", light: "#dbe8f2", dark: "#6e96b8", border: "#294a64", whitePiece: "♙", blackPiece: "♟" }),

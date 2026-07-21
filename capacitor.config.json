@@ -1,6 +1,6 @@
 {
   "appId": "com.boardcall.app",
-  "appName": "BoardCall",
+  "appName": "BoardCalls",
   "webDir": "android-web",
   "backgroundColor": "#f7faf8",
   "loggingBehavior": "none",

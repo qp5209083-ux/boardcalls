@@ -1,13 +1,13 @@
-# BoardCall Android
+# BoardCalls Android
 
-BoardCall Android is a Capacitor 8 client for the existing BoardCall service. It is not a separate product or data silo.
+BoardCalls Android is a Capacitor 8 client for the existing BoardCalls service. It is not a separate product or data silo.
 
 ## Architecture
 
 The APK bundles the existing HTML, CSS, chess engine, Practice worker, analysis worker, and application code. Capacitor provides the Android shell and native lifecycle/network integrations.
 
 ```text
-BoardCall Android (https://app.boardcalls.com local WebView origin)
+BoardCalls Android (https://app.boardcalls.com local WebView origin)
         | HTTPS API + secure HttpOnly session cookie
         | WSS game/social channels + WebRTC signaling
         v
@@ -23,14 +23,14 @@ Authentication continues to use the server's secure `HttpOnly` session cookie in
 
 ## Project identity
 
-- App name: `BoardCall`
+- App name: `BoardCalls`
 - Application/package ID: `com.boardcall.app`
 - Version name: `1.0.0`
 - Version code: `1`
 - Minimum Android API: 24
 - Target/compile Android API: 36
 - Default orientation: portrait
-- Icon and splash source: `android-assets/logo.svg`, copied from the approved BoardCall app icon
+- Icon and splash source: `android-assets/logo.svg`, copied from the approved BoardCalls app icon
 
 ## Prerequisites
 
@@ -40,7 +40,7 @@ Install:
 - Android Studio with Android SDK Platform 36 and Build Tools 36
 - Java 21
 
-The BoardCall Node server itself remains compatible with the version declared in `package.json`, but the Android toolchain should use Node 22+.
+The BoardCalls Node server itself remains compatible with the version declared in `package.json`, but the Android toolchain should use Node 22+.
 
 ## Build and open the project
 
@@ -108,7 +108,7 @@ When all four values are present, Gradle signs the release build. Without them, 
 
 ## Production backend configuration
 
-Set this explicitly on the existing BoardCall Render service:
+Set this explicitly on the existing BoardCalls Render service:
 
 ```text
 NATIVE_APP_ORIGINS=https://app.boardcalls.com
@@ -130,7 +130,7 @@ The existing Call Mode remains the implementation:
 - audio/video use the existing peer-to-peer WebRTC connection;
 - SDP/ICE use the existing authenticated match WebSocket;
 - TURN credentials continue to come from the server's authenticated RTC configuration endpoint;
-- denying camera keeps audio active, and denying microphone shows the existing BoardCall error instead of crashing.
+- denying camera keeps audio active, and denying microphone shows the existing BoardCalls error instead of crashing.
 
 Physical cross-network media tests are required before a Play Store release, particularly Android-to-PC, Android-to-mobile-browser, and Android-to-Android with a TURN relay candidate.
 
@@ -138,7 +138,7 @@ Physical cross-network media tests are required before a Play Store release, par
 
 Existing in-app friend, challenge, rematch, presence, and game notifications work through the same authenticated real-time channels.
 
-Capacitor Push Notifications is installed and a permission/registration bridge is exposed as `window.BoardCallNativePush`. FCM delivery is intentionally not faked. To add remote push later:
+Capacitor Push Notifications is installed and a permission/registration bridge is exposed as `window.BoardCallsNativePush`. FCM delivery is intentionally not faked. To add remote push later:
 
 1. Create a Firebase Android app for `com.boardcall.app`.
 2. Put `google-services.json` in `android/app/` locally or through an encrypted CI secret. It is ignored by Git.
@@ -170,12 +170,12 @@ Multiple public fingerprints can be comma-separated, for example for an upload/d
 - Back from profiles/settings returns through history; back at the app root minimizes the app.
 - App foregrounding reconnects the real-time game/social connection and restores Call Mode when appropriate.
 - The Network plugin and browser events show `You’re offline. Check your internet connection.` when disconnected.
-- Backend startup/failure shows `BoardCall is temporarily unavailable. Try again.` with a Retry action.
+- Backend startup/failure shows `BoardCalls is temporarily unavailable. Try again.` with a Retry action.
 - A bundled branded `offline.html` prevents a blank WebView error page.
 
 ## Required release QA
 
-Automated tests cover the Android configuration, exact trusted-origin CORS, authenticated native session reuse, native-origin WebSocket access, hostile-origin rejection, deep-link metadata, secure transport configuration, and all existing BoardCall web/server regressions.
+Automated tests cover the Android configuration, exact trusted-origin CORS, authenticated native session reuse, native-origin WebSocket access, hostile-origin rejection, deep-link metadata, secure transport configuration, and all existing BoardCalls web/server regressions.
 
 Before releasing, use at least two real accounts and physical devices to verify:
 

@@ -33,7 +33,7 @@ test("legal routes work directly in production-style navigation", async t => {
     const response = await fetch(`${app.baseURL}${route}`, { headers: { Accept: "text/html" } });
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") || "", /text\/html/);
-    assert.match(await response.text(), /<title>BoardCall/);
+    assert.match(await response.text(), /<title>BoardCalls/);
   }
 
   const config = await fetch(`${app.baseURL}/api/config`);
@@ -51,7 +51,7 @@ test("signup agreement links and policy content stay connected", async () => {
   assert.match(appSource, /You must agree to the Terms of Play and Privacy Policy to continue\./);
   assert.doesNotMatch(appSource, /name="terms"[^>]*required/);
   assert.match(appSource, /Last updated: July 19, 2026/);
-  assert.match(appSource, /How BoardCall collects, uses, and protects your information\./);
+  assert.match(appSource, /How BoardCalls collects, uses, and protects your information\./);
   assert.match(appSource, /privacy@boardcalls\.com/);
   assert.doesNotMatch(appSource, /Green Gambit/i);
 });

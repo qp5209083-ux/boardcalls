@@ -15,7 +15,7 @@ if (!String(process.env.DATABASE_URL || "").trim()) {
 let store;
 try {
   store = await createPostgresStore(process.env, {
-    logDatabaseEvent: event => console.info("BoardCall legacy import.", event)
+    logDatabaseEvent: event => console.info("BoardCalls legacy import.", event)
   });
   const result = await store.importLegacyFile(resolve(filePath));
   console.info(JSON.stringify({
@@ -24,7 +24,7 @@ try {
     report: result.report
   }, null, 2));
 } catch (error) {
-  console.error("BoardCall legacy import failed.", { code: String(error?.code || "LEGACY_IMPORT_FAILED") });
+  console.error("BoardCalls legacy import failed.", { code: String(error?.code || "LEGACY_IMPORT_FAILED") });
   process.exitCode = 1;
 } finally {
   await store?.close?.();

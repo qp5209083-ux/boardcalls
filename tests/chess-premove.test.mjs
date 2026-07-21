@@ -66,3 +66,26 @@ test("anticipated en passant and promotion premoves are represented and revalida
   assert.ok(playMove(promotionGame, promotion));
   assert.equal(promotionGame.board[0][0]?.type, "q");
 });
+
+test("later premoves are selected from the projected board after earlier queued moves", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[fromAlgebraic("h1").row][fromAlgebraic("h1").col] = { type: "k", color: "w" };
+  game.board[fromAlgebraic("h8").row][fromAlgebraic("h8").col] = { type: "k", color: "b" };
+  game.board[fromAlgebraic("a2").row][fromAlgebraic("a2").col] = { type: "q", color: "w" };
+  game.board[fromAlgebraic("c2").row][fromAlgebraic("c2").col] = { type: "n", color: "w" };
+  game.turn = "b";
+
+  const blockedQueen = fromAlgebraic("a2");
+  assert.equal(moveTo(premoveMovesFor(game, blockedQueen.row, blockedQueen.col), "h2"), undefined);
+
+  const projected = structuredClone(game);
+  projected.turn = "w";
+  const knight = fromAlgebraic("c2");
+  const firstPremove = moveTo(premoveMovesFor(projected, knight.row, knight.col), "b4");
+  assert.ok(firstPremove);
+  assert.ok(playMove(projected, firstPremove));
+  projected.turn = "w";
+
+  assert.ok(moveTo(premoveMovesFor(projected, blockedQueen.row, blockedQueen.col), "h2"), "the first premove opens the queen's projected path");
+});
