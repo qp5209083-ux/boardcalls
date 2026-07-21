@@ -1021,7 +1021,7 @@ html[dir="rtl"] .eval-wrap { direction: ltr; }
   .app-shell { padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
   .mobile-nav { left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); bottom: max(8px, env(safe-area-inset-bottom, 0px)); height: 58px; border-radius: 16px; }
   .app-topbar { padding: 0 15px; }
-  .top-actions .btn { display: none; }
+  .top-actions .btn:not(.notification-bell) { display: none; }
   .home-hero { min-height: 255px; padding: 25px 22px; }
   .home-hero-copy { max-width: 95%; }
   .home-hero h2 { font-size: 34px; }
