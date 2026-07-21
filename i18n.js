@@ -186,6 +186,78 @@ const dashboardRows = {
   vi: ["Chào buổi chiều", "Sẵn sàng cho nước tiếp theo?", "Bàn cờ đã sẵn sàng", "Mỗi ván đấu hay đều bắt đầu bằng một cuộc gọi.", "Ghép với người chơi gần mức xếp hạng, chọn chat hoặc gọi rồi đi nước đầu tiên."]
 };
 
+const FOCUSED_FLOW_KEYS = ["common.edit", "practice.unlimited", "practice.color", "practice.random", "practice.white", "practice.black", "practice.legal", "practice.undo", "practice.hints", "challenge.sent", "challenge.waiting", "challenge.cancel", "challenge.declined", "challenge.expired"];
+const focusedFlowRows = {
+  en: ["Edit", "Unlimited time", "Color", "Random", "Play White", "Play Black", "Show legal moves", "Allow undo", "Coach hints", "Challenge sent", "Waiting for {username} to accept…", "Cancel Challenge", "Your friend declined the challenge.", "Challenge expired."],
+  ar: ["تعديل", "وقت غير محدود", "اللون", "عشوائي", "اللعب بالأبيض", "اللعب بالأسود", "إظهار النقلات القانونية", "السماح بالتراجع", "تلميحات المدرب", "تم إرسال التحدي", "بانتظار قبول {username}…", "إلغاء التحدي", "رفض صديقك التحدي.", "انتهت صلاحية التحدي."],
+  fr: ["Modifier", "Temps illimité", "Couleur", "Aléatoire", "Jouer les Blancs", "Jouer les Noirs", "Afficher les coups légaux", "Autoriser l’annulation", "Conseils du coach", "Défi envoyé", "En attente de l’acceptation de {username}…", "Annuler le défi", "Votre ami a refusé le défi.", "Le défi a expiré."],
+  es: ["Editar", "Tiempo ilimitado", "Color", "Aleatorio", "Jugar con blancas", "Jugar con negras", "Mostrar jugadas legales", "Permitir deshacer", "Pistas del entrenador", "Desafío enviado", "Esperando a que {username} acepte…", "Cancelar desafío", "Tu amigo rechazó el desafío.", "El desafío expiró."],
+  de: ["Bearbeiten", "Unbegrenzte Zeit", "Farbe", "Zufällig", "Weiß spielen", "Schwarz spielen", "Legale Züge anzeigen", "Rückgängig erlauben", "Trainerhinweise", "Herausforderung gesendet", "Warten auf die Annahme von {username}…", "Herausforderung abbrechen", "Dein Freund hat abgelehnt.", "Die Herausforderung ist abgelaufen."],
+  pt: ["Editar", "Tempo ilimitado", "Cor", "Aleatório", "Jogar de brancas", "Jogar de pretas", "Mostrar jogadas legais", "Permitir desfazer", "Dicas do treinador", "Desafio enviado", "À espera que {username} aceite…", "Cancelar desafio", "O seu amigo recusou o desafio.", "O desafio expirou."],
+  it: ["Modifica", "Tempo illimitato", "Colore", "Casuale", "Gioca con il Bianco", "Gioca con il Nero", "Mostra mosse legali", "Consenti annulla", "Suggerimenti del coach", "Sfida inviata", "In attesa che {username} accetti…", "Annulla sfida", "Il tuo amico ha rifiutato la sfida.", "La sfida è scaduta."],
+  nl: ["Bewerken", "Onbeperkte tijd", "Kleur", "Willekeurig", "Speel wit", "Speel zwart", "Legale zetten tonen", "Ongedaan maken toestaan", "Coachtips", "Uitdaging verzonden", "Wachten tot {username} accepteert…", "Uitdaging annuleren", "Je vriend heeft de uitdaging geweigerd.", "De uitdaging is verlopen."],
+  tr: ["Düzenle", "Sınırsız süre", "Renk", "Rastgele", "Beyaz oyna", "Siyah oyna", "Yasal hamleleri göster", "Geri almaya izin ver", "Koç ipuçları", "Meydan okuma gönderildi", "{username} kabul etsin diye bekleniyor…", "Meydan okumayı iptal et", "Arkadaşın meydan okumayı reddetti.", "Meydan okumanın süresi doldu."],
+  ru: ["Изменить", "Без ограничения времени", "Цвет", "Случайно", "Играть белыми", "Играть чёрными", "Показывать допустимые ходы", "Разрешить отмену", "Подсказки тренера", "Вызов отправлен", "Ожидание ответа от {username}…", "Отменить вызов", "Ваш друг отклонил вызов.", "Срок вызова истёк."],
+  "zh-CN": ["编辑", "不限时", "颜色", "随机", "执白", "执黑", "显示合法着法", "允许悔棋", "教练提示", "挑战已发送", "正在等待 {username} 接受…", "取消挑战", "好友拒绝了挑战。", "挑战已过期。"],
+  hi: ["संपादित करें", "असीमित समय", "रंग", "यादृच्छिक", "सफेद से खेलें", "काले से खेलें", "वैध चालें दिखाएँ", "चाल वापस लेने दें", "कोच संकेत", "चुनौती भेजी गई", "{username} के स्वीकार करने की प्रतीक्षा…", "चुनौती रद्द करें", "आपके मित्र ने चुनौती अस्वीकार की।", "चुनौती समाप्त हो गई।"],
+  ur: ["ترمیم", "لامحدود وقت", "رنگ", "بے ترتیب", "سفید سے کھیلیں", "سیاہ سے کھیلیں", "قانونی چالیں دکھائیں", "واپسی کی اجازت", "کوچ کے اشارے", "چیلنج بھیج دیا گیا", "{username} کے قبول کرنے کا انتظار…", "چیلنج منسوخ کریں", "آپ کے دوست نے چیلنج مسترد کر دیا۔", "چیلنج کی مدت ختم ہو گئی۔"],
+  bn: ["সম্পাদনা", "সীমাহীন সময়", "রং", "এলোমেলো", "সাদা নিয়ে খেলুন", "কালো নিয়ে খেলুন", "বৈধ চাল দেখান", "চাল ফেরত নেওয়া যাবে", "কোচের ইঙ্গিত", "চ্যালেঞ্জ পাঠানো হয়েছে", "{username}-এর গ্রহণের অপেক্ষা…", "চ্যালেঞ্জ বাতিল করুন", "আপনার বন্ধু চ্যালেঞ্জ প্রত্যাখ্যান করেছে।", "চ্যালেঞ্জের মেয়াদ শেষ।"],
+  ja: ["編集", "時間無制限", "色", "ランダム", "白でプレイ", "黒でプレイ", "合法手を表示", "待ったを許可", "コーチのヒント", "挑戦を送信しました", "{username} の承認を待っています…", "挑戦をキャンセル", "フレンドが挑戦を拒否しました。", "挑戦の期限が切れました。"],
+  ko: ["편집", "시간 제한 없음", "색상", "무작위", "백으로 플레이", "흑으로 플레이", "합법적인 수 표시", "무르기 허용", "코치 힌트", "도전을 보냈습니다", "{username}님의 수락을 기다리는 중…", "도전 취소", "친구가 도전을 거절했습니다.", "도전이 만료되었습니다."],
+  id: ["Edit", "Waktu tak terbatas", "Warna", "Acak", "Main Putih", "Main Hitam", "Tampilkan langkah legal", "Izinkan batal langkah", "Petunjuk pelatih", "Tantangan dikirim", "Menunggu {username} menerima…", "Batalkan Tantangan", "Temanmu menolak tantangan.", "Tantangan kedaluwarsa."],
+  fa: ["ویرایش", "زمان نامحدود", "رنگ", "تصادفی", "بازی با سفید", "بازی با سیاه", "نمایش حرکت‌های قانونی", "اجازه بازگشت حرکت", "راهنمای مربی", "چالش ارسال شد", "در انتظار پذیرش {username}…", "لغو چالش", "دوست شما چالش را رد کرد.", "مهلت چالش تمام شد."],
+  pl: ["Edytuj", "Bez limitu czasu", "Kolor", "Losowo", "Graj białymi", "Graj czarnymi", "Pokaż legalne ruchy", "Zezwól na cofanie", "Wskazówki trenera", "Wyzwanie wysłane", "Oczekiwanie na akceptację gracza {username}…", "Anuluj wyzwanie", "Znajomy odrzucił wyzwanie.", "Wyzwanie wygasło."],
+  vi: ["Chỉnh sửa", "Không giới hạn thời gian", "Màu quân", "Ngẫu nhiên", "Chơi Trắng", "Chơi Đen", "Hiện nước đi hợp lệ", "Cho phép hoàn tác", "Gợi ý huấn luyện", "Đã gửi thách đấu", "Đang chờ {username} chấp nhận…", "Hủy thách đấu", "Bạn của bạn đã từ chối thách đấu.", "Thách đấu đã hết hạn."]
+};
+
+const CHALLENGE_DETAIL_KEYS = ["challenge.minutes", "challenge.call", "challenge.chat", "challenge.rated", "challenge.casual", "common.online", "common.offline", "common.inGame"];
+const challengeDetailRows = {
+  en: ["minutes", "Call Mode", "Chat Only", "Rated", "Casual", "Online", "Offline", "In a game"],
+  ar: ["دقائق", "وضع المكالمة", "الدردشة فقط", "مصنفة", "ودية", "متصل", "غير متصل", "في مباراة"],
+  fr: ["minutes", "Mode appel", "Chat uniquement", "Classée", "Amicale", "En ligne", "Hors ligne", "En partie"],
+  es: ["minutos", "Modo llamada", "Solo chat", "Clasificada", "Casual", "En línea", "Desconectado", "En una partida"],
+  de: ["Minuten", "Anrufmodus", "Nur Chat", "Gewertet", "Locker", "Online", "Offline", "In einer Partie"],
+  pt: ["minutos", "Modo de chamada", "Só chat", "Classificada", "Casual", "Online", "Offline", "Numa partida"],
+  it: ["minuti", "Modalità chiamata", "Solo chat", "Classificata", "Amichevole", "Online", "Offline", "In partita"],
+  nl: ["minuten", "Belmodus", "Alleen chat", "Gerangschikt", "Casual", "Online", "Offline", "In een partij"],
+  tr: ["dakika", "Arama Modu", "Yalnızca Sohbet", "Dereceli", "Rahat", "Çevrimiçi", "Çevrimdışı", "Oyunda"],
+  ru: ["минут", "Режим звонка", "Только чат", "Рейтинговая", "Обычная", "В сети", "Не в сети", "В партии"],
+  "zh-CN": ["分钟", "通话模式", "仅聊天", "排位", "休闲", "在线", "离线", "对局中"],
+  hi: ["मिनट", "कॉल मोड", "केवल चैट", "रेटेड", "कैज़ुअल", "ऑनलाइन", "ऑफ़लाइन", "गेम में"],
+  ur: ["منٹ", "کال موڈ", "صرف چیٹ", "ریٹڈ", "عام", "آن لائن", "آف لائن", "کھیل میں"],
+  bn: ["মিনিট", "কল মোড", "শুধু চ্যাট", "রেটেড", "সাধারণ", "অনলাইন", "অফলাইন", "খেলায়"],
+  ja: ["分", "通話モード", "チャットのみ", "レーティング", "カジュアル", "オンライン", "オフライン", "対局中"],
+  ko: ["분", "통화 모드", "채팅만", "랭크", "캐주얼", "온라인", "오프라인", "게임 중"],
+  id: ["menit", "Mode Panggilan", "Chat Saja", "Berperingkat", "Santai", "Online", "Offline", "Sedang bermain"],
+  fa: ["دقیقه", "حالت تماس", "فقط گفتگو", "امتیازی", "دوستانه", "آنلاین", "آفلاین", "در بازی"],
+  pl: ["minut", "Tryb rozmowy", "Tylko czat", "Rankingowa", "Towarzyska", "Online", "Offline", "W partii"],
+  vi: ["phút", "Chế độ gọi", "Chỉ chat", "Xếp hạng", "Thường", "Trực tuyến", "Ngoại tuyến", "Đang chơi"]
+};
+
+const CHALLENGE_FORM_KEYS = ["challenge.friend", "challenge.communication", "challenge.timeControl", "challenge.gameType", "challenge.myColor", "challenge.send", "challenge.customTime"];
+const challengeFormRows = {
+  en: ["Challenge Friend", "Communication", "Time control", "Game type", "My color", "Send Challenge", "Custom time"],
+  ar: ["تحدي صديق", "التواصل", "التحكم بالوقت", "نوع المباراة", "لوني", "إرسال التحدي", "وقت مخصص"],
+  fr: ["Défier un ami", "Communication", "Cadence", "Type de partie", "Ma couleur", "Envoyer le défi", "Temps personnalisé"],
+  es: ["Desafiar a un amigo", "Comunicación", "Control de tiempo", "Tipo de partida", "Mi color", "Enviar desafío", "Tiempo personalizado"],
+  de: ["Freund herausfordern", "Kommunikation", "Bedenkzeit", "Partietyp", "Meine Farbe", "Herausforderung senden", "Eigene Zeit"],
+  pt: ["Desafiar amigo", "Comunicação", "Controlo de tempo", "Tipo de jogo", "A minha cor", "Enviar desafio", "Tempo personalizado"],
+  it: ["Sfida un amico", "Comunicazione", "Tempo di gioco", "Tipo di partita", "Il mio colore", "Invia sfida", "Tempo personalizzato"],
+  nl: ["Vriend uitdagen", "Communicatie", "Speeltempo", "Speltype", "Mijn kleur", "Uitdaging sturen", "Aangepaste tijd"],
+  tr: ["Arkadaşına meydan oku", "İletişim", "Süre kontrolü", "Oyun türü", "Rengim", "Meydan okuma gönder", "Özel süre"],
+  ru: ["Вызвать друга", "Связь", "Контроль времени", "Тип партии", "Мой цвет", "Отправить вызов", "Свое время"],
+  "zh-CN": ["挑战好友", "交流方式", "时间控制", "对局类型", "我的颜色", "发送挑战", "自定义时间"],
+  hi: ["मित्र को चुनौती दें", "संचार", "समय नियंत्रण", "गेम प्रकार", "मेरा रंग", "चुनौती भेजें", "कस्टम समय"],
+  ur: ["دوست کو چیلنج کریں", "رابطہ", "وقت کا کنٹرول", "کھیل کی قسم", "میرا رنگ", "چیلنج بھیجیں", "مخصوص وقت"],
+  bn: ["বন্ধুকে চ্যালেঞ্জ করুন", "যোগাযোগ", "সময় নিয়ন্ত্রণ", "খেলার ধরন", "আমার রং", "চ্যালেঞ্জ পাঠান", "কাস্টম সময়"],
+  ja: ["フレンドに挑戦", "コミュニケーション", "持ち時間", "対局タイプ", "自分の色", "挑戦を送信", "カスタム時間"],
+  ko: ["친구에게 도전", "소통 방식", "시간 설정", "게임 유형", "내 색상", "도전 보내기", "사용자 지정 시간"],
+  id: ["Tantang Teman", "Komunikasi", "Kontrol waktu", "Jenis permainan", "Warna saya", "Kirim Tantangan", "Waktu khusus"],
+  fa: ["دعوت دوست به بازی", "ارتباط", "کنترل زمان", "نوع بازی", "رنگ من", "ارسال چالش", "زمان سفارشی"],
+  pl: ["Rzuć wyzwanie znajomemu", "Komunikacja", "Tempo gry", "Typ partii", "Mój kolor", "Wyślij wyzwanie", "Własny czas"],
+  vi: ["Thách đấu bạn bè", "Liên lạc", "Thời gian", "Loại ván", "Màu quân của tôi", "Gửi thách đấu", "Thời gian tùy chỉnh"]
+};
+
 const labels = {
   en: "English", ar: "العربية", fr: "Français", es: "Español", de: "Deutsch", pt: "Português", it: "Italiano", nl: "Nederlands", tr: "Türkçe", ru: "Русский",
   "zh-CN": "简体中文", hi: "हिन्दी", ur: "اردو", bn: "বাংলা", ja: "日本語", ko: "한국어", id: "Bahasa Indonesia", fa: "فارسی", pl: "Polski", vi: "Tiếng Việt"
@@ -198,7 +270,10 @@ const dictionaries = Object.fromEntries(Object.entries(rows).map(([locale, value
   ...Object.fromEntries(EXTRA_KEYS.map((key, index) => [key, extraRows[locale]?.[index]]).filter(([, value]) => value)),
   ...Object.fromEntries(SETTINGS_KEYS.map((key, index) => [key, settingsRows[locale]?.[index]]).filter(([, value]) => value)),
   ...Object.fromEntries(PASSWORD_CONTROL_KEYS.map((key, index) => [key, passwordControlRows[locale]?.[index]]).filter(([, value]) => value)),
-  ...Object.fromEntries(DASHBOARD_KEYS.map((key, index) => [key, dashboardRows[locale]?.[index]]).filter(([, value]) => value))
+  ...Object.fromEntries(DASHBOARD_KEYS.map((key, index) => [key, dashboardRows[locale]?.[index]]).filter(([, value]) => value)),
+  ...Object.fromEntries(FOCUSED_FLOW_KEYS.map((key, index) => [key, focusedFlowRows[locale]?.[index]]).filter(([, value]) => value)),
+  ...Object.fromEntries(CHALLENGE_DETAIL_KEYS.map((key, index) => [key, challengeDetailRows[locale]?.[index]]).filter(([, value]) => value)),
+  ...Object.fromEntries(CHALLENGE_FORM_KEYS.map((key, index) => [key, challengeFormRows[locale]?.[index]]).filter(([, value]) => value))
 }]));
 export const languageOptions = Object.freeze(Object.keys(labels).map(code => Object.freeze({ code, name: labels[code] })));
 const supported = new Set(languageOptions.map(option => option.code));
@@ -224,7 +299,8 @@ export function directionForLocale(locale) {
   return ["ar", "fa", "ur"].includes(normalizeLocale(locale)) ? "rtl" : "ltr";
 }
 
-export function translate(locale, key, fallback = key) {
+export function translate(locale, key, fallback = key, values = {}) {
   const normalized = normalizeLocale(locale);
-  return dictionaries[normalized]?.[key] || dictionaries.en[key] || fallback;
+  const message = dictionaries[normalized]?.[key] || dictionaries.en[key] || fallback;
+  return String(message).replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name) => Object.hasOwn(values, name) ? String(values[name]) : match);
 }

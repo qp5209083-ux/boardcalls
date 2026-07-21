@@ -106,6 +106,7 @@ const state = {
   modalData: null,
   rematchRequest: null,
   resultVisible: false,
+  challengeTransitionId: null,
   matchmaking: false,
   matchmakingStep: 0,
   practice: {
@@ -135,6 +136,7 @@ const state = {
   notifications: [],
   unreadNotifications: 0,
   challenges: [],
+  activeChallengeMatchId: null,
   friendsTab: "friends",
   conversations: [],
   chatUnread: 0,
@@ -330,8 +332,8 @@ function countryFlag(code) {
   return `<span class="country-flag" role="img" aria-label="${escapeHTML(name)}" title="${escapeHTML(name)}">${flag}</span>`;
 }
 
-function t(key, fallback = key) {
-  return translate(state.user.preferences?.language || initialLanguage, key, fallback);
+function t(key, fallback = key, values = {}) {
+  return translate(state.user.preferences?.language || initialLanguage, key, fallback, values);
 }
 
 function applyThemePreference(inputMode, { persist = true } = {}) {
@@ -486,6 +488,7 @@ function applyFriends(result) {
 
 function applySocial(result) {
   if (!result) return;
+  const wasWaitingForChallenge = state.modal === "challenge-waiting";
   applyFriends(result);
   state.friendRequests = Array.isArray(result.incomingRequests) ? result.incomingRequests : [];
   state.outgoingRequests = Array.isArray(result.outgoingRequests) ? result.outgoingRequests : [];
@@ -493,6 +496,16 @@ function applySocial(result) {
   state.notifications = Array.isArray(result.notifications) ? result.notifications : [];
   state.unreadNotifications = Number(result.unreadCount) || 0;
   state.challenges = Array.isArray(result.challenges) ? result.challenges : [];
+  state.activeChallengeMatchId = typeof result.activeChallengeMatchId === "string" ? result.activeChallengeMatchId : null;
+  const pendingOutgoing = state.challenges.find(challenge => challenge.direction === "outgoing" && challenge.status === "pending");
+  if (!state.game && pendingOutgoing && !state.activeChallengeMatchId) {
+    state.modal = "challenge-waiting";
+    state.modalData = { challengeId: pendingOutgoing.id };
+  } else if (wasWaitingForChallenge && !pendingOutgoing) {
+    state.modal = null;
+    state.modalData = null;
+  }
+  if (state.activeChallengeMatchId && state.gameId !== state.activeChallengeMatchId) void enterChallengeMatch(state.activeChallengeMatchId, { announce: true });
 }
 
 function applyConversations(result) {
@@ -551,7 +564,7 @@ async function refreshFriends({ rerender = true } = {}) {
   } catch (error) {
     if (error.code === "AUTH_REQUIRED") applyFriends({ friends: [], onlineCount: 0 });
   }
-  if (rerender && ["home", "friends"].includes(state.view)) render();
+  if (rerender && (["home", "friends"].includes(state.view) || state.modal === "challenge-waiting")) render();
 }
 
 function applyGameHistory(result) {
@@ -1000,28 +1013,28 @@ function homeView() {
   const finishedGames = state.user.wins + state.user.losses;
   const winRate = finishedGames ? Math.round((state.user.wins / finishedGames) * 100) : 0;
   const friendSummary = state.friends.length
-    ? `${state.friends.length} added · ${onlineFriends.length} online`
-    : "0 friends added";
+    ? `${state.friends.length} ${t("nav.friends", "friends")} · ${onlineFriends.length} ${t("common.online", "online")}`
+    : `0 ${t("nav.friends", "friends")}`;
   const friendRows = onlineFriends.length
-    ? onlineFriends.slice(0, 2).map(friend => `<div class="friend-row">${profileAvatar(friend.username, "", friend.avatar)}<span class="status online"></span><div class="grow">${profileName(friend.username)}<div class="muted" style="font-size:10px">${friend.rating} · Online</div></div><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">View</button></div>`).join("")
-    : `<div class="empty-state" style="padding:22px 10px">${icon("users",28)}<h3 style="margin:10px 0 4px;color:var(--ink)">${state.friends.length ? "No friends online" : "Your friend list is empty"}</h3><p>${state.friends.length ? "Your added friends are offline right now." : "Add a registered player by username to see them here."}</p><button class="btn btn-light btn-sm" data-view="friends">${state.friends.length ? "View friends" : "Add a friend"}</button></div>`;
+    ? onlineFriends.slice(0, 2).map(friend => `<div class="friend-row">${profileAvatar(friend.username, "", friend.avatar)}<span class="status online"></span><div class="grow">${profileName(friend.username)}<div class="muted" style="font-size:10px">${friend.rating} · ${t("common.online", "Online")}</div></div><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">${t("nav.profile", "Profile")}</button></div>`).join("")
+    : `<div class="empty-state" style="padding:22px 10px">${icon("users",28)}<h3 style="margin:10px 0 4px;color:var(--ink)">${t("nav.friends", "Friends")}</h3><p>${t("friends.add", "Add a registered player by username.")}</p><button class="btn btn-light btn-sm" data-view="friends">${state.friends.length ? t("nav.friends", "Friends") : t("friends.add", "Add friend")}</button></div>`;
   return shell(`<section class="home-hero">
     <div class="home-hero-copy"><div class="eyebrow" style="color:#5ee2af">${t("home.boardReady", "Your board is ready")}</div><h2>${t("home.heroTitle", "Every great game starts with a call.")}</h2><p>${t("home.heroBody", "Match with a player near your rating, choose chat or call mode, and make the first move.")}</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} ${t("nav.play", "Play online")}</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} ${t("nav.friends", "Play with a friend")}</button></div></div>${miniBoard()}
   </section>
   <div class="home-grid">
     <div class="stack">
-      <section class="card card-pad"><div class="section-head"><div><h2>Choose your game</h2><p class="muted">Competitive or casual—you set the tone.</p></div></div><div class="play-modes">
-        <button class="play-mode" data-action="quick-match"><span class="play-mode-icon">${icon("globe",22)}</span><h3>Play online</h3><p>Ranked matchmaking near your level</p></button>
-        <button class="play-mode" data-action="friend-setup"><span class="play-mode-icon">${icon("users",22)}</span><h3>Play with a friend</h3><p>Send an invite or private link</p></button>
+      <section class="card card-pad"><div class="section-head"><div><h2>${t("nav.play", "Play")}</h2><p class="muted">${t("home.heroBody", "Choose how you want to play.")}</p></div></div><div class="play-modes">
+        <button class="play-mode" data-action="quick-match"><span class="play-mode-icon">${icon("globe",22)}</span><h3>${t("nav.play", "Play")} · ${t("common.online", "Online")}</h3><p>${t("home.readyNext", "Ready for your next move?")}</p></button>
+        <button class="play-mode" data-action="friend-setup"><span class="play-mode-icon">${icon("users",22)}</span><h3>${t("challenge.friend", "Challenge Friend")}</h3><p>${t("nav.friends", "Friends")}</p></button>
       </div></section>
-      <section class="card card-pad"><div class="section-head"><div><h3>Recent games</h3><p class="muted">Games completed on your account</p></div><button class="link-button" data-view="profile">See all</button></div>
+      <section class="card card-pad"><div class="section-head"><div><h3>${t("profile.history", "Match history")}</h3><p class="muted">BoardCall</p></div><button class="link-button" data-view="profile">${t("common.more", "More")}</button></div>
         ${gameHistoryRows(state.recentGames.slice(0, 3), { compact: true })}
       </section>
     </div>
     <aside class="stack">
       <section class="card card-pad"><div class="section-head"><div><h3>${t("profile.history", "Match history")}</h3><p class="muted">BoardCall</p></div><span class="badge">${state.recentGames.length}</span></div><div class="stats-row"><div class="stat"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating}</strong></div><div class="stat"><small>${t("profile.wins", "Wins")}</small><strong>${state.user.wins}</strong></div><div class="stat"><small>${t("profile.games", "Games")}</small><strong>${finishedGames}</strong></div></div></section>
-      <section class="card daily-lesson"><div class="lesson-art">${icon("play",32)}</div><div class="card-pad"><span class="badge orange">Practice</span><h3 style="margin:12px 0 5px">Train against a bot</h3><p class="muted" style="font-size:12px">Choose a real engine difficulty and review the game afterward.</p><button class="btn btn-dark wide btn-sm" data-view="practice">Open Practice</button></div></section>
-      <section class="card card-pad"><div class="section-head"><div><h3>Friends</h3><p class="muted">${friendSummary}</p></div><button class="link-button" data-view="friends">View all</button></div>${friendRows}</section>
+      <section class="card daily-lesson"><div class="lesson-art">${icon("play",32)}</div><div class="card-pad"><span class="badge orange">${t("nav.practice", "Practice")}</span><h3 style="margin:12px 0 5px">${t("nav.practice", "Practice")}</h3><p class="muted" style="font-size:12px">${t("practice.unlimited", "Unlimited time")}</p><button class="btn btn-dark wide btn-sm" data-view="practice">${t("nav.practice", "Practice")}</button></div></section>
+      <section class="card card-pad"><div class="section-head"><div><h3>${t("nav.friends", "Friends")}</h3><p class="muted">${friendSummary}</p></div><button class="link-button" data-view="friends">${t("common.more", "More")}</button></div>${friendRows}</section>
     </aside>
   </div>`);
 }
@@ -1945,17 +1958,17 @@ function legacyFriendsView() {
 }
 
 function friendsView() {
-  const tabs = `<div class="friends-tabs" role="tablist">${[["friends","Friends",state.friends.length],["requests","Requests",state.friendRequests.length + state.challenges.length],["chats","Chats",state.chatUnread]].map(([tab,label,count]) => `<button role="tab" aria-selected="${state.friendsTab === tab}" class="${state.friendsTab === tab ? "active" : ""}" data-friends-tab="${tab}">${label}${count ? `<span>${Math.min(99,count)}</span>` : ""}</button>`).join("")}</div>`;
-  const findPlayer = `<aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Real accounts only</div><h2 style="margin-bottom:7px">Build your friend list</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Search a registered username and send a request. Friendships are mutual.</p></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Enter the exact username of a real BoardCall account.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} Send request</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">View profile</button></div></form></section></aside>`;
+  const tabs = `<div class="friends-tabs" role="tablist">${[["friends",t("nav.friends", "Friends"),state.friends.length],["requests",t("friends.requests", "Requests"),state.friendRequests.length + state.challenges.length],["chats",t("nav.chat", "Chat"),state.chatUnread]].map(([tab,label,count]) => `<button role="tab" aria-selected="${state.friendsTab === tab}" class="${state.friendsTab === tab ? "active" : ""}" data-friends-tab="${tab}">${label}${count ? `<span>${Math.min(99,count)}</span>` : ""}</button>`).join("")}</div>`;
+  const findPlayer = `<aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">BoardCall</div><h2 style="margin-bottom:7px">${t("friends.add", "Add friend")}</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">${t("nav.friends", "Friends")}</p></section><section class="card card-pad"><h3>${t("friends.add", "Add friend")}</h3><p class="muted" style="font-size:12px">BoardCall</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="${t("settings.username", "Username")}" aria-label="${t("settings.username", "Username")}" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} ${t("friends.add", "Add friend")}</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">${t("nav.profile", "Profile")}</button></div></form></section></aside>`;
   if (state.friendsTab === "friends") {
-    const friendCards = state.friends.length ? state.friends.map(friend => `<article class="friend-card" data-friend-name="${escapeHTML(friend.username.toLowerCase())}">${profileAvatar(friend.username,"",friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow">${profileName(friend.username,"",friend.role)}<div class="muted" style="font-size:11px">${friend.rating} ${t("profile.rating", "rating")} · ${friend.inGame ? "In a game" : friend.online ? "Online" : "Offline"}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-friend" data-friend-id="${friend.id}" ${friend.online && !friend.inGame ? "" : "disabled"}>${icon("play",13)} ${friend.inGame ? "In game" : t("common.challenge", "Challenge")}</button><button class="btn btn-light btn-sm" data-action="open-friend-chat" data-friend-id="${friend.id}">${icon("message",13)} ${t("nav.chat", "Chat")}</button><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">${t("nav.profile", "Profile")}</button><button class="btn btn-ghost btn-sm" data-action="remove-friend" data-friend-id="${friend.id}" data-name="${escapeHTML(friend.username)}">${t("common.remove", "Remove")}</button><button class="btn btn-ghost btn-sm" data-action="block-user" data-user-id="${friend.id}" data-name="${escapeHTML(friend.username)}">${t("common.block", "Block")}</button></div></article>`).join("") : `<div class="empty-state">${icon("users",32)}<h3>0 friends</h3><p>Your account starts with no friends. Add a registered BoardCall player by their exact username.</p></div>`;
-    return shell(`${tabs}<div class="page-grid"><section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Only accepted friends can start a private chat.</p></div><span class="badge">${state.friendsOnline} online · ${state.friends.length} total</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends" ${state.friends.length ? "" : "disabled"}></div><div id="friend-list" class="stack" style="margin-top:17px">${friendCards}</div></section>${findPlayer}</div>`);
+    const friendCards = state.friends.length ? state.friends.map(friend => `<article class="friend-card" data-friend-name="${escapeHTML(friend.username.toLowerCase())}">${profileAvatar(friend.username,"",friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow">${profileName(friend.username,"",friend.role)}<div class="muted" style="font-size:11px">${friend.rating} ${t("profile.rating", "rating")} · ${friend.inGame ? t("common.inGame", "In a game") : friend.online ? t("common.online", "Online") : t("common.offline", "Offline")}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-friend" data-friend-id="${friend.id}" ${friend.online && !friend.inGame ? "" : "disabled"}>${icon("play",13)} ${friend.inGame ? t("common.inGame", "In a game") : t("common.challenge", "Challenge")}</button><button class="btn btn-light btn-sm" data-action="open-friend-chat" data-friend-id="${friend.id}">${icon("message",13)} ${t("nav.chat", "Chat")}</button><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">${t("nav.profile", "Profile")}</button><button class="btn btn-ghost btn-sm" data-action="remove-friend" data-friend-id="${friend.id}" data-name="${escapeHTML(friend.username)}">${t("common.remove", "Remove")}</button><button class="btn btn-ghost btn-sm" data-action="block-user" data-user-id="${friend.id}" data-name="${escapeHTML(friend.username)}">${t("common.block", "Block")}</button></div></article>`).join("") : `<div class="empty-state">${icon("users",32)}<h3>0 friends</h3><p>Your account starts with no friends. Add a registered BoardCall player by their exact username.</p></div>`;
+    return shell(`${tabs}<div class="page-grid"><section class="card card-pad"><div class="section-head"><div><h2>${t("nav.friends", "Friends")}</h2><p class="muted">BoardCall</p></div><span class="badge">${state.friendsOnline} ${t("common.online", "online")} · ${state.friends.length}</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" aria-label="${t("nav.friends", "Friends")}" placeholder="${t("nav.friends", "Friends")}" ${state.friends.length ? "" : "disabled"}></div><div id="friend-list" class="stack" style="margin-top:17px">${friendCards}</div></section>${findPlayer}</div>`);
   }
   if (state.friendsTab === "requests") {
-    const requests = state.friendRequests.length ? state.friendRequests.map(request => `<article class="friend-card">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username,"",request.player.role)}<div class="muted" style="font-size:11px">${request.player.rating} ${t("profile.rating", "rating")}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">${t("common.accept", "Accept")}</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">${t("common.decline", "Decline")}</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">${t("common.block", "Block")}</button></div></article>`).join("") : `<div class="empty-state">${icon("mail",30)}<h3>No friend requests</h3><p>Incoming requests will appear here in real time.</p></div>`;
-    const challenges = state.challenges.map(challenge => `<article class="friend-card">${profileAvatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow">${profileName(challenge.player?.username || "Player","",challenge.player?.role)}<div class="muted" style="font-size:11px">${challenge.settings.minutes} min · ${challenge.settings.mode === "call" ? "Call Mode" : "Chat Only"} · ${challenge.settings.rated ? "Rated" : "Casual"}</div></div><div class="actions">${challenge.direction === "incoming" ? `<button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">Decline</button>` : `<button class="btn btn-light btn-sm" data-action="cancel-challenge" data-challenge-id="${challenge.id}">Cancel challenge</button>`}</div></article>`).join("");
+    const requests = state.friendRequests.length ? state.friendRequests.map(request => `<article class="friend-card">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username,"",request.player.role)}<div class="muted" style="font-size:11px">${request.player.rating} ${t("profile.rating", "rating")}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">${t("common.accept", "Accept")}</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">${t("common.decline", "Decline")}</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">${t("common.block", "Block")}</button></div></article>`).join("") : `<div class="empty-state">${icon("mail",30)}<h3>${t("friends.requests", "Friend requests")}</h3><p>BoardCall</p></div>`;
+    const challenges = state.challenges.map(challenge => `<article class="friend-card">${profileAvatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow">${profileName(challenge.player?.username || "Player","",challenge.player?.role)}<div class="muted" style="font-size:11px">${challenge.settings.minutes} ${t("challenge.minutes", "minutes")} · ${challenge.settings.mode === "call" ? t("challenge.call", "Call Mode") : t("challenge.chat", "Chat Only")} · ${challenge.settings.rated ? t("challenge.rated", "Rated") : t("challenge.casual", "Casual")}</div></div><div class="actions">${challenge.direction === "incoming" ? `<button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">${t("common.accept", "Accept")}</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">${t("common.decline", "Decline")}</button>` : `<button class="btn btn-light btn-sm" data-action="cancel-challenge" data-challenge-id="${challenge.id}">${t("challenge.cancel", "Cancel Challenge")}</button>`}</div></article>`).join("");
     const sent = state.outgoingRequests.map(request => `<div class="friend-row">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username,"",request.player.role)}<div class="muted" style="font-size:11px">Awaiting response</div></div><span class="badge">Pending</span></div>`).join("");
-    return shell(`${tabs}<div class="page-grid"><div class="stack"><section class="card card-pad"><div class="section-head"><div><h2>${t("friends.requests", "Friend requests")}</h2><p class="muted">${t("common.accept", "Accept")}, ${t("common.decline", "decline")}, or ${t("common.block", "block")}.</p></div><span class="badge">${state.friendRequests.length}</span></div><div class="stack">${requests}</div></section>${challenges ? `<section class="card card-pad"><h2>Game challenges</h2><div class="stack">${challenges}</div></section>` : ""}${sent ? `<section class="card card-pad"><h2>Sent requests</h2>${sent}</section>` : ""}</div>${findPlayer}</div>`);
+    return shell(`${tabs}<div class="page-grid"><div class="stack"><section class="card card-pad"><div class="section-head"><div><h2>${t("friends.requests", "Friend requests")}</h2><p class="muted">${t("common.accept", "Accept")} · ${t("common.decline", "Decline")} · ${t("common.block", "Block")}</p></div><span class="badge">${state.friendRequests.length}</span></div><div class="stack">${requests}</div></section>${challenges ? `<section class="card card-pad"><h2>${t("challenge.friend", "Game challenges")}</h2><div class="stack">${challenges}</div></section>` : ""}${sent ? `<section class="card card-pad"><h2>${t("challenge.sent", "Sent requests")}</h2>${sent}</section>` : ""}</div>${findPlayer}</div>`);
   }
   const conversations = state.conversations.length ? state.conversations.map(conversation => `<button class="conversation-row ${state.activeConversation?.id === conversation.id ? "active" : ""}" data-action="open-conversation" data-conversation-id="${conversation.id}">${avatar(conversation.friend.username,"",conversation.friend.avatar)}<span class="grow"><strong class="player-name-wrap">${escapeHTML(conversation.friend.username)}${ownerBadge(conversation.friend.role)}</strong><small>${escapeHTML(conversation.latestMessage?.text || "Start your private conversation")}</small></span><span class="conversation-meta"><time>${conversation.latestMessage ? gameWhen(conversation.latestMessage.createdAt) : ""}</time>${conversation.unreadCount ? `<b>${Math.min(99,conversation.unreadCount)}</b>` : ""}</span></button>`).join("") : `<div class="empty-state">${icon("message",34)}<h3>No conversations yet</h3><p>Open Chat from an accepted friend card to start messaging.</p><button class="btn btn-light btn-sm" data-friends-tab="friends">View friends</button></div>`;
   const active = state.activeConversation;
@@ -1974,26 +1987,28 @@ const practiceBots = [
 ];
 
 function practiceView() {
-  const history = state.practiceHistory.length ? `<section class="card card-pad practice-history"><div class="section-head"><div><h2>Practice history</h2><p class="muted">Saved separately from rated games</p></div></div>${state.practiceHistory.slice(0,6).map(game => `<div class="match-row"><span class="avatar">${escapeHTML(practiceBots.find(bot => bot.id === game.bot?.id)?.piece || "♟")}</span><div class="grow"><strong>${escapeHTML(game.bot?.name || "BoardCall Bot")}</strong><div class="muted" style="font-size:11px">${game.noTimer ? "No timer" : `${game.minutes} min`} · ${game.moveCount} moves · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? "Won" : game.result === "loss" ? "Lost" : "Draw"}</span><button class="btn btn-ghost btn-icon" data-action="review-practice" data-game-id="${game.id}" aria-label="Review practice game">${icon("barChart",17)}</button></div>`).join("")}</section>` : "";
-  return shell(`<section class="practice-hero"><div><div class="eyebrow">BoardCall Practice</div><h2>Train against a real chess engine.</h2><p>Choose a bot, set your board preferences, then review every move. Practice never changes your online rating.</p></div><div class="practice-shield">${icon("shield",34)}<strong>Training only</strong><span>No bots in ranked matchmaking</span></div></section><section class="practice-grid">${practiceBots.map(bot => `<article class="card practice-bot-card"><div class="practice-bot-art"><span>${bot.piece}</span><div><small>${escapeHTML(bot.level)}</small><strong>${escapeHTML(bot.name)}</strong></div></div><div class="card-pad"><div class="row between"><span class="badge">Estimated ELO ${escapeHTML(bot.elo)}</span><span class="engine-dot" title="Engine-powered"></span></div><p>${escapeHTML(bot.desc)}</p><button class="btn btn-primary wide" data-action="choose-practice-bot" data-bot-id="${bot.id}">Start Practice</button></div></article>`).join("")}</section>${history}`);
+  const history = state.practiceHistory.length ? `<section class="card card-pad practice-history"><div class="section-head"><div><h2>${t("profile.history", "Match history")}</h2><p class="muted">${t("nav.practice", "Practice")}</p></div></div>${state.practiceHistory.slice(0,6).map(game => `<div class="match-row"><span class="avatar">${escapeHTML(practiceBots.find(bot => bot.id === game.bot?.id)?.piece || "♟")}</span><div class="grow"><strong>${escapeHTML(game.bot?.name || "BoardCall Bot")}</strong><div class="muted" style="font-size:11px">${t("practice.unlimited", "Unlimited time")} · ${game.moveCount} ${t("game.moves", "moves")} · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? t("result.victory", "Won") : game.result === "loss" ? t("result.defeat", "Lost") : t("result.drawn", "Draw")}</span><button class="btn btn-ghost btn-icon" data-action="review-practice" data-game-id="${game.id}" aria-label="${t("game.review", "Review Game")}">${icon("barChart",17)}</button></div>`).join("")}</section>` : "";
+  return shell(`<section class="practice-hero"><div><div class="eyebrow">BoardCall ${t("nav.practice", "Practice")}</div><h2>${t("nav.practice", "Practice")}</h2><p>${t("home.heroBody", "Train against a chess engine and review every move.")}</p></div><div class="practice-shield">${icon("shield",34)}<strong>${t("nav.practice", "Practice")}</strong><span>${t("practice.unlimited", "Unlimited time")}</span></div></section><section class="practice-grid">${practiceBots.map(bot => `<article class="card practice-bot-card"><div class="practice-bot-art"><span>${bot.piece}</span><div><small>${t("nav.practice", "Practice")}</small><strong>${escapeHTML(bot.name)}</strong></div></div><div class="card-pad"><div class="row between"><span class="badge">${t("profile.rating", "Rating")} ${escapeHTML(bot.elo)}</span><span class="engine-dot" title="BoardCall"></span></div><p>${t("home.readyNext", "Ready for your next move?")}</p><button class="btn btn-primary wide" data-action="choose-practice-bot" data-bot-id="${bot.id}">${t("nav.practice", "Practice")}</button></div></article>`).join("")}</section>${history}`);
 }
 
 function gameWhen(value) {
   const timestamp = Number(value);
-  if (!Number.isFinite(timestamp)) return "Completed";
+  if (!Number.isFinite(timestamp)) return t("common.done", "Done");
   const elapsed = Math.max(0, Date.now() - timestamp);
-  if (elapsed < 60_000) return "Just now";
-  if (elapsed < 60 * 60_000) return `${Math.floor(elapsed / 60_000)}m ago`;
-  if (elapsed < 24 * 60 * 60_000) return `${Math.floor(elapsed / (60 * 60_000))}h ago`;
-  if (elapsed < 7 * 24 * 60 * 60_000) return `${Math.floor(elapsed / (24 * 60 * 60_000))}d ago`;
-  return new Date(timestamp).toLocaleDateString([], { month: "short", day: "numeric", year: new Date(timestamp).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  const locale = normalizeLocale(state.user.preferences?.language || initialLanguage);
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  if (elapsed < 60_000) return relative.format(0, "second");
+  if (elapsed < 60 * 60_000) return relative.format(-Math.floor(elapsed / 60_000), "minute");
+  if (elapsed < 24 * 60 * 60_000) return relative.format(-Math.floor(elapsed / (60 * 60_000)), "hour");
+  if (elapsed < 7 * 24 * 60 * 60_000) return relative.format(-Math.floor(elapsed / (24 * 60 * 60_000)), "day");
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", year: new Date(timestamp).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }).format(new Date(timestamp));
 }
 
 function gameHistoryRows(games, { compact = false } = {}) {
-  if (!games.length) return `<div class="empty-state" style="padding:${compact ? "26px 10px" : "34px 12px"}">${icon("barChart",30)}<h3 style="margin:10px 0 4px;color:var(--ink)">No completed games yet</h3><p>Your real matches will appear here after they finish.</p><button class="btn btn-primary btn-sm" data-action="quick-match">Play your first game</button></div>`;
+  if (!games.length) return `<div class="empty-state" style="padding:${compact ? "26px 10px" : "34px 12px"}">${icon("barChart",30)}<h3 style="margin:10px 0 4px;color:var(--ink)">${t("profile.history", "Match history")}</h3><p>${t("home.readyNext", "Ready for your next move?")}</p><button class="btn btn-primary btn-sm" data-action="quick-match">${t("nav.play", "Play")}</button></div>`;
   return games.map(game => {
-    const label = game.result === "win" ? "Won" : game.result === "loss" ? "Lost" : "Draw";
-    return `<div class="match-row">${profileAvatar(game.opponent.username, "", game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username, "", game.opponent.role)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.moveCount} ${game.moveCount === 1 ? "move" : "moves"} · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${label}</span>${game.plies ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="Review game against ${escapeHTML(game.opponent.username)}">${icon("barChart",17)}</button>` : ""}</div>`;
+    const label = game.result === "win" ? t("result.victory", "Won") : game.result === "loss" ? t("result.defeat", "Lost") : t("result.drawn", "Draw");
+    return `<div class="match-row">${profileAvatar(game.opponent.username, "", game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username, "", game.opponent.role)}<div class="muted" style="font-size:11px">${game.minutes} ${t("challenge.minutes", "minutes")} · ${game.moveCount} ${t("game.moves", "moves")} · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${label}</span>${game.plies ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="${t("game.review", "Review Game")}">${icon("barChart",17)}</button>` : ""}</div>`;
   }).join("");
 }
 
@@ -2010,7 +2025,7 @@ function profileView() {
     ? `<section class="card card-pad"><div class="section-head"><div><h3>Staff tools</h3><p class="muted">Reports, suspensions, and audit history</p></div><span class="badge">${escapeHTML(state.user.role)}</span></div><button class="btn btn-primary wide" data-view="admin">${icon("shield",15)} Open moderation dashboard</button></section>`
     : "";
   return shell(`<div class="page-grid"><div class="stack">
-    <section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${profileName(state.user.username, "", state.user.role)}</h2><p>${escapeHTML(state.user.email)} · ${memberSince()}</p><div class="row" style="margin-top:9px"><span class="badge">${state.recentGames.length} ${t("profile.games", "games")}</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} BoardCall</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} ${t("common.continue", "Edit")}</button></div><div class="profile-stats"><div class="profile-stat"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>${t("profile.wins", "Wins")}</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>${t("profile.losses", "Losses")}</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>${t("profile.games", "Games")}</small><strong>${finished}</strong></div></div></section>
+    <section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${profileName(state.user.username, "", state.user.role)}</h2><p>${escapeHTML(state.user.email)} · ${memberSince()}</p><div class="row" style="margin-top:9px"><span class="badge">${state.recentGames.length} ${t("profile.games", "games")}</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} BoardCall</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} ${t("common.edit", "Edit")}</button></div><div class="profile-stats"><div class="profile-stat"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>${t("profile.wins", "Wins")}</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>${t("profile.losses", "Losses")}</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>${t("profile.games", "Games")}</small><strong>${finished}</strong></div></div></section>
     <section class="card card-pad"><div class="section-head"><div><h3>${t("profile.history", "Match history")}</h3><p class="muted">BoardCall</p></div><span class="badge">${state.recentGames.length} ${t("profile.games", "games")}</span></div>${gameHistoryRows(state.recentGames)}</section>
   </div><aside class="stack">
     <section class="card card-pad"><div class="section-head"><div><h3>Account rating</h3><p class="muted">Current rapid rating</p></div><span class="badge">Live data</span></div><div class="empty-state" style="padding:22px 12px"><strong style="font-size:34px;color:var(--ink)">${state.user.rating}</strong><p>Rating history will appear here when rated result tracking is enabled.</p></div></section>
@@ -2117,7 +2132,7 @@ function settingsContent() {
   if (state.settingsTab === "Account") {
     const staffTools = ["admin", "owner"].includes(state.user.role) ? `<div class="setting-row"><div><h4>Moderation dashboard</h4><p>Review reports, warnings, suspensions, and audit history.</p></div><button class="btn btn-primary btn-sm" data-view="admin">Open dashboard</button></div>` : "";
     const countryOptions = state.countries.map(country => `<option value="${country.code}" ${country.code === state.user.countryCode ? "selected" : ""}>${countryEmoji(country.code)} ${escapeHTML(country.name)}</option>`).join("");
-    return `<h2>${t("settings.account", "Account")}</h2><p class="muted">BoardCall account and profile.</p><div class="setting-row"><div><h4>${t("settings.email", "Email address")}</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">${t("common.continue", "Change")}</button></div><div class="setting-row"><div><h4>${t("settings.changePassword", "Change Password")}</h4><p>${t("recovery.body", "Confirm with a secure email code.")}</p></div><button class="btn btn-light btn-sm" data-action="change-password">${t("settings.changePassword", "Change Password")}</button></div><div class="setting-row"><div><h4>${t("settings.username", "Username")}</h4><p>${identityLabel(state.user.username, state.user.role, state.user.countryCode)}</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">${t("common.continue", "Edit")}</button></div><div class="setting-row"><div><h4>${t("settings.country", "Country")}</h4><p>${t("settings.privacy", "Privacy")}</p></div><select id="country-setting" aria-label="${t("settings.country", "Country")}"><option value="">—</option>${countryOptions}</select></div>${staffTools}<div class="setting-row"><div><h4>${t("common.logout", "Log out")}</h4><p>BoardCall</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} ${t("common.logout", "Log out")}</button></div>`;
+    return `<h2>${t("settings.account", "Account")}</h2><p class="muted">BoardCall account and profile.</p><div class="setting-row"><div><h4>${t("settings.email", "Email address")}</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">${t("common.continue", "Change")}</button></div><div class="setting-row"><div><h4>${t("settings.changePassword", "Change Password")}</h4><p>${t("recovery.body", "Confirm with a secure email code.")}</p></div><button class="btn btn-light btn-sm" data-action="change-password">${t("settings.changePassword", "Change Password")}</button></div><div class="setting-row"><div><h4>${t("settings.username", "Username")}</h4><p>${identityLabel(state.user.username, state.user.role, state.user.countryCode)}</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">${t("common.edit", "Edit")}</button></div><div class="setting-row"><div><h4>${t("settings.country", "Country")}</h4><p>${t("settings.privacy", "Privacy")}</p></div><select id="country-setting" aria-label="${t("settings.country", "Country")}"><option value="">—</option>${countryOptions}</select></div>${staffTools}<div class="setting-row"><div><h4>${t("common.logout", "Log out")}</h4><p>BoardCall</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} ${t("common.logout", "Log out")}</button></div>`;
   }
   if (state.settingsTab === "Appearance") {
     const selectedTheme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "light";
@@ -2156,6 +2171,13 @@ function modalView() {
     ];
     return `<div class="modal-backdrop mobile-menu-backdrop"><section class="modal mobile-menu-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-menu-title"><div class="row between"><div><div class="eyebrow">BoardCall</div><h2 id="mobile-menu-title">${t("common.more", "More")}</h2></div><button class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="Close menu">${icon("x",18)}</button></div><div class="mobile-menu-grid">${menuItems.map(([target,ico,label,description]) => `<button data-action="mobile-menu-target" data-target="${target}"><span>${icon(ico,20)}</span><span><strong>${label}</strong><small>${description}</small></span>${icon("arrow",16)}</button>`).join("")}</div><button class="btn btn-danger wide mobile-menu-logout" data-action="logout">${icon("logOut",16)} ${t("common.logout", "Log out")}</button></section></div>`;
   }
+  if (state.modal === "challenge-waiting") {
+    const challenge = state.challenges.find(entry => entry.direction === "outgoing" && entry.status === "pending" && (!state.modalData?.challengeId || entry.id === state.modalData.challengeId));
+    if (!challenge) return "";
+    const username = challenge.player?.username || t("nav.friends", "Friend");
+    const secondsLeft = Math.max(0, Math.ceil((Number(challenge.expiresAt) - Date.now()) / 1000));
+    return `<div class="modal-backdrop challenge-waiting-backdrop"><section class="modal challenge-waiting-modal" role="dialog" aria-modal="true" aria-labelledby="challenge-waiting-title"><div class="challenge-waiting-spinner">${icon("clock",28)}</div>${profileAvatar(username,"lg",challenge.player?.avatar)}<div><div class="eyebrow">${t("challenge.sent", "Challenge sent")}</div><h2 id="challenge-waiting-title">${t("challenge.waiting", "Waiting for {username} to accept…", { username: escapeHTML(username) })}</h2><p class="muted">${challenge.settings.minutes} ${t("challenge.minutes", "minutes")} · ${challenge.settings.mode === "call" ? t("challenge.call", "Call Mode") : t("challenge.chat", "Chat Only")} · ${challenge.settings.rated ? t("challenge.rated", "Rated") : t("challenge.casual", "Casual")}</p><span class="badge">${secondsLeft}s</span></div><button class="btn btn-danger wide" data-action="cancel-challenge" data-challenge-id="${challenge.id}">${t("challenge.cancel", "Cancel Challenge")}</button></section></div>`;
+  }
   if (state.modal === "admin-ban") {
     return `<div class="modal-backdrop"><form class="modal stack moderation-modal" id="admin-ban-form"><div class="row between"><div><div class="eyebrow">Secure moderation</div><h2>Ban User</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="moderation-target">${avatar(state.modalData?.name || "Player", "", state.modalData?.avatar)}<div><strong>${escapeHTML(state.modalData?.name || "Player")}</strong><small>Current status: ${escapeHTML(state.modalData?.accountStatus || "active")}</small><span>${Number(state.modalData?.warningsCount) || 0} previous warnings · ${Number(state.modalData?.banCount) || 0} previous bans</span></div></div><div class="field"><label>Ban duration</label><select name="duration" required><option value="24h">24 hours</option><option value="7d">7 days</option><option value="permanent">Permanent</option></select></div><div class="field"><label>Reason / message to user</label><textarea name="reason" maxlength="1000" rows="4" placeholder="Your account has been suspended for abusive behavior."></textarea></div><label class="confirmation-check"><input type="checkbox" name="confirmed" required> I confirm this moderation action and understand it will be audited.</label><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-danger" type="submit">Confirm Ban</button></div></form></div>`;
   }
@@ -2173,11 +2195,11 @@ function modalView() {
   }
   if (state.modal === "practice-setup") {
     const bot = state.practice.bot;
-    return `<div class="modal-backdrop"><form class="modal stack practice-setup-modal" id="practice-setup-form"><div class="row between"><div><div class="eyebrow">Practice setup</div><h2>${escapeHTML(bot?.name || "Practice Bot")}</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="field"><label>Time control</label><div class="compact-options">${[["none","No timer"],["1","1 min"],["3","3 min"],["5","5 min"],["10","10 min"],["custom","Custom"]].map(([value,label]) => `<label><input type="radio" name="practiceTime" value="${value}" ${String(state.practice.setup.time) === value ? "checked" : ""}><span>${label}</span></label>`).join("")}</div><input name="customMinutes" type="number" min="1" max="60" value="${state.practice.setup.custom}" aria-label="Custom minutes"></div><div class="field"><label>Color</label><select name="practiceColor"><option value="random" ${state.practice.setup.color === "random" ? "selected" : ""}>Random</option><option value="w" ${state.practice.setup.color === "w" ? "selected" : ""}>Play White</option><option value="b" ${state.practice.setup.color === "b" ? "selected" : ""}>Play Black</option></select></div><div class="practice-toggles"><label><input type="checkbox" name="showLegal" ${state.practice.setup.showLegal ? "checked" : ""}> Show legal moves</label><label><input type="checkbox" name="allowUndo" ${state.practice.setup.allowUndo ? "checked" : ""}> Allow undo</label><label><input type="checkbox" name="coachHints" ${state.practice.setup.coachHints ? "checked" : ""}> Coach hints</label></div><div class="privacy-note">${icon("shield",16)} Practice games are separate and never affect your online rating.</div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Start Practice Game</button></div></form></div>`;
+    return `<div class="modal-backdrop practice-setup-backdrop"><form class="modal stack practice-setup-modal" id="practice-setup-form"><div class="row between practice-setup-head"><div><div class="eyebrow">${t("nav.practice", "Practice")}</div><h2>${escapeHTML(bot?.name || "Practice Bot")}</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal" aria-label="${t("common.cancel", "Close")}">${icon("x",18)}</button></div><div class="practice-unlimited-note">${icon("clock",18)}<div><strong>${t("practice.unlimited", "Unlimited time")}</strong><span>${t("practice.unlimited", "Practice games never use a countdown clock.")}</span></div></div><div class="field"><label>${t("practice.color", "Color")}</label><select name="practiceColor"><option value="random" ${state.practice.setup.color === "random" ? "selected" : ""}>${t("practice.random", "Random")}</option><option value="w" ${state.practice.setup.color === "w" ? "selected" : ""}>${t("practice.white", "Play White")}</option><option value="b" ${state.practice.setup.color === "b" ? "selected" : ""}>${t("practice.black", "Play Black")}</option></select></div><div class="practice-toggles"><label><input type="checkbox" name="showLegal" ${state.practice.setup.showLegal ? "checked" : ""}><span>${t("practice.legal", "Show legal moves")}</span></label><label><input type="checkbox" name="allowUndo" ${state.practice.setup.allowUndo ? "checked" : ""}><span>${t("practice.undo", "Allow undo")}</span></label><label><input type="checkbox" name="coachHints" ${state.practice.setup.coachHints ? "checked" : ""}><span>${t("practice.hints", "Coach hints")}</span></label></div><div class="privacy-note">${icon("shield",16)} <span>${t("nav.practice", "Practice")}</span></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">${t("common.cancel", "Cancel")}</button><button class="btn btn-primary" type="submit">${t("nav.practice", "Start Practice Game")}</button></div></form></div>`;
   }
   if (state.modal === "challenge") {
     const friend = state.friends.find(player => player.id === state.modalData?.friendId);
-    return `<div class="modal-backdrop"><form class="modal stack challenge-modal" id="challenge-form"><div class="row between"><div><div class="eyebrow">Challenge Friend</div><h2>${identityLabel(friend?.username || "Friend", friend?.role)}</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="field"><label>Communication</label><select name="mode"><option value="chat">Normal Game / Chat Only</option><option value="call">Call Mode</option></select></div><div class="field"><label>Time control</label><select name="minutes"><option value="1">1 minute</option><option value="3">3 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option><option value="custom">Custom time</option></select><input name="customMinutes" type="number" min="1" max="60" value="15" aria-label="Custom challenge minutes"></div><div class="field"><label>Game type</label><select name="rated"><option value="true">Rated</option><option value="false">Casual</option></select></div><div class="field"><label>My color</label><select name="color"><option value="random">Random</option><option value="w">I play White</option><option value="b">I play Black</option></select></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-primary" type="submit">Send Challenge</button></div></form></div>`;
+    return `<div class="modal-backdrop"><form class="modal stack challenge-modal" id="challenge-form"><div class="row between"><div><div class="eyebrow">${t("challenge.friend", "Challenge Friend")}</div><h2>${identityLabel(friend?.username || "Friend", friend?.role)}</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal" aria-label="${t("common.cancel", "Cancel")}">${icon("x",18)}</button></div><div class="field"><label>${t("challenge.communication", "Communication")}</label><select name="mode"><option value="chat">${t("challenge.chat", "Chat Only")}</option><option value="call">${t("challenge.call", "Call Mode")}</option></select></div><div class="field"><label>${t("challenge.timeControl", "Time control")}</label><select name="minutes"><option value="1">1 ${t("challenge.minutes", "minutes")}</option><option value="3">3 ${t("challenge.minutes", "minutes")}</option><option value="5" selected>5 ${t("challenge.minutes", "minutes")}</option><option value="10">10 ${t("challenge.minutes", "minutes")}</option><option value="custom">${t("challenge.customTime", "Custom time")}</option></select><input name="customMinutes" type="number" min="1" max="60" value="15" aria-label="${t("challenge.customTime", "Custom time")}"></div><div class="field"><label>${t("challenge.gameType", "Game type")}</label><select name="rated"><option value="true">${t("challenge.rated", "Rated")}</option><option value="false">${t("challenge.casual", "Casual")}</option></select></div><div class="field"><label>${t("challenge.myColor", "My color")}</label><select name="color"><option value="random">${t("practice.random", "Random")}</option><option value="w">${t("practice.white", "Play White")}</option><option value="b">${t("practice.black", "Play Black")}</option></select></div><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">${t("common.cancel", "Cancel")}</button><button class="btn btn-primary" type="submit">${t("challenge.send", "Send Challenge")}</button></div></form></div>`;
   }
   if (state.modal === "remove-friend") {
     return `<div class="modal-backdrop"><section class="modal"><h2>Remove this friend?</h2><p class="muted">${escapeHTML(state.modalData?.name || "This player")} will disappear from both friend lists. You can send another request later.</p><div class="modal-actions"><button class="btn btn-light" data-action="close-modal">Cancel</button><button class="btn btn-danger" data-action="confirm-remove-friend">Remove</button></div></section></div>`;
@@ -2322,14 +2344,14 @@ function connectSocialRealtime() {
         return;
       }
       if (eventType === "challenge-accepted" && message.event.matchId) {
-        try {
-          const result = await apiRequest(`/api/matches/${message.event.matchId}`);
-          openMatchedGame(result.match, { announce: true });
-          return;
-        } catch {}
+        await enterChallengeMatch(message.event.matchId, { announce: true });
+        return;
       }
+      if (eventType === "challenge-declined") toast(t("challenge.declined", "Your friend declined the challenge."));
+      if (eventType === "challenge-cancelled") toast(t("challenge.cancel", "Challenge cancelled."));
+      if (eventType === "challenge-expired") toast(t("challenge.expired", "Challenge expired."));
       if (state.view === "publicProfile") await refreshCurrentPublicProfile();
-      else if (["home","friends","settings"].includes(state.view) || state.modal === "notifications") render();
+      else if (["home","friends","settings"].includes(state.view) || state.modal === "notifications" || eventType.startsWith("challenge-")) render();
     }
   };
   socket.onclose = () => {
@@ -3538,8 +3560,10 @@ function startPracticeGame() {
   if (!bot) return;
   const choice = state.practice.setup.color;
   const playerColor = choice === "random" ? (Math.random() < .5 ? "w" : "b") : choice;
-  const noTimer = state.practice.setup.time === "none";
-  const minutes = noTimer ? 60 : state.practice.setup.time === "custom" ? Number(state.practice.setup.custom) : Number(state.practice.setup.time);
+  const noTimer = true;
+  const minutes = 60;
+  state.practice.setup.time = "none";
+  state.practice.setup.custom = null;
   state.game = createGame(minutes);
   state.setup = { ...state.setup, type: "practice", mode: "chat", minutes };
   state.playerColor = playerColor;
@@ -4401,15 +4425,16 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "challenge-response") {
+    actionEl.disabled = true;
     try {
       const result = await apiRequest(`/api/challenges/${actionEl.dataset.challengeId}/${actionEl.dataset.response}`, { method: "POST", body: {} });
       applySocial(result.social || result);
       state.modal = null;
       if (result.match) {
-        const match = await apiRequest(`/api/matches/${result.match}`);
-        openMatchedGame(match.match, { announce: true });
-      } else { render(); toast("Challenge declined"); }
+        await enterChallengeMatch(result.match, { announce: true });
+      } else { render(); toast(t("challenge.declined", "Challenge declined")); }
     } catch (error) { toast(error.message); }
+    finally { if (actionEl.isConnected) actionEl.disabled = false; }
     return;
   }
   if (action === "cancel-challenge") {
@@ -4522,11 +4547,8 @@ app.addEventListener("submit", async event => {
   const form = event.target;
   const data = new FormData(form);
   if (form.id === "practice-setup-form") {
-    const time = String(data.get("practiceTime") || "none");
-    const custom = Number(data.get("customMinutes"));
-    if (time === "custom" && (!Number.isInteger(custom) || custom < 1 || custom > 60)) { toast("Choose custom time between 1 and 60 minutes."); return; }
     state.practice.setup = {
-      time, custom: Number.isInteger(custom) ? custom : 15,
+      ...state.practice.setup, time: "none", custom: null,
       color: ["w","b"].includes(String(data.get("practiceColor"))) ? String(data.get("practiceColor")) : "random",
       showLegal: data.get("showLegal") === "on", allowUndo: data.get("allowUndo") === "on", coachHints: data.get("coachHints") === "on"
     };
@@ -4541,7 +4563,7 @@ app.addEventListener("submit", async event => {
       applySocial(await apiRequest("/api/challenges", { method: "POST", body: {
         friendId: state.modalData?.friendId, minutes, mode: data.get("mode"), rated: data.get("rated") === "true", color: data.get("color")
       }}));
-      state.modal = null; state.modalData = null; render(); toast("Challenge sent");
+      render(); toast(t("challenge.sent", "Challenge sent"));
     } catch (error) { toast(error.message); }
     return;
   }
@@ -5115,6 +5137,20 @@ async function initializeApp() {
     });
     if (state.view === "admin") void refreshAdmin();
     void restoreMatchmakingState();
+  }
+}
+
+async function enterChallengeMatch(matchId, { announce = false } = {}) {
+  if (!matchId || state.gameId === matchId || state.challengeTransitionId === matchId) return;
+  state.challengeTransitionId = matchId;
+  try {
+    const result = await apiRequest(`/api/matches/${encodeURIComponent(matchId)}`);
+    state.modal = null;
+    state.modalData = null;
+    openMatchedGame(result.match, { announce });
+  } catch (error) {
+    state.challengeTransitionId = null;
+    if (error.code !== "MATCH_NOT_FOUND") toast(error.message || t("challenge.joinError", "Could not enter the accepted challenge."));
   }
 }
 

@@ -639,14 +639,14 @@ export class AccountService {
     const bot = input.bot || {};
     const color = input.playerColor === "b" ? "b" : "w";
     const moves = Array.isArray(input.moves) ? input.moves.slice(0, 1000) : [];
-    const minutes = input.noTimer ? 60 : Math.max(1, Math.min(60, Number(input.minutes) || 5));
+    const minutes = 60;
     const replay = createGame(minutes);
     for (const move of moves) {
       if (!playMove(replay, move)) throw new AccountError(400, "Practice game contains an illegal move.", "INVALID_PRACTICE_GAME");
     }
-    replay.status = ["active", "checkmate", "stalemate", "draw", "resigned", "timeout"].includes(input.status)
+    replay.status = ["active", "checkmate", "stalemate", "draw", "resigned"].includes(input.status)
       ? input.status : replay.status;
-    replay.winner = input.winner === "w" || input.winner === "b" ? input.winner : null;
+    replay.winner = replay.status !== "active" && (input.winner === "w" || input.winner === "b") ? input.winner : null;
     const now = this.now();
     return this.store.mutate(database => {
       const user = database.users.find(candidate => candidate.id === userId);
@@ -660,8 +660,8 @@ export class AccountService {
           id: String(bot.id || "club"), name: String(bot.name || "Club Bot").slice(0, 40),
           level: String(bot.level || "Intermediate").slice(0, 30), elo: String(bot.elo || "1200").slice(0, 12)
         },
-        minutes: input.noTimer ? null : minutes,
-        noTimer: Boolean(input.noTimer),
+        minutes: null,
+        noTimer: true,
         assistance: {
           showLegal: input.assistance?.showLegal !== false,
           allowUndo: input.assistance?.allowUndo !== false,
