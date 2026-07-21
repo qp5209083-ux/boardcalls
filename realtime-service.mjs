@@ -144,7 +144,21 @@ export function createRealtimeService({
     rematchTimers.set(request.id, timer);
   };
 
-  const isOnline = userId => [...(socialSocketsByUser.get(userId) || [])].some(socket => socket.readyState === WebSocket.OPEN);
+  const isOnline = userId => [...websocketServer.clients]
+    .some(socket => socket.user?.id === userId && socket.readyState === WebSocket.OPEN);
+
+  const onlineUserIds = () => new Set([...websocketServer.clients]
+    .filter(socket => socket.readyState === WebSocket.OPEN && socket.user?.id)
+    .map(socket => socket.user.id));
+
+  const onlineCount = () => onlineUserIds().size;
+
+  const broadcastOnlineCount = () => {
+    const count = onlineCount();
+    for (const sockets of socialSocketsByUser.values()) {
+      for (const socket of sockets) send(socket, { type: "online-count", count });
+    }
+  };
 
   const broadcastSocialPresence = userId => {
     for (const sockets of socialSocketsByUser.values()) {
@@ -312,8 +326,9 @@ export function createRealtimeService({
       sockets.add(socket);
       let overview = null;
       try { overview = social ? await social.overview(socket.user.id) : null; } catch {}
-      send(socket, { type: "social-ready", overview, serverNow: Date.now() });
+      send(socket, { type: "social-ready", overview, onlineCount: onlineCount(), serverNow: Date.now() });
       broadcastSocialPresence(socket.user.id);
+      broadcastOnlineCount();
       socket.on("pong", () => { socket.isAlive = true; });
       socket.on("message", raw => {
         let message;
@@ -326,6 +341,7 @@ export function createRealtimeService({
         current?.delete(socket);
         if (!current?.size) socialSocketsByUser.delete(socket.user.id);
         broadcastSocialPresence(socket.user.id);
+        broadcastOnlineCount();
       });
       return;
     }
@@ -343,6 +359,7 @@ export function createRealtimeService({
       }
     }
     room.add(socket);
+    broadcastOnlineCount();
 
     send(socket, {
       type: "ready",
@@ -366,6 +383,7 @@ export function createRealtimeService({
         }
         broadcastPresence(socket.matchId);
       }
+      broadcastOnlineCount();
     });
   });
 
@@ -440,5 +458,5 @@ export function createRealtimeService({
     }
   };
 
-  return { broadcastMatch, publishSocial, isOnline, disconnectUser, close, websocketServer };
+  return { broadcastMatch, publishSocial, isOnline, onlineCount, disconnectUser, close, websocketServer };
 }

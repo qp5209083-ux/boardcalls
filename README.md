@@ -43,6 +43,8 @@ Clocks use server timestamps and turn deadlines. Browsers calculate the visible 
 
 The current live-match queue and active games are held in server memory. Run one Render service instance: a deploy or restart clears waiting and active matches, and multiple instances would not share matches. Before horizontal scaling, move live-match state to a shared service such as Redis while keeping accounts and avatars in their durable store.
 
+The public online-player total counts unique signed-in account IDs with at least one active authenticated match or social WebSocket. Opening more tabs does not increase the total, identities are never included in the public response, and a temporary count failure does not block the app. Presence is currently instance-local, so the displayed total is accurate only while BoardCall runs one service instance; use shared presence before horizontal scaling.
+
 When a server-authoritative game finishes by checkmate, resignation, draw, stalemate, or timeout, BoardCall writes the move record and atomic rating/stat updates to PostgreSQL. Home and Profile load only those completed games for the signed-in participant. New accounts display an empty history; no demo opponents or results are inserted. Saved moves can be reopened in Game Review, and other accounts cannot fetch a game they did not play.
 
 ## Real Call Mode
@@ -75,6 +77,14 @@ Every account starts with zero friends. Adding a registered username creates a p
 
 Friend challenges support Chat Only or Call Mode, 1/3/5/10/custom time, rated or casual play, and the challenger's random/White/Black color preference. Both users are validated as online friends who are not already in a game. Accepting creates one private server-authoritative match; casual results do not change ratings.
 
+## Player country, starting rating, and appearance
+
+New accounts start at **400 Elo**. Migration 005 changes only the database default and does not rewrite ratings for existing accounts; the existing 100-Elo rating floor remains in place. Practice bot Elo values are independent and unchanged.
+
+Players may optionally select an ISO 3166-1 alpha-2 country in Account settings. BoardCall stores only that chosen two-letter code and displays its accessible Unicode flag in public player contexts. It does not infer country from IP addresses, request geolocation, store precise location, or depend on a paid geo provider. Country is optional and can be removed.
+
+Appearance settings offer Light, Dark, and System. The preference is stored with the account and cached locally so the correct theme is applied before the main stylesheet paints. System mode follows the device preference, and the Capacitor runtime updates Android status/navigation bar colors with the resolved theme.
+
 ## Private friend messages
 
 Accepted friends can open **Chat** from the Friends page or either public profile. Conversations and messages are stored in PostgreSQL, delivered through the authenticated account WebSocket when the recipient is online, and retained for offline delivery. Unread counts are stored per participant and update when the conversation is opened.
@@ -89,13 +99,13 @@ The `/admin` dashboard is available only to active `owner` or `admin` accounts. 
 
 ### One-time owner bootstrap
 
-The only permitted owner email is `mm4329824@gmail.com`. Migration 002 promotes that exact account if it already exists and no owner has been assigned. If the account is created after the migration, create it through the normal signup flow first, then run this once from a trusted Render shell with `DATABASE_URL` configured:
+Owner assignment is explicit and server-side. Configure `OWNER_EMAIL` only in the trusted Render environment, create that account through the normal signup flow, then run this once from a trusted Render shell with both `DATABASE_URL` and `OWNER_EMAIL` configured:
 
 ```powershell
 npm run db:bootstrap-owner
 ```
 
-The script refuses a different email, refuses to replace an existing owner, and never accepts a browser-supplied role. Do not run it from a public client and do not put database credentials in the repository.
+The script refuses an invalid or missing `OWNER_EMAIL`, refuses to replace a different existing owner, and never accepts a browser-supplied role. An optional `--email` confirmation remains supported but must exactly match `OWNER_EMAIL`. Do not run it from a public client and do not put database credentials in the repository.
 
 ## Practice
 
@@ -140,12 +150,12 @@ Repository: `https://github.com/qp5209083-ux/boardcalls`
    | Health check path | `/api/health` |
 
 4. Keep automatic deploys on the `main` branch if that is how the current live service is configured.
-5. Keep the existing secret `DATABASE_URL` connected to the BoardCall Neon PostgreSQL database.
+5. Keep the existing secret `DATABASE_URL` connected to the BoardCall Neon PostgreSQL database. Set `TRUST_PROXY=render`; only a verified Render runtime then treats the **first** `X-Forwarded-For` entry as the real client address, following Render's documented header behavior. Set `RATE_LIMIT_STORE=postgres` for shared production rate limits. Do not also set `TRUST_PROXY_HOPS` on Render.
 6. Do not add a persistent disk or `DATA_DIR` for production account storage. PostgreSQL is the production source of truth.
 7. Keep the service at one instance while matchmaking uses in-memory live state.
 8. Configure email delivery using the steps below.
 9. Configure production STUN/TURN using the Call Mode steps above. Do not put TURN secrets in the repository.
-10. Deploy. Startup applies unapplied SQL migrations before listening. If the intended owner account did not exist when migration 002 ran, use the trusted-shell owner bootstrap described above once.
+10. Deploy. Startup applies unapplied SQL migrations before listening. If no owner exists yet, configure `OWNER_EMAIL` and use the trusted-shell owner bootstrap described above once.
 11. Check `/api/health` for `database: "postgresql"`, then test signup, login, reset, a completed rated game, WebSocket reconnection, private messages, and logout.
 12. Keep the existing custom domains `boardcalls.com` and `www.boardcalls.com` attached to the same web service. No frontend API or WebSocket URL is needed because the browser uses same-origin `/api/...` and automatically chooses `wss://` on HTTPS.
 
@@ -153,7 +163,7 @@ Production never falls back to `.data` when PostgreSQL is missing or unavailable
 
 ## Neon PostgreSQL storage and migrations
 
-`migrations/001_neon_relational_schema.sql` defines the base account, social, game, report, and legacy-import schema. `migrations/002_direct_chat_and_moderation.sql` adds roles/account status, one-to-one friend conversations, direct messages, unread receipts, suspensions, and append-only moderation actions. `migrations/003_chat_moderation_repair.sql` is a data-preserving repair migration that safely completes a partially initialized optional schema and replaces legacy audit rules with an append-only trigger. The schema uses primary/foreign keys, normalized unique email and username constraints, relationship uniqueness, status checks, timestamps, and lookup indexes.
+`migrations/001_neon_relational_schema.sql` defines the base account, social, game, report, and legacy-import schema. `migrations/002_direct_chat_and_moderation.sql` adds roles/account status, one-to-one friend conversations, direct messages, unread receipts, suspensions, and append-only moderation actions. `migrations/003_chat_moderation_repair.sql` is a data-preserving repair migration that safely completes a partially initialized optional schema and replaces legacy audit rules with an append-only trigger. `migrations/004_shared_rate_limits.sql` adds expiring, hashed shared limiter buckets without modifying user or game data. `migrations/005_player_country_and_starting_rating.sql` adds the optional country code and changes only the default for newly inserted ratings to 400. Historical migrations 001–004 remain immutable once deployed; future behavior changes must use a new numbered migration. The schema uses primary/foreign keys, normalized unique email and username constraints, relationship uniqueness, status checks, timestamps, and lookup indexes.
 
 `postgres-store.mjs` runs pending migrations on startup. Mutations use serializable PostgreSQL transactions plus a cross-process advisory transaction lock, so a completed game, both ratings, both player statistics, and social/account changes commit together. Reads use a repeatable-read snapshot. Live matchmaking, active chess positions, WebRTC media, and WebSocket rooms stay in memory because they are temporary realtime state.
 
@@ -206,6 +216,11 @@ Do not put the actual API key in `.env.example`, source code, Git commits, scree
 | `HOST` | No | Bind address; defaults to `0.0.0.0` |
 | `NODE_ENV` | Yes | Set to `production` |
 | `DATABASE_URL` | Yes | Secret Neon PostgreSQL connection string; read server-side only |
+| `OWNER_EMAIL` | Only for owner bootstrap | Intended owner account; used only by the trusted server-side bootstrap command |
+| `TRUST_PROXY` | Yes on Render | Set to `render`; in a verified Render runtime the first `X-Forwarded-For` entry is the client |
+| `TRUST_PROXY_HOPS` | For another trusted reverse proxy | Explicit trusted hop count; leave empty on Render when using `TRUST_PROXY=render` |
+| `RATE_LIMIT_STORE` | Recommended | `postgres` shares limiter state across instances; `memory` is the bounded fallback |
+| `RATE_LIMIT_MAX_ENTRIES` | No | Maximum bounded in-memory limiter buckets; defaults to 10,000 |
 | `EMAIL_PROVIDER` | Yes for account email | Set to `resend` |
 | `EMAIL_PROVIDER_API_KEY` | Yes for account email | Secret Resend API key |
 | `EMAIL_FROM_NAME` | Yes for branded email | Set to `BoardCall` |
@@ -245,6 +260,9 @@ Use `/api/health` to confirm both `emailDelivery: "configured"` and `database: "
 - Manual logout invalidates the server session and expires the cookie.
 - Uploaded avatars are cropped/resized in the browser, then MIME type, file signature, and size checked again on the server.
 - Production state-changing browser requests are same-origin and API responses are not cached.
+- Forwarded IP/protocol/host headers are ignored unless a trusted deployment proxy is explicitly configured. Verified Render mode uses Render's documented first `X-Forwarded-For` value; `TRUST_PROXY_HOPS` remains a separate explicit mode for other known proxy topologies.
+- Auth, reset/change-password, social, messaging, report, and moderation actions use isolated rate-limit scopes. PostgreSQL-backed buckets are available for multi-instance production; the bounded memory store is the safe fallback.
+- Responses include a CSP without `unsafe-eval` or inline scripts, clickjacking/MIME/referrer/permissions protections, cross-origin isolation headers, and HSTS only on secure production requests.
 - WebSocket upgrades require the signed-in session, enforce same origin, and authorize the account against the requested match room.
 - SDP and ICE payloads are size/type validated and relayed only to the other player in that room.
 - Audio/video remains peer-to-peer and is never recorded or persisted by BoardCall.

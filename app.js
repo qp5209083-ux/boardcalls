@@ -26,13 +26,17 @@ const applicationStartedAt = Date.now();
 const nativeConfig = window.__BOARDCALL_NATIVE_CONFIG__ || {};
 const apiOrigin = typeof nativeConfig.apiOrigin === "string" ? nativeConfig.apiOrigin.replace(/\/$/, "") : "";
 const publicOrigin = typeof nativeConfig.publicOrigin === "string" ? nativeConfig.publicOrigin.replace(/\/$/, "") : window.location.origin;
+const STARTING_RATING = 400;
+const THEME_MODES = new Set(["light", "dark", "system"]);
+const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
+const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "light";
 const initialSoundEnabled = (() => {
   try { return localStorage.getItem("boardcall:sounds") !== "off"; } catch { return true; }
 })();
 
 const state = {
   view: "welcome",
-  user: { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, maxPremoves: 5 } },
+  user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, maxPremoves: 5, theme: initialThemeMode } },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
   playerColor: "w",
@@ -106,6 +110,8 @@ const state = {
   passwordChangeProof: "",
   passwordChangeCooldownUntil: 0,
   privacyContactEmail: "privacy@boardcalls.com",
+  countries: [],
+  onlinePlayers: null,
   friends: [],
   friendsOnline: 0,
   friendRequests: [],
@@ -146,6 +152,7 @@ const realtimeRuntime = {
 };
 
 const socialRuntime = { socket: null, reconnectTimer: null, generation: 0, heartbeatTimer: null };
+let onlineCountTimer = null;
 const practiceRuntime = { worker: null, requestId: 0, pending: null };
 
 const callRuntime = {
@@ -275,6 +282,50 @@ function escapeHTML(value = "") {
   return String(value).replace(/[&<>'"]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#039;", '"': "&quot;" }[char]));
 }
 
+function safeRating(value, fallback = STARTING_RATING) {
+  const rating = Number(value);
+  return Number.isFinite(rating) && rating >= 100 ? Math.round(rating) : fallback;
+}
+
+function normalizedCountryCode(value) {
+  const code = String(value || "").trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) && (!state.countries.length || state.countries.some(country => country.code === code)) ? code : null;
+}
+
+function countryName(code) {
+  const normalized = normalizedCountryCode(code);
+  if (!normalized) return "";
+  return state.countries.find(country => country.code === normalized)?.name
+    || (() => { try { return new Intl.DisplayNames([navigator.language || "en"], { type: "region" }).of(normalized); } catch { return normalized; } })();
+}
+
+function countryEmoji(code) {
+  const normalized = normalizedCountryCode(code);
+  if (!normalized) return "";
+  return [...normalized].map(letter => String.fromCodePoint(127397 + letter.charCodeAt(0))).join("");
+}
+
+function countryFlag(code) {
+  const normalized = normalizedCountryCode(code);
+  if (!normalized) return "";
+  const flag = countryEmoji(normalized);
+  const name = countryName(normalized);
+  return `<span class="country-flag" role="img" aria-label="${escapeHTML(name)}" title="${escapeHTML(name)}">${flag}</span>`;
+}
+
+function applyThemePreference(inputMode, { persist = true } = {}) {
+  const mode = THEME_MODES.has(inputMode) ? inputMode : "light";
+  const resolved = mode === "dark" || (mode === "system" && themeMedia?.matches) ? "dark" : "light";
+  document.documentElement.dataset.themeMode = mode;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "dark" ? "#081b16" : "#0b211a");
+  if (persist) {
+    try { localStorage.setItem("boardcall:theme", mode); } catch {}
+  }
+  window.dispatchEvent(new CustomEvent("boardcall:theme", { detail: { mode, resolved } }));
+}
+
 function avatar(name, extra = "", source = undefined) {
   const avatarSource = source === undefined && name === state.user.username ? state.user.avatar : source;
   const content = avatarSource
@@ -301,18 +352,39 @@ function knownRole(name, explicitRole = null) {
   return actor?.role || "user";
 }
 
+function knownCountry(name, explicitCountry = null) {
+  if (normalizedCountryCode(explicitCountry)) return normalizedCountryCode(explicitCountry);
+  const normalized = String(name || "").toLowerCase();
+  if (state.user.username?.toLowerCase() === normalized) return state.user.countryCode;
+  if (state.publicProfile?.username?.toLowerCase() === normalized) return state.publicProfile.countryCode;
+  if (opponent()?.username?.toLowerCase() === normalized) return opponent().countryCode;
+  const players = [
+    ...state.friends,
+    ...state.friendRequests.map(request => request.player),
+    ...state.outgoingRequests.map(request => request.player),
+    ...state.challenges.map(challenge => challenge.player),
+    ...state.conversations.map(conversation => conversation.friend),
+    ...state.recentGames.map(game => game.opponent),
+    ...(state.publicProfile?.recentGames || []).map(game => game.opponent),
+    ...state.admin.users
+  ];
+  const player = players.find(candidate => candidate?.username?.toLowerCase() === normalized);
+  const actor = state.notifications.find(entry => entry.actor?.username?.toLowerCase() === normalized)?.actor;
+  return normalizedCountryCode(player?.countryCode || actor?.countryCode);
+}
+
 function ownerBadge(role, label = "BoardCall owner") {
   if (role !== "owner") return "";
   return `<span class="owner-badge" title="${escapeHTML(label)}" aria-label="${escapeHTML(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 14.3 5l3-.3.9 2.9 2.7 1.4-1.1 2.8 1.1 2.8-2.7 1.4-.9 2.9-3-.3L12 21l-2.3-2.2-3 .3-.9-2.9-2.7-1.4 1.1-2.8-1.1-2.8 2.7-1.4.9-2.9 3 .3z"/><path class="owner-badge-check" d="m8.2 12.1 2.4 2.4 5.2-5.4"/></svg></span>`;
 }
 
-function identityLabel(name, role = null) {
-  return `<span class="player-name-wrap"><span>${escapeHTML(name || "Player")}</span>${ownerBadge(knownRole(name, role))}</span>`;
+function identityLabel(name, role = null, countryCode = null) {
+  return `<span class="player-name-wrap"><span>${escapeHTML(name || "Player")}</span>${countryFlag(knownCountry(name, countryCode))}${ownerBadge(knownRole(name, role))}</span>`;
 }
 
-function profileName(name, className = "", role = null) {
+function profileName(name, className = "", role = null, countryCode = null) {
   if (!name || /\bBot$/.test(name)) return `<span class="player-name ${escapeHTML(className)}">${escapeHTML(name || "Player")}</span>`;
-  return `<span class="player-name-wrap"><button type="button" class="profile-trigger player-name ${escapeHTML(className)}" data-profile="${escapeHTML(name)}">${escapeHTML(name)}</button>${ownerBadge(knownRole(name, role))}</span>`;
+  return `<span class="player-name-wrap"><button type="button" class="profile-trigger player-name ${escapeHTML(className)}" data-profile="${escapeHTML(name)}">${escapeHTML(name)}</button>${countryFlag(knownCountry(name, countryCode))}${ownerBadge(knownRole(name, role))}</span>`;
 }
 
 function toast(message) {
@@ -474,20 +546,23 @@ async function refreshAccountData({ rerender = true } = {}) {
 
 function applyUser(user) {
   if (!user) return;
+  const theme = THEME_MODES.has(user.preferences?.theme) ? user.preferences.theme : "light";
   state.user = {
     id: user.id,
     username: user.username || "Player",
     email: user.email || "",
     avatar: user.avatar || null,
-    rating: Number(user.rating) || 1200,
+    countryCode: normalizedCountryCode(user.countryCode),
+    rating: safeRating(user.rating),
     wins: Number(user.wins) || 0,
     losses: Number(user.losses) || 0,
     role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user",
     accountStatus: ["suspended", "permanently_banned"].includes(user.accountStatus) ? user.accountStatus : "active",
     suspension: user.suspension || null,
     createdAt: Number(user.createdAt) || null,
-    preferences: { premove: user.preferences?.premove !== false, maxPremoves: 5 }
+    preferences: { premove: user.preferences?.premove !== false, maxPremoves: 5, theme }
   };
+  applyThemePreference(theme);
 }
 
 function authFeedback() {
@@ -599,7 +674,7 @@ function authVisual() {
       <div class="hero-pills"><span class="hero-pill">${icon("shield",15)} Fair play</span><span class="hero-pill">${icon("phone",15)} Call mode</span><span class="hero-pill">${icon("barChart",15)} Smart review</span></div>
     </div>
     ${miniBoard("hero-board")}
-    <div class="auth-proof"><div class="proof-avatars"><span class="proof-avatar">M</span><span class="proof-avatar">R</span><span class="proof-avatar">J</span></div><span>Join 12,000+ players improving together</span></div>
+    <div class="auth-proof"><div class="proof-avatars"><span class="proof-avatar">M</span><span class="proof-avatar">R</span><span class="proof-avatar">J</span></div><span>Join BoardCall players improving together</span></div>
   </section>`;
 }
 
@@ -609,6 +684,9 @@ function loadErrorView() {
 }
 
 function welcomeView() {
+  const onlineLabel = Number.isInteger(state.onlinePlayers)
+    ? `${state.onlinePlayers} ${state.onlinePlayers === 1 ? "player" : "players"} online`
+    : "Players online";
   return `<main class="auth-page">${authVisual()}<section class="auth-side">
     <div class="auth-card">
       <div class="eyebrow">Welcome to BoardCall</div>
@@ -618,12 +696,8 @@ function welcomeView() {
         <button class="btn btn-primary wide" data-view="signup">Create free account ${icon("arrow",18)}</button>
         <button class="btn btn-light wide" data-view="login">I already have an account</button>
       </div>
-      <div class="auth-separator">Why players choose us</div>
-      <div class="stats-row">
-        <div class="stat"><small>Games today</small><strong>8.4k</strong></div>
-        <div class="stat"><small>Active players</small><strong>2.1k</strong></div>
-        <div class="stat"><small>Avg. rating</small><strong>1,284</strong></div>
-      </div>
+      <div class="auth-separator">Live BoardCall presence</div>
+      <div class="live-player-count" aria-live="polite"><span class="status ${Number(state.onlinePlayers) > 0 ? "online" : ""}"></span><strong>${onlineLabel}</strong><small>Unique signed-in accounts with an active realtime connection</small></div>
       <p class="terms">By continuing, you agree to BoardCall's <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a>.</p>
     </div>
   </section></main>`;
@@ -812,7 +886,7 @@ function usernameView() {
   return `<main class="auth-page">${authVisual()}<section class="auth-side">
     <form class="auth-card" id="username-form">
       <div class="eyebrow">One last thing</div><h2>Choose your player name</h2><p class="lead">This is how opponents and friends will find you. You can change it later.</p>
-      <div class="username-preview">${avatar(value || "New player")}<div><strong>${escapeHTML(value || "Your username")}</strong><div class="muted" style="font-size:11px">Starting rating · 1200</div></div></div>
+      <div class="username-preview">${avatar(value || "New player")}<div><strong>${escapeHTML(value || "Your username")}</strong><div class="muted" style="font-size:11px">Starting rating · ${STARTING_RATING}</div></div></div>
       <div class="field"><label for="username">Username</label><div class="input-wrap"><span class="field-icon">${icon("at",18)}</span><input id="username" class="${value && !rules.valid ? "input-error" : ""}" name="username" value="${escapeHTML(value)}" maxlength="20" autocomplete="username" placeholder="e.g. mok_a" required></div>${value && !rules.valid ? '<span class="field-error">That username doesn\'t meet the requirements below.</span>' : '<span class="field-hint">Usernames are unique and checked for respectful play.</span>'}</div>
       <div class="rule-list">${rule(rules.letters,"At least 3 letters")}${rule(rules.notNumbers,"Not only numbers")}${rule(rules.adjacency,"No ._ or _.")}${rule(rules.allowed,"Letters, numbers, _ or .")}${rule(rules.length,"3–20 characters")}${rule(rules.respectful,"Respectful language")}</div>
       <button class="btn btn-primary wide" style="margin-top:22px" type="submit" ${rules.valid ? "" : "disabled"}>Enter BoardCall ${icon("arrow",18)}</button>
@@ -845,6 +919,8 @@ function activeNav(view) {
 function shell(content) {
   const [title, subtitle] = pageMeta();
   const visibleNavItems = ["admin", "owner"].includes(state.user.role) ? [...navItems, ["admin", "shield", "Moderation"]] : navItems;
+  const mobileNavItems = navItems.filter(([view]) => ["home", "gameSetup", "friends", "profile"].includes(view));
+  const mobileMoreActive = ["practice", "settings", "admin"].includes(state.view) || state.modal === "mobile-menu";
   return `<div class="app-shell ${state.view === "game" ? "is-game-view" : ""}">
     <aside class="sidebar">
       <button class="brand" data-view="home" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></button>
@@ -854,7 +930,7 @@ function shell(content) {
     </aside>
     <header class="app-topbar"><div class="page-title"><h1>${escapeHTML(title)}${state.view === "home" ? ownerBadge(state.user.role) : ""}</h1><p>${escapeHTML(subtitle)}</p></div><div class="top-actions"><span class="online-dot" title="Online"></span><button class="btn btn-light btn-icon notification-bell" data-action="notifications" aria-label="Notifications">${icon("bell",18)}${state.unreadNotifications ? `<span>${Math.min(99,state.unreadNotifications)}</span>` : ""}</button><button class="btn btn-light btn-sm desktop-only" data-view="profile">${avatar(state.user.username)} ${identityLabel(state.user.username, state.user.role)}</button></div></header>
     <main class="content ${state.view === "game" ? "game-content" : ""}">${content}</main>
-    <nav class="mobile-nav" aria-label="Mobile navigation">${navItems.slice(0,5).map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span></button>`).join("")}</nav>
+    <nav class="mobile-nav" aria-label="Mobile navigation">${mobileNavItems.map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span>${view === "friends" && state.chatUnread ? `<b class="mobile-nav-badge">${Math.min(99,state.chatUnread)}</b>` : ""}</button>`).join("")}<button class="${mobileMoreActive ? "active" : ""}" aria-label="More navigation" data-action="open-mobile-menu">${icon("more",18)}<span>More</span>${state.unreadNotifications ? `<b class="mobile-nav-badge">${Math.min(99,state.unreadNotifications)}</b>` : ""}</button></nav>
   </div>${state.modal ? modalView() : ""}${state.resultVisible ? resultOverlay() : ""}`;
 }
 
@@ -956,7 +1032,7 @@ function playerRow(color, isOpponent = false) {
   const caps = capturedPieces(game.history)[color];
   return `<div class="card player-card" data-player-color="${color}">
     ${isOpponent && state.setup.type !== "practice" ? profileAvatar(data.username, "dark", data.avatar) : avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
-    <div class="player-meta"><strong>${isOpponent && state.setup.type !== "practice" ? profileName(data.username) : profileName(data.username, "", data.role)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
     <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${state.setup.type === "practice" && state.practice.noTimer ? "∞" : formatClock(visibleClock(color))}</time>
   </div>`;
 }
@@ -1474,8 +1550,8 @@ function startReviewAnalysis(force = false) {
     }
   });
   const ratings = state.playerColor === "w"
-    ? { w: Number(state.user.rating) || 1200, b: Number(opponent().rating) || 1200 }
-    : { w: Number(opponent().rating) || 1200, b: Number(state.user.rating) || 1200 };
+    ? { w: safeRating(state.user.rating), b: safeRating(opponent().rating) }
+    : { w: safeRating(opponent().rating), b: safeRating(state.user.rating) };
   worker.postMessage({ type: "analyze", signature, minutes: 10, ratings, moves: state.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null, color: move.color })) });
   render();
 }
@@ -1542,7 +1618,7 @@ function reviewAnalytics() {
       b: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent","Good","Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "b" && move.classification === category).length]))
     },
     averageCentipawnLoss: { w: 0, b: 0 },
-    gameRating: { w: Number(state.playerColor === "w" ? state.user.rating : opponent().rating) || 1200, b: Number(state.playerColor === "b" ? state.user.rating : opponent().rating) || 1200 },
+    gameRating: { w: safeRating(state.playerColor === "w" ? state.user.rating : opponent().rating), b: safeRating(state.playerColor === "b" ? state.user.rating : opponent().rating) },
     phases: { w: {}, b: {} },
     result: state.game.winner === "w" ? "1–0" : state.game.winner === "b" ? "0–1" : "½–½",
     blunders: playerMoves.filter(move => move.classification === "Blunder").length,
@@ -1743,7 +1819,7 @@ function signedRatingChange(change) {
 }
 
 function ratedResultHTML() {
-  const current = Number(state.user.rating) || 1200;
+  const current = safeRating(state.user.rating);
   const starting = Number(state.matchRatingStart) || current;
   const result = state.ratingResult || { before: starting, after: current, change: current - starting };
   const tone = result.change > 0 ? "gain" : result.change < 0 ? "loss" : "neutral";
@@ -1917,7 +1993,7 @@ function publicProfileView() {
 }
 
 const settingsSections = [
-  ["Account","user"],["Gameplay","play"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
+  ["Account","user"],["Appearance","sparkles"],["Gameplay","play"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
 ];
 
 function suspensionView() {
@@ -1956,7 +2032,12 @@ function adminView() {
 function settingsContent() {
   if (state.settingsTab === "Account") {
     const staffTools = ["admin", "owner"].includes(state.user.role) ? `<div class="setting-row"><div><h4>Moderation dashboard</h4><p>Review reports, warnings, suspensions, and audit history.</p></div><button class="btn btn-primary btn-sm" data-view="admin">Open dashboard</button></div>` : "";
-    return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Change Password</h4><p>Confirm the change with a secure email code.</p></div><button class="btn btn-light btn-sm" data-action="change-password">Change Password</button></div><div class="setting-row"><div><h4>Username</h4><p>${identityLabel(state.user.username, state.user.role)} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div>${staffTools}<div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
+    const countryOptions = state.countries.map(country => `<option value="${country.code}" ${country.code === state.user.countryCode ? "selected" : ""}>${countryEmoji(country.code)} ${escapeHTML(country.name)}</option>`).join("");
+    return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Change Password</h4><p>Confirm the change with a secure email code.</p></div><button class="btn btn-light btn-sm" data-action="change-password">Change Password</button></div><div class="setting-row"><div><h4>Username</h4><p>${identityLabel(state.user.username, state.user.role, state.user.countryCode)} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Country</h4><p>Optional. Your country flag is public; BoardCall does not infer precise location.</p></div><select id="country-setting" aria-label="Public country"><option value="">Not set</option>${countryOptions}</select></div>${staffTools}<div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
+  }
+  if (state.settingsTab === "Appearance") {
+    const selectedTheme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "light";
+    return `<h2>Appearance</h2><p class="muted">Choose how BoardCall looks on this account and device.</p><div class="setting-row"><div><h4>Theme</h4><p>System follows your device's light or dark appearance.</p></div><select id="theme-setting" aria-label="BoardCall theme"><option value="light" ${selectedTheme === "light" ? "selected" : ""}>Light</option><option value="dark" ${selectedTheme === "dark" ? "selected" : ""}>Dark</option><option value="system" ${selectedTheme === "system" ? "selected" : ""}>System</option></select></div><div class="theme-preview" aria-hidden="true"><span></span><div><i></i><i></i><i></i></div></div>`;
   }
   if (state.settingsTab === "Gameplay") return `<h2>Gameplay</h2><p class="muted">Control how the board behaves during live games.</p><div class="setting-row"><div><h4>Premove</h4><p>Queue moves while your opponent is thinking. Up to 5 premoves can be queued.</p></div><label class="toggle"><input id="premove-setting" type="checkbox" ${state.user.preferences?.premove !== false ? "checked" : ""}><span></span></label></div><div class="setting-row"><div><h4>Maximum premove queue</h4><p>Premoves execute one at a time after each opponent move and are revalidated by the server.</p></div><strong>5</strong></div>`;
   if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
@@ -1970,6 +2051,17 @@ function settingsView() {
 }
 
 function modalView() {
+  if (state.modal === "mobile-menu") {
+    const staff = ["admin", "owner"].includes(state.user.role);
+    const menuItems = [
+      ["practice", "book", "Practice", "Train against BoardCall bots"],
+      ["notifications", "bell", "Notifications", state.unreadNotifications ? `${state.unreadNotifications} unread` : "All caught up"],
+      ["mobile-chat", "message", "Private chats", state.chatUnread ? `${state.chatUnread} unread` : "Message your friends"],
+      ["settings", "settings", "Settings", "Account, gameplay, privacy, and blocks"],
+      ...(staff ? [["admin", "shield", "Moderation", "Staff tools and reports"]] : [])
+    ];
+    return `<div class="modal-backdrop mobile-menu-backdrop"><section class="modal mobile-menu-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-menu-title"><div class="row between"><div><div class="eyebrow">BoardCall</div><h2 id="mobile-menu-title">More</h2></div><button class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="Close menu">${icon("x",18)}</button></div><div class="mobile-menu-grid">${menuItems.map(([target,ico,label,description]) => `<button data-action="mobile-menu-target" data-target="${target}"><span>${icon(ico,20)}</span><span><strong>${label}</strong><small>${description}</small></span>${icon("arrow",16)}</button>`).join("")}</div><button class="btn btn-danger wide mobile-menu-logout" data-action="logout">${icon("logOut",16)} Log out</button></section></div>`;
+  }
   if (state.modal === "admin-ban") {
     return `<div class="modal-backdrop"><form class="modal stack moderation-modal" id="admin-ban-form"><div class="row between"><div><div class="eyebrow">Secure moderation</div><h2>Ban User</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="moderation-target">${avatar(state.modalData?.name || "Player", "", state.modalData?.avatar)}<div><strong>${escapeHTML(state.modalData?.name || "Player")}</strong><small>Current status: ${escapeHTML(state.modalData?.accountStatus || "active")}</small><span>${Number(state.modalData?.warningsCount) || 0} previous warnings · ${Number(state.modalData?.banCount) || 0} previous bans</span></div></div><div class="field"><label>Ban duration</label><select name="duration" required><option value="24h">24 hours</option><option value="7d">7 days</option><option value="permanent">Permanent</option></select></div><div class="field"><label>Reason / message to user</label><textarea name="reason" maxlength="1000" rows="4" placeholder="Your account has been suspended for abusive behavior."></textarea></div><label class="confirmation-check"><input type="checkbox" name="confirmed" required> I confirm this moderation action and understand it will be audited.</label><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-danger" type="submit">Confirm Ban</button></div></form></div>`;
   }
@@ -2042,6 +2134,7 @@ function render() {
     ? `${state.publicProfile.username} — BoardCall`
     : pageTitles[state.view] || "BoardCall — Play. Talk. Improve.";
   app.innerHTML = (views[state.view] || welcomeView)();
+  decorateCountryFlags();
   requestAnimationFrame(() => {
     const messages = document.querySelector("#message-list");
     if (messages) messages.scrollTop = messages.scrollHeight;
@@ -2100,6 +2193,13 @@ function connectSocialRealtime() {
     if (generation !== socialRuntime.generation) return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === "online-count" || message.type === "social-ready") {
+      if (Number.isInteger(message.onlineCount) && message.onlineCount >= 0) {
+        state.onlinePlayers = message.onlineCount;
+        if (state.view === "welcome") render();
+      }
+      if (message.type === "online-count") return;
+    }
     if (message.type === "presence") {
       const friend = state.friends.find(player => player.id === message.userId);
       if (friend) {
@@ -3103,7 +3203,7 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   if (!sameMatch) clearBoardDrawings({ disableMode: true, refresh: false });
   else if ((match.game?.history?.length || 0) !== previousHistoryLength) clearBoardDrawings({ refresh: false });
   if (!sameMatch) {
-    state.matchRatingStart = Number(state.user.rating) || 1200;
+    state.matchRatingStart = safeRating(state.user.rating);
     state.ratingResult = null;
     state.rematchRequest = null;
     if (state.modal === "rematch-request") state.modal = null;
@@ -3886,6 +3986,19 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "retry-app") { window.location.reload(); return; }
+  if (action === "open-mobile-menu") { state.modal = "mobile-menu"; state.modalData = null; render(); return; }
+  if (action === "mobile-menu-target") {
+    const target = actionEl.dataset.target;
+    if (target === "notifications") { state.modal = "notifications"; render(); return; }
+    if (target === "mobile-chat") {
+      state.friendsTab = "chats";
+      await refreshConversations({ rerender: false });
+      setView("friends");
+      return;
+    }
+    if (["practice", "settings", "admin"].includes(target)) setView(target);
+    return;
+  }
   if (action === "toggle-draw-mode") {
     if (!desktopBoardDrawingAvailable()) {
       clearBoardDrawings({ disableMode: true });
@@ -4247,7 +4360,7 @@ app.addEventListener("click", async event => {
     state.opponent = null;
     state.passwordResetProof = "";
     state.passwordChangeProof = "";
-    state.user = { id: null, username: "Player", email: "", avatar: null, rating: 1200, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, maxPremoves: 5 } };
+    state.user = { id: null, username: "Player", email: "", avatar: null, countryCode: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, maxPremoves: 5, theme: initialThemeMode } };
     applyFriends({ friends: [], onlineCount: 0 });
     applyConversations({ conversations: [], unreadCount: 0 });
     state.activeConversation = null;
@@ -4552,6 +4665,39 @@ async function prepareAvatar(file) {
 }
 
 app.addEventListener("change", async event => {
+  if (event.target.id === "country-setting") {
+    const previous = state.user.countryCode;
+    const next = normalizedCountryCode(event.target.value);
+    try {
+      const result = await apiRequest("/api/account/country", { method: "PATCH", body: { countryCode: next } });
+      applyUser(result.user);
+      render();
+      toast(next ? `Country set to ${countryName(next)}` : "Country removed");
+    } catch (error) {
+      state.user.countryCode = previous;
+      event.target.value = previous || "";
+      toast(error.message);
+    }
+    return;
+  }
+  if (event.target.id === "theme-setting") {
+    const previous = state.user.preferences?.theme || "light";
+    const next = THEME_MODES.has(event.target.value) ? event.target.value : "light";
+    state.user.preferences.theme = next;
+    applyThemePreference(next);
+    try {
+      const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { theme: next } });
+      applyUser(result.user);
+      render();
+      toast(`${next[0].toUpperCase()}${next.slice(1)} theme selected`);
+    } catch (error) {
+      state.user.preferences.theme = previous;
+      applyThemePreference(previous);
+      render();
+      toast(error.message);
+    }
+    return;
+  }
   if (event.target.id === "premove-setting") {
     try {
       const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { premove: event.target.checked } });
@@ -4735,6 +4881,7 @@ async function initializeApp() {
   if (typeof result.config?.privacyContactEmail === "string" && result.config.privacyContactEmail) {
     state.privacyContactEmail = result.config.privacyContactEmail;
   }
+  state.countries = Array.isArray(result.config?.countries) ? result.config.countries : [];
   if (result.authenticated && result.user) {
     applyUser(result.user);
     state.view = state.user.accountStatus === "active" ? (result.user.username ? (initialAppView || "home") : "username") : "suspended";
@@ -4747,6 +4894,7 @@ async function initializeApp() {
   }
   if (initialPublicView) state.view = initialPublicView;
   render();
+  void refreshOnlineCount();
   console.info("BoardCall performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
   if (result.authenticated && result.user?.username && state.user.accountStatus === "active" && !initialPublicView) {
     connectSocialRealtime();
@@ -4757,6 +4905,38 @@ async function initializeApp() {
     void restoreMatchmakingState();
   }
 }
+
+function decorateCountryFlags() {
+  for (const container of document.querySelectorAll(".player-name-wrap")) {
+    if (container.querySelector(".country-flag")) continue;
+    const trigger = container.querySelector("[data-profile]");
+    const named = trigger || container.querySelector(".player-name, strong");
+    const textNode = [...container.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+    const name = trigger?.dataset.profile || named?.textContent?.trim() || textNode?.textContent?.trim();
+    const code = knownCountry(name);
+    if (!code) continue;
+    const template = document.createElement("template");
+    template.innerHTML = countryFlag(code);
+    const badge = template.content.firstElementChild;
+    if (badge) container.insertBefore(badge, container.querySelector(".owner-badge"));
+  }
+}
+
+async function refreshOnlineCount({ rerender = true } = {}) {
+  try {
+    const result = await apiRequest("/api/presence/count", { timeoutMs: 5_000 });
+    state.onlinePlayers = Number.isInteger(result.count) && result.count >= 0 ? result.count : null;
+  } catch {
+    state.onlinePlayers = null;
+  }
+  if (rerender && state.view === "welcome") render();
+}
+
+themeMedia?.addEventListener?.("change", () => {
+  if (state.user.preferences?.theme === "system") applyThemePreference("system", { persist: false });
+});
+
+onlineCountTimer = setInterval(() => void refreshOnlineCount(), 30_000);
 
 window.addEventListener("popstate", async () => {
   const profileUsername = profileUsernameFromPath();

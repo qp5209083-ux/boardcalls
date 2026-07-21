@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createGame, playMove } from "./chess-engine.js";
+import { normalizeCountryCode } from "./country-codes.mjs";
 
 const scrypt = promisify(scryptCallback);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -14,6 +15,13 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const REMEMBERED_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
 const MAX_AVATAR_BYTES = 350_000;
+export const STARTING_RATING = 400;
+export const MINIMUM_RATING = 100;
+
+export function storedRating(value, fallback = STARTING_RATING) {
+  const rating = Number(value);
+  return Number.isFinite(rating) && rating >= MINIMUM_RATING ? Math.round(rating) : fallback;
+}
 
 export const ACCOUNT_ERRORS = {
   accountExists: "An account with this email already exists. Please log in instead.",
@@ -50,9 +58,11 @@ function readCollections(store, collections, callback) {
 }
 
 function userPreferences(user) {
+  const theme = ["light", "dark", "system"].includes(user.preferences?.theme) ? user.preferences.theme : "light";
   return {
     premove: user.preferences?.premove !== false,
-    maxPremoves: 5
+    maxPremoves: 5,
+    theme
   };
 }
 
@@ -109,7 +119,8 @@ function publicUser(user) {
     email: user.email,
     username: user.username,
     avatar: user.avatar || null,
-    rating: user.rating,
+    countryCode: normalizeCountryCode(user.countryCode),
+    rating: storedRating(user.rating),
     wins: user.wins,
     losses: user.losses,
     role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user",
@@ -132,7 +143,8 @@ function gameForUser(record, userId, database, includeMoves = false) {
     opponent: {
       username: currentOpponent?.username || savedOpponent.username || "Former player",
       avatar: currentOpponent?.avatar || null,
-      rating: Number(savedOpponent.rating) || Number(currentOpponent?.rating) || 1200,
+      countryCode: normalizeCountryCode(currentOpponent?.countryCode || savedOpponent.countryCode),
+      rating: storedRating(savedOpponent.rating, storedRating(currentOpponent?.rating)),
       role: currentOpponent?.role || savedOpponent.role || "user"
     },
     minutes: record.minutes,
@@ -151,7 +163,7 @@ function gameForUser(record, userId, database, includeMoves = false) {
 
 function ratingResultsForRecord(record) {
   return Object.fromEntries(["w", "b"].map(color => {
-    const before = Number(record.players?.[color]?.rating) || 1200;
+    const before = storedRating(record.players?.[color]?.rating);
     const change = Number(record.ratingChanges?.[color]) || 0;
     return [color, { before, change, after: Math.max(100, before + change) }];
   }));
@@ -292,6 +304,7 @@ export class AccountStore {
           ...user,
           role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user",
           accountStatus: ["suspended", "permanently_banned"].includes(user.accountStatus) ? user.accountStatus : "active",
+          countryCode: normalizeCountryCode(user.countryCode),
           preferences: userPreferences(user)
         }))
       };
@@ -357,12 +370,13 @@ export class AccountService {
         passwordHash,
         username: null,
         avatar: null,
-        rating: 1200,
+        countryCode: null,
+        rating: STARTING_RATING,
         wins: 0,
         losses: 0,
         role: "user",
         accountStatus: "active",
-        preferences: { premove: true, maxPremoves: 5 },
+        preferences: { premove: true, maxPremoves: 5, theme: "light" },
         createdAt: now,
         updatedAt: now
       };
@@ -472,8 +486,22 @@ export class AccountService {
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       user.preferences = {
         ...userPreferences(user),
-        ...(typeof input.premove === "boolean" ? { premove: input.premove } : {})
+        ...(typeof input.premove === "boolean" ? { premove: input.premove } : {}),
+        ...(["light", "dark", "system"].includes(input.theme) ? { theme: input.theme } : {})
       };
+      user.updatedAt = this.now();
+      return { user: publicUser(user) };
+    });
+  }
+
+  async updateCountry(userId, inputCountryCode) {
+    const raw = String(inputCountryCode || "").trim();
+    const countryCode = raw ? normalizeCountryCode(raw) : null;
+    if (raw && !countryCode) throw new AccountError(400, "Choose a valid country.", "INVALID_COUNTRY");
+    return this.store.mutate(database => {
+      const user = database.users.find(candidate => candidate.id === userId);
+      if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+      user.countryCode = countryCode;
       user.updatedAt = this.now();
       return { user: publicUser(user) };
     });
@@ -522,8 +550,8 @@ export class AccountService {
       const record = {
         id: input.id,
         players: {
-          w: { id: white.id, username: white.username, rating: Number(input.players.w.rating) || white.rating },
-          b: { id: black.id, username: black.username, rating: Number(input.players.b.rating) || black.rating }
+          w: { id: white.id, username: white.username, countryCode: normalizeCountryCode(white.countryCode), rating: storedRating(input.players.w.rating, storedRating(white.rating)) },
+          b: { id: black.id, username: black.username, countryCode: normalizeCountryCode(black.countryCode), rating: storedRating(input.players.b.rating, storedRating(black.rating)) }
         },
         minutes: Number(input.minutes) || 5,
         mode: input.mode === "call" ? "call" : "chat",
@@ -541,13 +569,13 @@ export class AccountService {
       };
       record.ratingChanges = { w: 0, b: 0 };
       if (record.rated) {
-        const whiteRating = Number(white.rating) || 1200;
-        const blackRating = Number(black.rating) || 1200;
+        const whiteRating = storedRating(white.rating);
+        const blackRating = storedRating(black.rating);
         const whiteScore = record.winner === "w" ? 1 : record.winner === "b" ? 0 : .5;
         const expectedWhite = 1 / (1 + 10 ** ((blackRating - whiteRating) / 400));
         const whiteChange = Math.round(24 * (whiteScore - expectedWhite));
-        const nextWhiteRating = Math.max(100, whiteRating + whiteChange);
-        const nextBlackRating = Math.max(100, blackRating - whiteChange);
+        const nextWhiteRating = Math.max(MINIMUM_RATING, whiteRating + whiteChange);
+        const nextBlackRating = Math.max(MINIMUM_RATING, blackRating - whiteChange);
         record.players.w.rating = whiteRating;
         record.players.b.rating = blackRating;
         record.ratingChanges = { w: nextWhiteRating - whiteRating, b: nextBlackRating - blackRating };
@@ -646,7 +674,7 @@ export class AccountService {
         .filter(Boolean)
         .sort((left, right) => right.completedAt - left.completedAt)
         .slice(0, safeLimit);
-      return { games, stats: { wins: Number(user.wins) || 0, losses: Number(user.losses) || 0 } };
+      return { games, stats: { wins: Number(user.wins) || 0, losses: Number(user.losses) || 0, rating: storedRating(user.rating) } };
     });
   }
 

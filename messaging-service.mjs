@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { AccountError } from "./account-service.mjs";
+import { AccountError, STARTING_RATING, storedRating } from "./account-service.mjs";
+import { normalizeCountryCode } from "./country-codes.mjs";
 
 const MAX_MESSAGE_LENGTH = 2_000;
 const MAX_MESSAGES_PER_CONVERSATION = 5_000;
@@ -43,7 +44,8 @@ function publicPlayer(user, isOnline = () => false) {
     id: user.id,
     username: user.username,
     avatar: user.avatar || null,
-    rating: Number(user.rating) || 1200,
+    countryCode: normalizeCountryCode(user.countryCode),
+    rating: storedRating(user.rating),
     role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user",
     online: Boolean(isOnline(user.id))
   };
@@ -82,7 +84,7 @@ function messageView(message, viewerId, database) {
     id: message.id,
     conversationId: message.conversationId,
     mine: message.senderId === viewerId,
-    sender: sender ? publicPlayer(sender) : { id: message.senderId, username: "Former player", avatar: null, rating: 1200, role: "user", online: false },
+    sender: sender ? publicPlayer(sender) : { id: message.senderId, username: "Former player", avatar: null, countryCode: null, rating: STARTING_RATING, role: "user", online: false },
     text: message.text,
     createdAt: message.createdAt
   };

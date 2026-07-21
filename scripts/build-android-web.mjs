@@ -17,6 +17,8 @@ await mkdir(resolve(output, "assets"), { recursive: true });
 
 const webFiles = [
   "styles.css",
+  "theme-init.js",
+  "boot.js",
   "app.js",
   "board-drawing.js",
   "chess-engine.js",

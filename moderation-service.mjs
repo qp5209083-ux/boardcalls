@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { AccountError } from "./account-service.mjs";
+import { AccountError, storedRating } from "./account-service.mjs";
+import { normalizeCountryCode } from "./country-codes.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const STAFF_ROLES = new Set(["admin", "owner"]);
@@ -35,7 +36,7 @@ function banView(ban) {
 }
 
 function publicStaff(user) {
-  return { id: user.id, username: user.username, avatar: user.avatar || null, role: normalizedRole(user) };
+  return { id: user.id, username: user.username, avatar: user.avatar || null, countryCode: normalizeCountryCode(user.countryCode), role: normalizedRole(user) };
 }
 
 function expireBans(database, now, userId = null) {
@@ -177,7 +178,7 @@ export class ModerationService {
           const activeBan = database.bans.find(ban => ban.userId === user.id && ban.status === "active") || null;
           return {
             id: user.id, username: user.username || "Unnamed player", email: user.email,
-            avatar: user.avatar || null, rating: Number(user.rating) || 1200,
+            avatar: user.avatar || null, countryCode: normalizeCountryCode(user.countryCode), rating: storedRating(user.rating),
             role: normalizedRole(user), accountStatus: user.accountStatus || "active",
             createdAt: user.createdAt, currentBan: banView(activeBan),
             reportsCount: database.reports.filter(report => report.targetUserId === user.id).length,

@@ -42,6 +42,11 @@ function publishNetwork(status) {
 
 void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
 void StatusBar.setBackgroundColor({ color: "#f7faf8" }).catch(() => {});
+window.addEventListener("boardcall:theme", event => {
+  const dark = event.detail?.resolved === "dark";
+  void StatusBar.setStyle({ style: dark ? Style.Light : Style.Dark }).catch(() => {});
+  void StatusBar.setBackgroundColor({ color: dark ? "#081b16" : "#f7faf8" }).catch(() => {});
+});
 void Keyboard.setResizeMode({ mode: KeyboardResize.Native }).catch(() => {});
 void Network.getStatus().then(publishNetwork).catch(() => {});
 void Network.addListener("networkStatusChange", publishNetwork);

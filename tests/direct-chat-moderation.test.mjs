@@ -173,7 +173,7 @@ test("owner moderation is server-authorized, hierarchy-safe, audited, and tempor
   let now = Date.UTC(2026, 6, 20, 12, 0, 0);
   const app = await startApp(() => now);
   t.after(() => app.close());
-  const owner = await createPlayer(app, "mm4329824@gmail.com", "BoardCallOwner");
+  const owner = await createPlayer(app, "owner-test@boardcall.test", "BoardCallOwner");
   const target = await createPlayer(app, "moderation-target@boardcall.test", "ModerationTarget");
   const admin = await createPlayer(app, "moderation-admin@boardcall.test", "StaffHelper");
   assert.equal(owner.role, "user", "the owner email is never elevated by the public signup path");

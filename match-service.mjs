@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { AccountError } from "./account-service.mjs";
+import { AccountError, STARTING_RATING, storedRating } from "./account-service.mjs";
+import { normalizeCountryCode } from "./country-codes.mjs";
 import { createGame, playMove, resignGame, timeoutGame } from "./chess-engine.js";
 
 const WAITING_TTL_MS = 30_000;
@@ -15,7 +16,8 @@ function playerProfile(user) {
     id: user.id,
     username: user.username,
     avatar: user.avatar || null,
-    rating: Number(user.rating) || 1200,
+    countryCode: normalizeCountryCode(user.countryCode),
+    rating: storedRating(user.rating),
     role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user"
   };
 }
@@ -24,6 +26,7 @@ function publicOpponent(player) {
   return {
     username: player.username,
     avatar: player.avatar,
+    countryCode: normalizeCountryCode(player.countryCode),
     rating: player.rating,
     role: player.role || "user"
   };
@@ -187,7 +190,7 @@ export class MatchService {
       id: request.id,
       direction: request.fromUserId === userId ? "outgoing" : "incoming",
       previousMatchId: request.previousMatchId,
-      player: other ? publicOpponent(other) : { username: "Opponent", avatar: null, rating: 1200 },
+      player: other ? publicOpponent(other) : { username: "Opponent", avatar: null, countryCode: null, rating: STARTING_RATING },
       settings: {
         minutes: request.settings.minutes,
         mode: request.settings.mode,
@@ -269,7 +272,7 @@ export class MatchService {
     const toColor = fromColor === "w" ? "b" : "w";
     const currentProfile = color => ({
       ...previousMatch.players[color],
-      rating: Number(previousMatch.ratingResults?.[color]?.after) || Number(previousMatch.players[color].rating) || 1200
+      rating: storedRating(previousMatch.ratingResults?.[color]?.after, storedRating(previousMatch.players[color].rating))
     });
     const rematch = this.createPrivateMatch(currentProfile(fromColor), currentProfile(toColor), {
       ...request.settings,

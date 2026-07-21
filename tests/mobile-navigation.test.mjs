@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const [appSource, stylesSource, themeSource] = await Promise.all([
+  readFile(new URL("../app.js", import.meta.url), "utf8"),
+  readFile(new URL("../styles.css", import.meta.url), "utf8"),
+  readFile(new URL("../theme-init.js", import.meta.url), "utf8")
+]);
+
+test("mobile navigation exposes Settings and all account destinations through the More sheet", () => {
+  assert.doesNotMatch(appSource, /navItems\.slice\(0,\s*5\)/);
+  assert.match(appSource, /data-action="open-mobile-menu"/);
+  assert.match(appSource, /\["settings", "settings", "Settings"/);
+  assert.match(appSource, /\["mobile-chat", "message", "Private chats"/);
+  assert.match(appSource, /\["notifications", "bell", "Notifications"/);
+  assert.match(appSource, /\["admin", "shield", "Moderation"/);
+  assert.match(appSource, /class="btn btn-danger wide mobile-menu-logout" data-action="logout"/);
+});
+
+test("Light, Dark, and System appearance is persistent and mobile-safe", () => {
+  assert.match(appSource, /\["Account","user"\],\["Appearance","sparkles"\]/);
+  assert.match(appSource, /id="theme-setting"/);
+  assert.match(appSource, /body: \{ theme: next \}/);
+  assert.match(stylesSource, /:root\[data-theme="dark"\]/);
+  assert.match(stylesSource, /leaves board squares and pieces untouched/);
+  assert.match(themeSource, /localStorage\.getItem\("boardcall:theme"\)/);
+  assert.match(themeSource, /prefers-color-scheme: dark/);
+});
+
+test("mobile Friends and Settings controls remain safe-area aware and touch friendly", () => {
+  assert.match(stylesSource, /\.mobile-nav \{[^}]*env\(safe-area-inset-bottom/);
+  assert.match(stylesSource, /\.mobile-nav button \{[^}]*min-height: 48px/);
+  assert.match(stylesSource, /\.friend-card \.actions \.btn \{[^}]*min-height: 44px/);
+  assert.match(stylesSource, /\.settings-menu button \{[^}]*min-height: 44px/);
+  assert.match(stylesSource, /\.direct-chat-compose input \{[^}]*font-size: 16px/);
+});

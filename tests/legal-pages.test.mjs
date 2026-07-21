@@ -38,7 +38,9 @@ test("legal routes work directly in production-style navigation", async t => {
 
   const config = await fetch(`${app.baseURL}/api/config`);
   assert.equal(config.status, 200);
-  assert.deepEqual(await config.json(), { privacyContactEmail: "rights@boardcalls.com" });
+  const configPayload = await config.json();
+  assert.equal(configPayload.privacyContactEmail, "rights@boardcalls.com");
+  assert.ok(configPayload.countries.some(country => country.code === "BE" && country.name === "Belgium"));
 });
 
 test("signup agreement links and policy content stay connected", async () => {

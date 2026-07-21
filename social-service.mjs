@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { AccountError } from "./account-service.mjs";
+import { AccountError, storedRating } from "./account-service.mjs";
+import { normalizeCountryCode } from "./country-codes.mjs";
 
 const CHALLENGE_TTL_MS = 60_000;
 
@@ -41,7 +42,8 @@ function publicPlayer(user, isOnline, inGame = false) {
     id: user.id,
     username: user.username,
     avatar: user.avatar || null,
-    rating: Number(user.rating) || 1200,
+    countryCode: normalizeCountryCode(user.countryCode),
+    rating: storedRating(user.rating),
     role: ["moderator", "admin", "owner"].includes(user.role) ? user.role : "user",
     online: Boolean(isOnline(user.id)),
     inGame: Boolean(inGame)
@@ -59,7 +61,8 @@ function publicGame(record, userId, database) {
     opponent: {
       username: currentOpponent?.username || savedOpponent.username || "Former player",
       avatar: currentOpponent?.avatar || null,
-      rating: Number(savedOpponent.rating) || Number(currentOpponent?.rating) || 1200,
+      countryCode: normalizeCountryCode(currentOpponent?.countryCode || savedOpponent.countryCode),
+      rating: storedRating(savedOpponent.rating, storedRating(currentOpponent?.rating)),
       role: currentOpponent?.role || savedOpponent.role || "user"
     },
     result: record.winner == null ? "draw" : record.winner === color ? "win" : "loss",
@@ -74,7 +77,7 @@ function publicGame(record, userId, database) {
 function notification(database, userId, type, message, actor = null, entityId = null, data = {}) {
   const entry = {
     id: randomUUID(), userId, type, message, actorId: actor?.id || null,
-    actor: actor ? { id: actor.id, username: actor.username, avatar: actor.avatar || null, rating: Number(actor.rating) || 1200, role: actor.role || "user" } : null,
+    actor: actor ? { id: actor.id, username: actor.username, avatar: actor.avatar || null, countryCode: normalizeCountryCode(actor.countryCode), rating: storedRating(actor.rating), role: actor.role || "user" } : null,
     entityId, data, read: false, createdAt: Date.now()
   };
   database.notifications.unshift(entry);
@@ -182,6 +185,7 @@ export class SocialService {
         return {
           username: target.username,
           avatar: target.avatar || null,
+          countryCode: normalizeCountryCode(target.countryCode),
           role: targetRole,
           limited: true,
           relationship: { status: relationship, requestId: null, canInteract: false }
@@ -197,8 +201,9 @@ export class SocialService {
       return {
         username: target.username,
         avatar: target.avatar || null,
+        countryCode: normalizeCountryCode(target.countryCode),
         role: targetRole,
-        rating: Number(target.rating) || 1200,
+        rating: storedRating(target.rating),
         wins,
         losses,
         draws,
