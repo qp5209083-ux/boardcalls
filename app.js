@@ -962,10 +962,10 @@ function navLabel(view, fallback) { return navTranslationKeys[view] ? t(navTrans
 
 function pageMeta() {
   const data = {
-    home: [`Good afternoon, ${state.user.username}`, "Ready to make your next move?"], gameSetup: ["Find a game", "Choose your pace and how you connect"],
+    home: [`${t("home.greeting", "Good afternoon")}, ${state.user.username}`, t("home.readyNext", "Ready to make your next move?")], gameSetup: [t("nav.play", "Play"), t("home.readyNext", "Ready to make your next move?")],
     game: state.setup.type === "practice" ? ["Practice game", `${state.practice.bot?.name || "BoardCall Bot"} · No rating impact`] : [t("game.liveMatch", "Live match"), "Ranked rapid · Fair-play monitored"], review: [t("game.review", "Game review"), "Replay the game and learn from every move"],
-    friends: ["Friends", "Find players and start a private game"], practice: ["BoardCall Practice", "Train against bots, improve your skills, and review your games."],
-    profile: [state.user.username, "Your rating, results, and progress"], publicProfile: [state.publicProfile?.username || "Player profile", "Public BoardCall player profile"], settings: ["Settings", "Manage your BoardCall experience"],
+    friends: [t("nav.friends", "Friends"), t("friends.add", "Add friend")], practice: [`BoardCall ${t("nav.practice", "Practice")}`, t("nav.practice", "Practice")],
+    profile: [state.user.username, t("profile.history", "Your rating, results, and progress")], publicProfile: [state.publicProfile?.username || t("nav.profile", "Profile"), t("nav.profile", "Profile")], settings: [t("nav.settings", "Settings"), t("nav.settings", "Manage your BoardCall experience")],
     admin: ["Moderation", "Secure BoardCall owner and admin controls"]
   };
   return data[state.view] || ["BoardCall", "Play. Talk. Improve."];
@@ -1006,7 +1006,7 @@ function homeView() {
     ? onlineFriends.slice(0, 2).map(friend => `<div class="friend-row">${profileAvatar(friend.username, "", friend.avatar)}<span class="status online"></span><div class="grow">${profileName(friend.username)}<div class="muted" style="font-size:10px">${friend.rating} · Online</div></div><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">View</button></div>`).join("")
     : `<div class="empty-state" style="padding:22px 10px">${icon("users",28)}<h3 style="margin:10px 0 4px;color:var(--ink)">${state.friends.length ? "No friends online" : "Your friend list is empty"}</h3><p>${state.friends.length ? "Your added friends are offline right now." : "Add a registered player by username to see them here."}</p><button class="btn btn-light btn-sm" data-view="friends">${state.friends.length ? "View friends" : "Add a friend"}</button></div>`;
   return shell(`<section class="home-hero">
-    <div class="home-hero-copy"><div class="eyebrow" style="color:#5ee2af">Your board is ready</div><h2>Every great game starts with a call.</h2><p>Match with a player near your rating, choose chat or call mode, and make the first move.</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} Play online</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} Play with a friend</button></div></div>${miniBoard()}
+    <div class="home-hero-copy"><div class="eyebrow" style="color:#5ee2af">${t("home.boardReady", "Your board is ready")}</div><h2>${t("home.heroTitle", "Every great game starts with a call.")}</h2><p>${t("home.heroBody", "Match with a player near your rating, choose chat or call mode, and make the first move.")}</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} ${t("nav.play", "Play online")}</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} ${t("nav.friends", "Play with a friend")}</button></div></div>${miniBoard()}
   </section>
   <div class="home-grid">
     <div class="stack">

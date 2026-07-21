@@ -162,6 +162,30 @@ const passwordControlRows = {
   vi: ["Hiện mật khẩu", "Ẩn mật khẩu"]
 };
 
+const DASHBOARD_KEYS = ["home.greeting", "home.readyNext", "home.boardReady", "home.heroTitle", "home.heroBody"];
+const dashboardRows = {
+  en: ["Good afternoon", "Ready to make your next move?", "Your board is ready", "Every great game starts with a call.", "Match with a player near your rating, choose chat or call mode, and make the first move."],
+  ar: ["مساء الخير", "جاهز لنقلتك التالية؟", "رقعتك جاهزة", "كل مباراة رائعة تبدأ باتصال.", "العب مع منافس قريب من تصنيفك واختر الدردشة أو المكالمة وابدأ أول نقلة."],
+  fr: ["Bon après-midi", "Prêt pour votre prochain coup ?", "Votre échiquier est prêt", "Chaque grande partie commence par un appel.", "Affrontez un joueur proche de votre classement, choisissez le chat ou l’appel et jouez le premier coup."],
+  es: ["Buenas tardes", "¿Listo para tu siguiente jugada?", "Tu tablero está listo", "Toda gran partida empieza con una llamada.", "Juega con alguien de tu nivel, elige chat o llamada y haz la primera jugada."],
+  de: ["Guten Tag", "Bereit für deinen nächsten Zug?", "Dein Brett ist bereit", "Jede großartige Partie beginnt mit einem Anruf.", "Spiele gegen jemanden in deiner Wertungsnähe, wähle Chat oder Anruf und mache den ersten Zug."],
+  pt: ["Boa tarde", "Pronto para a próxima jogada?", "O seu tabuleiro está pronto", "Cada grande partida começa com uma chamada.", "Jogue com alguém perto da sua classificação, escolha chat ou chamada e faça a primeira jogada."],
+  it: ["Buon pomeriggio", "Pronto per la prossima mossa?", "La tua scacchiera è pronta", "Ogni grande partita inizia con una chiamata.", "Gioca con qualcuno vicino al tuo punteggio, scegli chat o chiamata e fai la prima mossa."],
+  nl: ["Goedemiddag", "Klaar voor je volgende zet?", "Je bord staat klaar", "Elke geweldige partij begint met een gesprek.", "Speel tegen iemand rond je rating, kies chat of bellen en doe de eerste zet."],
+  tr: ["İyi günler", "Sıradaki hamlene hazır mısın?", "Tahtan hazır", "Her harika oyun bir aramayla başlar.", "Puanına yakın bir oyuncuyla eşleş, sohbeti veya aramayı seç ve ilk hamleni yap."],
+  ru: ["Добрый день", "Готовы к следующему ходу?", "Доска готова", "Каждая отличная партия начинается со звонка.", "Играйте с соперником близкого рейтинга, выберите чат или звонок и сделайте первый ход."],
+  "zh-CN": ["下午好", "准备好下一步了吗？", "棋盘已准备好", "每一场精彩对局都从一次通话开始。", "匹配等级分相近的棋手，选择聊天或通话，然后走出第一步。"],
+  hi: ["नमस्कार", "अपनी अगली चाल के लिए तैयार हैं?", "आपका बोर्ड तैयार है", "हर शानदार गेम एक कॉल से शुरू होता है।", "अपने आसपास की रेटिंग वाले खिलाड़ी से मिलें, चैट या कॉल चुनें और पहली चाल चलें।"],
+  ur: ["دوپہر بخیر", "اپنی اگلی چال کے لیے تیار ہیں؟", "آپ کا بورڈ تیار ہے", "ہر بہترین کھیل ایک کال سے شروع ہوتا ہے۔", "اپنی ریٹنگ کے قریب کھلاڑی سے کھیلیں، چیٹ یا کال منتخب کریں اور پہلی چال چلیں۔"],
+  bn: ["শুভ অপরাহ্ণ", "পরের চালের জন্য প্রস্তুত?", "আপনার বোর্ড প্রস্তুত", "প্রতিটি দারুণ খেলা একটি কল দিয়ে শুরু হয়।", "আপনার রেটিংয়ের কাছাকাছি খেলোয়াড়ের সঙ্গে মিলুন, চ্যাট বা কল বেছে নিয়ে প্রথম চাল দিন।"],
+  ja: ["こんにちは", "次の一手の準備はできましたか？", "盤面の準備ができました", "素晴らしい対局は通話から始まります。", "近いレーティングの相手とマッチし、チャットか通話を選んで最初の一手を。"],
+  ko: ["안녕하세요", "다음 수를 둘 준비가 되셨나요?", "보드가 준비되었습니다", "멋진 게임은 통화에서 시작됩니다.", "비슷한 레이팅의 상대를 만나 채팅이나 통화를 선택하고 첫 수를 두세요."],
+  id: ["Selamat siang", "Siap untuk langkah berikutnya?", "Papanmu sudah siap", "Setiap permainan hebat dimulai dengan panggilan.", "Temui pemain dengan rating serupa, pilih chat atau panggilan, lalu buat langkah pertama."],
+  fa: ["بعدازظهر بخیر", "برای حرکت بعدی آماده‌اید؟", "صفحه شما آماده است", "هر بازی عالی با یک تماس شروع می‌شود.", "با بازیکنی نزدیک به امتیازتان بازی کنید، گفتگو یا تماس را برگزینید و نخستین حرکت را انجام دهید."],
+  pl: ["Dzień dobry", "Gotowy na następny ruch?", "Szachownica jest gotowa", "Każda świetna partia zaczyna się od rozmowy.", "Zagraj z osobą o podobnym rankingu, wybierz czat lub rozmowę i wykonaj pierwszy ruch."],
+  vi: ["Chào buổi chiều", "Sẵn sàng cho nước tiếp theo?", "Bàn cờ đã sẵn sàng", "Mỗi ván đấu hay đều bắt đầu bằng một cuộc gọi.", "Ghép với người chơi gần mức xếp hạng, chọn chat hoặc gọi rồi đi nước đầu tiên."]
+};
+
 const labels = {
   en: "English", ar: "العربية", fr: "Français", es: "Español", de: "Deutsch", pt: "Português", it: "Italiano", nl: "Nederlands", tr: "Türkçe", ru: "Русский",
   "zh-CN": "简体中文", hi: "हिन्दी", ur: "اردو", bn: "বাংলা", ja: "日本語", ko: "한국어", id: "Bahasa Indonesia", fa: "فارسی", pl: "Polski", vi: "Tiếng Việt"
@@ -173,7 +197,8 @@ const dictionaries = Object.fromEntries(Object.entries(rows).map(([locale, value
   ...Object.fromEntries(UI_KEYS.map((key, index) => [key, uiRows[locale]?.[index]]).filter(([, value]) => value)),
   ...Object.fromEntries(EXTRA_KEYS.map((key, index) => [key, extraRows[locale]?.[index]]).filter(([, value]) => value)),
   ...Object.fromEntries(SETTINGS_KEYS.map((key, index) => [key, settingsRows[locale]?.[index]]).filter(([, value]) => value)),
-  ...Object.fromEntries(PASSWORD_CONTROL_KEYS.map((key, index) => [key, passwordControlRows[locale]?.[index]]).filter(([, value]) => value))
+  ...Object.fromEntries(PASSWORD_CONTROL_KEYS.map((key, index) => [key, passwordControlRows[locale]?.[index]]).filter(([, value]) => value)),
+  ...Object.fromEntries(DASHBOARD_KEYS.map((key, index) => [key, dashboardRows[locale]?.[index]]).filter(([, value]) => value))
 }]));
 export const languageOptions = Object.freeze(Object.keys(labels).map(code => Object.freeze({ code, name: labels[code] })));
 const supported = new Set(languageOptions.map(option => option.code));
