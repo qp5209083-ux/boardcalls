@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { createGame, playMove } from "./chess-engine.js";
 import { normalizeCountryCode } from "./country-codes.mjs";
+import { BOARD_THEME_IDS, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
 
 const scrypt = promisify(scryptCallback);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -17,6 +18,7 @@ const MAX_CODE_ATTEMPTS = 5;
 const MAX_AVATAR_BYTES = 350_000;
 const GENDERS = new Set(["male", "female"]);
 const THEMES = new Set(["system", "light", "dark", "midnight"]);
+const BOARD_THEMES = new Set(BOARD_THEME_IDS);
 const LANGUAGES = new Set(["en", "ar", "fr", "es", "de", "pt", "it", "nl", "tr", "ru", "zh-CN", "hi", "ur", "bn", "ja", "ko", "id", "fa", "pl", "vi"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
 export const STARTING_RATING = 400;
@@ -66,6 +68,7 @@ function userPreferences(user) {
   return {
     premove: user.preferences?.premove !== false,
     theme,
+    boardTheme: normalizeBoardTheme(user.preferences?.boardTheme),
     language: LANGUAGES.has(user.preferences?.language) ? user.preferences.language : "en",
     pieceAnimation: PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast"
   };
@@ -391,7 +394,7 @@ export class AccountService {
         losses: 0,
         role: "user",
         accountStatus: "active",
-        preferences: { premove: true, theme: "system", language, pieceAnimation: "fast" },
+        preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, language, pieceAnimation: "fast" },
         createdAt: now,
         updatedAt: now
       };
@@ -499,6 +502,7 @@ export class AccountService {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new AccountError(400, "Invalid preferences.", "INVALID_PREFERENCES");
     if (Object.hasOwn(input, "premove") && typeof input.premove !== "boolean") throw new AccountError(400, "Premove must be on or off.", "INVALID_PREMOVE_PREFERENCE");
     if (Object.hasOwn(input, "theme") && !THEMES.has(input.theme)) throw new AccountError(400, "Choose a valid appearance theme.", "INVALID_THEME");
+    if (Object.hasOwn(input, "boardTheme") && !BOARD_THEMES.has(input.boardTheme)) throw new AccountError(400, "Choose a valid chessboard theme.", "INVALID_BOARD_THEME");
     if (Object.hasOwn(input, "language") && !LANGUAGES.has(input.language)) throw new AccountError(400, "Choose a supported language.", "INVALID_LANGUAGE");
     if (Object.hasOwn(input, "pieceAnimation") && !PIECE_ANIMATIONS.has(input.pieceAnimation)) throw new AccountError(400, "Choose a valid piece animation.", "INVALID_PIECE_ANIMATION");
     return this.store.mutate(database => {
@@ -508,6 +512,7 @@ export class AccountService {
         ...userPreferences(user),
         ...(typeof input.premove === "boolean" ? { premove: input.premove } : {}),
         ...(THEMES.has(input.theme) ? { theme: input.theme } : {}),
+        ...(BOARD_THEMES.has(input.boardTheme) ? { boardTheme: input.boardTheme } : {}),
         ...(LANGUAGES.has(input.language) ? { language: input.language } : {}),
         ...(PIECE_ANIMATIONS.has(input.pieceAnimation) ? { pieceAnimation: input.pieceAnimation } : {})
       };

@@ -11,9 +11,9 @@ const [appSource, stylesSource, themeSource] = await Promise.all([
 test("mobile navigation exposes Settings and all account destinations through the More sheet", () => {
   assert.doesNotMatch(appSource, /navItems\.slice\(0,\s*5\)/);
   assert.match(appSource, /data-action="open-mobile-menu"/);
-  assert.match(appSource, /\["settings", "settings", "Settings"/);
-  assert.match(appSource, /\["mobile-chat", "message", "Private chats"/);
-  assert.match(appSource, /\["notifications", "bell", "Notifications"/);
+  assert.match(appSource, /\["settings", "settings", t\("nav\.settings"/);
+  assert.match(appSource, /\["mobile-chat", "message", t\("nav\.chat"/);
+  assert.match(appSource, /\["notifications", "bell", t\("nav\.notifications"/);
   assert.match(appSource, /\["admin", "shield", "Moderation"/);
   assert.match(appSource, /class="btn btn-danger wide mobile-menu-logout" data-action="logout"/);
 });

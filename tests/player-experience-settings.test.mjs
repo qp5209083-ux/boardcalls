@@ -67,3 +67,26 @@ test("four tokenized themes and three piece-animation modes include contrast and
   assert.match(styles, /prefers-reduced-motion: reduce/);
   assert.match(styles, /html\[dir="rtl"\] \.chess-board[\s\S]*direction: ltr/);
 });
+
+test("six visual board themes apply globally and auth language switching is real", async () => {
+  const [app, styles, themes, themeInit] = await Promise.all([
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../styles.css", import.meta.url), "utf8"),
+    readFile(new URL("../board-themes.js", import.meta.url), "utf8"),
+    readFile(new URL("../theme-init.js", import.meta.url), "utf8")
+  ]);
+  for (const id of ["boardcall-green", "classic-green", "wood", "blue", "midnight", "high-contrast"]) {
+    assert.match(themes, new RegExp(`id: "${id}"`));
+    assert.match(styles, new RegExp(`(?:data-board-theme|data-preview-theme)="${id}"`));
+  }
+  assert.match(app, /function boardThemeGalleryHTML/);
+  assert.match(app, /data-preview-theme=/);
+  assert.match(app, /data-action="set-board-theme"/);
+  assert.match(app, /auth-language-setting/);
+  assert.match(app, /\["language-setting", "auth-language-setting"\]/);
+  assert.match(app, /localLanguageExplicit/);
+  assert.match(themeInit, /boardcall:board-theme/);
+  assert.match(styles, /--board-light:/);
+  assert.match(styles, /--board-dark:/);
+  assert.match(styles, /html\[dir="rtl"\] \.chess-board/);
+});

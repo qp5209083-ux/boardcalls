@@ -20,6 +20,7 @@ import {
   toggleBoardDrawing
 } from "./board-drawing.js";
 import { detectPreferredLocale, directionForLocale, languageOptions, normalizeLocale, translate } from "./i18n.js";
+import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
 
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
@@ -33,6 +34,12 @@ const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
 const SAFE_PREMOVE_QUEUE_CAP = 4096;
 const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
 const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "system";
+const initialBoardTheme = (() => {
+  try { return normalizeBoardTheme(localStorage.getItem("boardcall:board-theme")); } catch { return DEFAULT_BOARD_THEME; }
+})();
+let localLanguageExplicit = (() => {
+  try { return localStorage.getItem("boardcall:language") !== null; } catch { return false; }
+})();
 const initialLanguage = (() => {
   try { return normalizeLocale(localStorage.getItem("boardcall:language") || detectPreferredLocale()); } catch { return detectPreferredLocale(); }
 })();
@@ -42,7 +49,7 @@ const initialSoundEnabled = (() => {
 
 const state = {
   view: "welcome",
-  user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, language: initialLanguage, pieceAnimation: "fast" } },
+  user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, boardTheme: initialBoardTheme, language: initialLanguage, pieceAnimation: "fast" } },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
   playerColor: "w",
@@ -269,7 +276,7 @@ function icon(name, size = 20) {
 }
 
 function passwordInput({ id, name = "password", autocomplete, placeholder = "", minlength = null }) {
-  return `<div class="input-wrap password-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="${id}" name="${name}" type="password" autocomplete="${autocomplete}"${placeholder ? ` placeholder="${placeholder}"` : ""}${minlength ? ` minlength="${minlength}"` : ""} required><button class="password-toggle" type="button" data-action="toggle-password" data-password-target="${id}" aria-label="Show password" aria-pressed="false">${icon("eye",18)}</button></div>`;
+  return `<div class="input-wrap password-wrap"><span class="field-icon">${icon("lock",18)}</span><input id="${id}" name="${name}" type="password" autocomplete="${autocomplete}"${placeholder ? ` placeholder="${placeholder}"` : ""}${minlength ? ` minlength="${minlength}"` : ""} required><button class="password-toggle" type="button" data-action="toggle-password" data-password-target="${id}" aria-label="${t("auth.showPassword", "Show password")}" aria-pressed="false">${icon("eye",18)}</button></div>`;
 }
 
 function brandMark() {
@@ -347,6 +354,14 @@ function applyLanguagePreference(inputLocale, { persist = true } = {}) {
   document.documentElement.dir = directionForLocale(locale);
   if (persist) {
     try { localStorage.setItem("boardcall:language", locale); } catch {}
+  }
+}
+
+function applyBoardThemePreference(inputTheme, { persist = true } = {}) {
+  const boardTheme = normalizeBoardTheme(inputTheme);
+  document.documentElement.dataset.boardTheme = boardTheme;
+  if (persist) {
+    try { localStorage.setItem("boardcall:board-theme", boardTheme); } catch {}
   }
 }
 
@@ -577,6 +592,7 @@ function applyUser(user) {
   if (!user) return;
   const theme = THEME_MODES.has(user.preferences?.theme) ? user.preferences.theme : "light";
   const language = normalizeLocale(user.preferences?.language || initialLanguage);
+  const boardTheme = normalizeBoardTheme(user.preferences?.boardTheme || initialBoardTheme);
   const pieceAnimation = PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast";
   state.user = {
     id: user.id,
@@ -592,10 +608,11 @@ function applyUser(user) {
     accountStatus: ["suspended", "permanently_banned"].includes(user.accountStatus) ? user.accountStatus : "active",
     suspension: user.suspension || null,
     createdAt: Number(user.createdAt) || null,
-    preferences: { premove: user.preferences?.premove !== false, theme, language, pieceAnimation }
+    preferences: { premove: user.preferences?.premove !== false, theme, boardTheme, language, pieceAnimation }
   };
   applyThemePreference(theme);
   applyLanguagePreference(language);
+  applyBoardThemePreference(boardTheme);
   applyPieceAnimationPreference(pieceAnimation);
 }
 
@@ -702,14 +719,19 @@ function authVisual() {
   return `<section class="auth-visual">
     ${brandLogo(true, true)}
     <div class="hero-copy">
-      <div class="eyebrow" style="color:#6be5b6">Chess, in good company</div>
-      <h1>Play sharp.<br><span>Stay connected.</span></h1>
-      <p>Competitive chess meets the way you like to communicate—chat quietly, talk it out, or turn on the camera.</p>
+      <div class="eyebrow" style="color:#6be5b6">${t("hero.eyebrow", "Chess, in good company")}</div>
+      <h1>${t("hero.title", "Play sharp. Stay connected.")}</h1>
+      <p>${t("hero.body", "Competitive chess meets the way you like to communicate—chat quietly, talk it out, or turn on the camera.")}</p>
       <div class="hero-pills"><span class="hero-pill">${icon("shield",15)} Fair play</span><span class="hero-pill">${icon("phone",15)} Call mode</span><span class="hero-pill">${icon("barChart",15)} Smart review</span></div>
     </div>
     ${miniBoard("hero-board")}
     <div class="auth-proof"><div class="proof-avatars"><span class="proof-avatar">M</span><span class="proof-avatar">R</span><span class="proof-avatar">J</span></div><span>Join BoardCall players improving together</span></div>
   </section>`;
+}
+
+function authLanguageSelectorHTML() {
+  const selected = normalizeLocale(state.user.preferences?.language || initialLanguage);
+  return `<label class="auth-language-control"><span>${icon("globe", 16)}</span><span class="sr-only">${t("auth.language", "Language")}</span><select id="auth-language-setting" aria-label="${t("auth.language", "Language")}">${languageOptions.map(option => `<option value="${option.code}" ${selected === option.code ? "selected" : ""}>${escapeHTML(option.name)}</option>`).join("")}</select></label>`;
 }
 
 function loadErrorView() {
@@ -719,36 +741,36 @@ function loadErrorView() {
 
 function welcomeView() {
   const onlineLabel = Number.isInteger(state.onlinePlayers)
-    ? `${state.onlinePlayers} ${state.onlinePlayers === 1 ? "player" : "players"} online`
-    : "Players online";
-  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    ? `${state.onlinePlayers} ${t("welcome.playersOnline", "players online")}`
+    : t("welcome.playersOnline", "Players online");
+  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
     <div class="auth-card">
-      <div class="eyebrow">Welcome to BoardCall</div>
-      <h2>Your move. Your way to connect.</h2>
-      <p class="lead">Find a worthy opponent, choose how you want to communicate, and make every move count.</p>
+      <div class="eyebrow">${t("welcome.eyebrow", "Welcome to BoardCall")}</div>
+      <h2>${t("welcome.title", "Your move. Your way to connect.")}</h2>
+      <p class="lead">${t("welcome.body", "Find a worthy opponent, choose how you want to communicate, and make every move count.")}</p>
       <div class="auth-actions">
         <button class="btn btn-primary wide" data-view="signup">${t("auth.createAccount")} ${icon("arrow",18)}</button>
         <button class="btn btn-light wide" data-view="login">${t("auth.login")}</button>
       </div>
-      <div class="auth-separator">Live BoardCall presence</div>
-      <div class="live-player-count" aria-live="polite"><span class="status ${Number(state.onlinePlayers) > 0 ? "online" : ""}"></span><strong>${onlineLabel}</strong><small>Unique signed-in accounts with an active realtime connection</small></div>
-      <p class="terms">By continuing, you agree to BoardCall's <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a>.</p>
+      <div class="auth-separator">${t("welcome.presence", "Live BoardCall presence")}</div>
+      <div class="live-player-count" aria-live="polite"><span class="status ${Number(state.onlinePlayers) > 0 ? "online" : ""}"></span><strong>${onlineLabel}</strong><small>${t("welcome.presenceDetail", "Signed-in players currently connected")}</small></div>
+      <p class="terms">${t("welcome.termsPrefix", "By continuing, you agree to BoardCall’s")} <a href="/terms-of-play" data-route="termsOfPlay">${t("legal.terms", "Terms of Play")}</a> · <a href="/privacy-policy" data-route="privacyPolicy">${t("legal.privacy", "Privacy Policy")}</a>.</p>
     </div>
   </section></main>`;
 }
 
 function signupView() {
-  return `<main class="auth-page">${authVisual()}<section class="auth-side">
-    <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} Back</button>
+  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} ${t("common.back", "Back")}</button>
     <form class="auth-card stack" id="signup-form">
       ${authFeedback()}
-      <div><div class="eyebrow">Start playing</div><h2>Create your account</h2><p class="lead">Just your email—no social login, no distractions.</p></div>
+      <div><div class="eyebrow">${t("signup.eyebrow", "Start playing")}</div><h2>${t("signup.title", "Create your account")}</h2><p class="lead">${t("signup.body", "Just your email—no social login, no distractions.")}</p></div>
       <div class="field"><label for="signup-email">${t("auth.email")}</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
-      <div class="field"><label for="signup-password">${t("auth.password")}</label>${passwordInput({ id: "signup-password", autocomplete: "new-password", placeholder: "At least 8 characters", minlength: 8 })}<span class="field-hint">Use 8+ characters with a number for a stronger password.</span></div>
+      <div class="field"><label for="signup-password">${t("auth.password")}</label>${passwordInput({ id: "signup-password", autocomplete: "new-password", placeholder: t("signup.passwordHint", "At least 8 characters"), minlength: 8 })}<span class="field-hint">${t("signup.passwordHint", "Use 8+ characters with a number for a stronger password.")}</span></div>
       <fieldset class="gender-choice"><legend>${t("auth.gender")}</legend><label><input type="radio" name="gender" value="male" required><span>${t("auth.male")}</span></label><label><input type="radio" name="gender" value="female" required><span>${t("auth.female")}</span></label></fieldset>
-      <label class="check-row"><input name="terms" type="checkbox" aria-describedby="signup-agreement"><span id="signup-agreement" class="agreement-copy">I agree to the <a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a> and <a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a></span></label>
-      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Creating account…" : `${t("auth.createAccount")} ${icon("arrow",18)}`}</button>
-      <p class="auth-foot">Already a member? <button class="link-button" type="button" data-view="login">${t("auth.login")}</button></p>
+      <label class="check-row"><input name="terms" type="checkbox" aria-describedby="signup-agreement"><span id="signup-agreement" class="agreement-copy"><span>${t("signup.agree", "I agree to the Terms of Play and Privacy Policy")}</span> (<a href="/terms-of-play" data-route="termsOfPlay">${t("legal.terms", "Terms of Play")}</a> · <a href="/privacy-policy" data-route="privacyPolicy">${t("legal.privacy", "Privacy Policy")}</a>)</span></label>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? t("signup.creating", "Creating account…") : `${t("auth.createAccount")} ${icon("arrow",18)}`}</button>
+      <p class="auth-foot">${t("signup.already", "Already a member?")} <button class="link-button" type="button" data-view="login">${t("auth.login")}</button></p>
     </form>
   </section></main>`;
 }
@@ -843,47 +865,47 @@ function termsOfPlayView() {
 }
 
 function loginView() {
-  return `<main class="auth-page">${authVisual()}<section class="auth-side">
-    <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} Back</button>
+  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} ${t("common.back", "Back")}</button>
     <form class="auth-card stack" id="login-form">
       ${authFeedback()}
-      <div><div class="eyebrow">Welcome back</div><h2>Ready for your next game?</h2><p class="lead">Log in with the email you used to create your account.</p></div>
+      <div><div class="eyebrow">${t("login.eyebrow", "Welcome back")}</div><h2>${t("login.title", "Ready for your next game?")}</h2><p class="lead">${t("login.body", "Log in with the email you used to create your account.")}</p></div>
       <div class="field"><label for="login-email">${t("auth.email")}</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
-      <div class="field"><div class="row between"><label for="login-password">${t("auth.password")}</label><button class="link-button" type="button" data-action="forgot">Forgot password?</button></div>${passwordInput({ id: "login-password", autocomplete: "current-password", placeholder: "Your password" })}</div>
-      <label class="check-row"><input name="remember" type="checkbox"> Remember me on this device</label>
-      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Logging in…" : `${t("auth.login")} ${icon("arrow",18)}`}</button>
-      <p class="auth-foot">New to BoardCall? <button class="link-button" type="button" data-view="signup">Create an account</button></p>
+      <div class="field"><div class="row between"><label for="login-password">${t("auth.password")}</label><button class="link-button" type="button" data-action="forgot">${t("login.forgot", "Forgot password?")}</button></div>${passwordInput({ id: "login-password", autocomplete: "current-password", placeholder: t("auth.password", "Password") })}</div>
+      <label class="check-row"><input name="remember" type="checkbox"> ${t("login.remember", "Remember me on this device")}</label>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? t("login.logging", "Logging in…") : `${t("auth.login")} ${icon("arrow",18)}`}</button>
+      <p class="auth-foot">${t("login.new", "New to BoardCall?")} <button class="link-button" type="button" data-view="signup">${t("auth.createAccount")}</button></p>
     </form>
   </section></main>`;
 }
 
 function forgotPasswordView() {
-  return `<main class="auth-page">${authVisual()}<section class="auth-side">
-    <button class="btn btn-ghost btn-sm back-button" data-view="login">${icon("chevronLeft",16)} Back</button>
+  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+    <button class="btn btn-ghost btn-sm back-button" data-view="login">${icon("chevronLeft",16)} ${t("common.back", "Back")}</button>
     <form class="auth-card stack" id="forgot-form">
-      <div><div class="eyebrow">Account recovery</div><h2>Reset your password</h2><p class="lead">We’ll email a secure 4-digit code if an account uses this address.</p></div>
+      <div><div class="eyebrow">${t("recovery.title", "Account recovery")}</div><h2>${t("login.forgot", "Reset your password")}</h2><p class="lead">${t("recovery.body", "We’ll email a secure 4-digit code if an account uses this address.")}</p></div>
       ${authFeedback()}
-      <div class="field"><label for="forgot-email">Email address</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="forgot-email" name="email" type="email" autocomplete="email" value="${escapeHTML(state.passwordResetEmail)}" required></div></div>
-      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Sending…" : "Send reset code"}</button>
+      <div class="field"><label for="forgot-email">${t("auth.email")}</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="forgot-email" name="email" type="email" autocomplete="email" value="${escapeHTML(state.passwordResetEmail)}" required></div></div>
+      <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Sending…" : t("recovery.sendCode", "Send reset code")}</button>
     </form>
   </section></main>`;
 }
 
 function resetPasswordView() {
-  if (state.passwordResetStep === "success") return `<main class="auth-page">${authVisual()}<section class="auth-side">
+  if (state.passwordResetStep === "success") return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
     <section class="auth-card stack recovery-success"><span class="recovery-success-icon">${icon("check",28)}</span><div><div class="eyebrow">Password updated</div><h2>You’re ready to play</h2><p class="lead">Your BoardCall password was updated successfully. Log in with your new password.</p></div><button class="btn btn-primary wide" data-view="login">Back to login ${icon("arrow",18)}</button></section>
   </section></main>`;
-  if (state.passwordResetStep === "password") return `<main class="auth-page">${authVisual()}<section class="auth-side">
+  if (state.passwordResetStep === "password") return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} Start over</button>
     <form class="auth-card stack" id="reset-password-form">
       <div><div class="eyebrow">Code confirmed</div><h2>Create a new password</h2><p class="lead">Use at least 8 characters. Your other signed-in sessions will be ended for security.</p></div>
       ${authFeedback()}
-      <div class="field"><label for="reset-password">New password</label>${passwordInput({ id: "reset-password", autocomplete: "new-password", placeholder: "At least 8 characters", minlength: 8 })}</div>
+      <div class="field"><label for="reset-password">${t("recovery.newPassword", "New password")}</label>${passwordInput({ id: "reset-password", autocomplete: "new-password", placeholder: t("signup.passwordHint", "At least 8 characters"), minlength: 8 })}</div>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? "Updating…" : "Set new password"}</button>
     </form>
   </section></main>`;
   const resetCooldown = cooldownSeconds("passwordResetCooldownUntil");
-  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} Back</button>
     <form class="auth-card stack" id="reset-code-form">
       <div><div class="eyebrow">Check your email</div><h2>Enter your 4-digit code</h2><p class="lead">Enter the password reset code sent to ${escapeHTML(state.passwordResetEmail)}. It expires in 10 minutes.</p></div>
@@ -941,7 +963,7 @@ function navLabel(view, fallback) { return navTranslationKeys[view] ? t(navTrans
 function pageMeta() {
   const data = {
     home: [`Good afternoon, ${state.user.username}`, "Ready to make your next move?"], gameSetup: ["Find a game", "Choose your pace and how you connect"],
-    game: state.setup.type === "practice" ? ["Practice game", `${state.practice.bot?.name || "BoardCall Bot"} · No rating impact`] : ["Live match", "Ranked rapid · Fair-play monitored"], review: ["Game review", "Replay the game and learn from every move"],
+    game: state.setup.type === "practice" ? ["Practice game", `${state.practice.bot?.name || "BoardCall Bot"} · No rating impact`] : [t("game.liveMatch", "Live match"), "Ranked rapid · Fair-play monitored"], review: [t("game.review", "Game review"), "Replay the game and learn from every move"],
     friends: ["Friends", "Find players and start a private game"], practice: ["BoardCall Practice", "Train against bots, improve your skills, and review your games."],
     profile: [state.user.username, "Your rating, results, and progress"], publicProfile: [state.publicProfile?.username || "Player profile", "Public BoardCall player profile"], settings: ["Settings", "Manage your BoardCall experience"],
     admin: ["Moderation", "Secure BoardCall owner and admin controls"]
@@ -965,11 +987,11 @@ function shell(content) {
       <button class="brand" data-view="home" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></button>
       <nav class="nav-list" aria-label="Main navigation">${visibleNavItems.map(([view, ico, label]) => `<button class="nav-item ${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,19)}<span>${label}</span>${view === "friends" && state.chatUnread ? `<b class="nav-unread">${Math.min(99,state.chatUnread)}</b>` : ""}</button>`).join("")}</nav>
       <div class="nav-spacer"></div>
-      <div class="sidebar-rating"><small>Rapid rating</small><strong>${state.user.rating.toLocaleString()}</strong><div class="rating-progress"><span></span></div><small>32 pts to Silver II</small></div>
+      <div class="sidebar-rating"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating.toLocaleString()}</strong><div class="rating-progress"><span></span></div></div>
     </aside>
     <header class="app-topbar"><div class="page-title"><h1>${escapeHTML(title)}${state.view === "home" ? ownerBadge(state.user.role) : ""}</h1><p>${escapeHTML(subtitle)}</p></div><div class="top-actions"><span class="online-dot" title="Online"></span><button class="btn btn-light btn-icon notification-bell" data-action="notifications" aria-label="Notifications">${icon("bell",18)}${state.unreadNotifications ? `<span>${Math.min(99,state.unreadNotifications)}</span>` : ""}</button><button class="btn btn-light btn-sm desktop-only" data-view="profile">${avatar(state.user.username)} ${identityLabel(state.user.username, state.user.role)}</button></div></header>
     <main class="content ${state.view === "game" ? "game-content" : ""}">${content}</main>
-    <nav class="mobile-nav" aria-label="Mobile navigation">${mobileNavItems.map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span>${view === "friends" && state.chatUnread ? `<b class="mobile-nav-badge">${Math.min(99,state.chatUnread)}</b>` : ""}</button>`).join("")}<button class="${mobileMoreActive ? "active" : ""}" aria-label="More navigation" data-action="open-mobile-menu">${icon("more",18)}<span>More</span>${state.unreadNotifications ? `<b class="mobile-nav-badge">${Math.min(99,state.unreadNotifications)}</b>` : ""}</button></nav>
+    <nav class="mobile-nav" aria-label="Mobile navigation">${mobileNavItems.map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span>${view === "friends" && state.chatUnread ? `<b class="mobile-nav-badge">${Math.min(99,state.chatUnread)}</b>` : ""}</button>`).join("")}<button class="${mobileMoreActive ? "active" : ""}" aria-label="${t("common.more", "More")}" data-action="open-mobile-menu">${icon("more",18)}<span>${t("common.more", "More")}</span>${state.unreadNotifications ? `<b class="mobile-nav-badge">${Math.min(99,state.unreadNotifications)}</b>` : ""}</button></nav>
   </div>${state.modal ? modalView() : ""}${state.resultVisible ? resultOverlay() : ""}`;
 }
 
@@ -997,7 +1019,7 @@ function homeView() {
       </section>
     </div>
     <aside class="stack">
-      <section class="card card-pad"><div class="section-head"><div><h3>Your record</h3><p class="muted">Based on saved completed games</p></div><span class="badge">${state.recentGames.length} saved</span></div><div class="stats-row"><div class="stat"><small>Rating</small><strong>${state.user.rating}</strong></div><div class="stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="stat"><small>Win rate</small><strong>${winRate}%</strong></div></div></section>
+      <section class="card card-pad"><div class="section-head"><div><h3>${t("profile.history", "Match history")}</h3><p class="muted">BoardCall</p></div><span class="badge">${state.recentGames.length}</span></div><div class="stats-row"><div class="stat"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating}</strong></div><div class="stat"><small>${t("profile.wins", "Wins")}</small><strong>${state.user.wins}</strong></div><div class="stat"><small>${t("profile.games", "Games")}</small><strong>${finishedGames}</strong></div></div></section>
       <section class="card daily-lesson"><div class="lesson-art">${icon("play",32)}</div><div class="card-pad"><span class="badge orange">Practice</span><h3 style="margin:12px 0 5px">Train against a bot</h3><p class="muted" style="font-size:12px">Choose a real engine difficulty and review the game afterward.</p><button class="btn btn-dark wide btn-sm" data-view="practice">Open Practice</button></div></section>
       <section class="card card-pad"><div class="section-head"><div><h3>Friends</h3><p class="muted">${friendSummary}</p></div><button class="link-button" data-view="friends">View all</button></div>${friendRows}</section>
     </aside>
@@ -1374,7 +1396,7 @@ function gameStatusText() {
   const check = isInCheck(state.game.board, state.game.turn);
   if (check) return `${state.game.turn === state.playerColor ? "Your king" : "Opponent's king"} is in check`;
   if (state.premoves.length) return `${state.premoves.length} premove${state.premoves.length === 1 ? "" : "s"} queued`;
-  return state.game.turn === state.playerColor ? "Your turn — take your time" : `${opponent().username} is thinking…`;
+  return state.game.turn === state.playerColor ? t("game.yourTurn", "Your turn — take your time") : `${opponent().username} · ${t("game.opponentThinking", "Opponent is thinking…")}`;
 }
 
 function turnBannerContentHTML() {
@@ -1798,7 +1820,7 @@ function gameRatingHTML(analysis) {
   const blackName = state.playerColor === "b" ? state.user.username : opponent().username;
   return `<section class="card card-pad game-rating-card"><div class="section-head"><div><div class="eyebrow">Engine performance</div><h2>Game Rating</h2></div><span class="badge">Analysis based</span></div>
     <div class="game-rating-players"><div class="white">${profileName(whiteName)}<small>White</small><strong>${analysis.gameRating.w}</strong><span>${analysis.accuracy.w}% accuracy · ${analysis.averageCentipawnLoss.w} ACPL</span></div><div class="black">${profileName(blackName)}<small>Black</small><strong>${analysis.gameRating.b}</strong><span>${analysis.accuracy.b}% accuracy · ${analysis.averageCentipawnLoss.b} ACPL</span></div></div>
-    <div class="phase-rating-table"><div class="phase-rating-head"><strong>Phase</strong><span>White</span><span>Black</span></div>${[["opening","Opening"],["middlegame","Middlegame"],["endgame","Endgame"]].map(([phase,label]) => `<div class="phase-rating-row"><strong>${label}</strong>${phaseIndicator(analysis.phases.w?.[phase])}${phaseIndicator(analysis.phases.b?.[phase])}</div>`).join("")}</div>
+    <div class="phase-rating-table"><div class="phase-rating-head"><strong>Phase</strong><span>White</span><span>Black</span></div>${[["opening",t("review.opening", "Opening")],["middlegame",t("review.middlegame", "Middlegame")],["endgame",t("review.endgame", "Endgame")]].map(([phase,label]) => `<div class="phase-rating-row"><strong>${label}</strong>${phaseIndicator(analysis.phases.w?.[phase])}${phaseIndicator(analysis.phases.b?.[phase])}</div>`).join("")}</div>
   </section>`;
 }
 
@@ -1852,7 +1874,7 @@ function reviewView() {
       ${reviewSummaryTable(analysis)}
       ${engineRecommendationHTML(record)}
       ${gameRatingHTML(analysis)}
-      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">${analysis.result}</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>${identityLabel(state.user.username, state.user.role)} · ${playerColorName} · You</small><strong>${playerAccuracy}%</strong><div class="accuracy-bar"><span style="width:${playerAccuracy}%"></span></div></div><div class="accuracy-card"><small>${identityLabel(opponent().username, opponent().role)} · ${opponentColorName}</small><strong>${opponentAccuracy}%</strong><div class="accuracy-bar"><span style="width:${opponentAccuracy}%"></span></div></div></div><div class="review-stat-grid"><div class="stat"><small>Blunders</small><strong>${analysis.counts[state.playerColor]?.Blunder || 0}</strong></div><div class="stat"><small>Mistakes</small><strong>${analysis.counts[state.playerColor]?.Mistake || 0}</strong></div><div class="stat"><small>Inaccuracies</small><strong>${analysis.counts[state.playerColor]?.Inaccuracy || 0}</strong></div><div class="stat"><small>Best moves</small><strong>${analysis.counts[state.playerColor]?.["Best Move"] || 0}</strong></div><div class="stat"><small>Brilliant</small><strong>${analysis.counts[state.playerColor]?.Brilliant || 0}</strong></div><div class="stat"><small>Your best move</small><strong class="compact-value">${analysis.bestMove}</strong></div></div></section>
+      <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">${analysis.result}</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>${identityLabel(state.user.username, state.user.role)} · ${playerColorName} · You</small><strong>${playerAccuracy}%</strong><div class="accuracy-bar"><span style="width:${playerAccuracy}%"></span></div></div><div class="accuracy-card"><small>${identityLabel(opponent().username, opponent().role)} · ${opponentColorName}</small><strong>${opponentAccuracy}%</strong><div class="accuracy-bar"><span style="width:${opponentAccuracy}%"></span></div></div></div><div class="review-stat-grid"><div class="stat"><small>${t("review.blunder", "Blunders")}</small><strong>${analysis.counts[state.playerColor]?.Blunder || 0}</strong></div><div class="stat"><small>${t("review.mistake", "Mistakes")}</small><strong>${analysis.counts[state.playerColor]?.Mistake || 0}</strong></div><div class="stat"><small>Inaccuracies</small><strong>${analysis.counts[state.playerColor]?.Inaccuracy || 0}</strong></div><div class="stat"><small>${t("review.best", "Best moves")}</small><strong>${analysis.counts[state.playerColor]?.["Best Move"] || 0}</strong></div><div class="stat"><small>Brilliant</small><strong>${analysis.counts[state.playerColor]?.Brilliant || 0}</strong></div><div class="stat"><small>Your best move</small><strong class="compact-value">${analysis.bestMove}</strong></div></div></section>
     <section class="review-callout ${["Brilliant", "Brilliant Move"].includes(label) ? "brilliant" : ""} ${record?.notation?.endsWith("#") ? "success" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy","Missed Win"].includes(label) && record ? `<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move${record.bestAlternative ? ` · ${record.bestAlternative}` : ""}</button>` : ""}</section>
       <section class="card card-pad review-insights"><div><small>Biggest turning point</small><strong>${analysis.turningPoint ? `${analysis.turningPoint.notation} · ${analysis.turningPoint.classification}` : "No major swing"}</strong></div><div><small>Biggest missed win</small><strong>${analysis.biggestMiss ? `${analysis.biggestMiss.notation} · ${analysis.biggestMiss.classification}` : "None"}</strong></div></section>
       <section class="card card-pad"><div class="section-head"><div><h3>Move by move</h3><p class="muted">Select any move to inspect it</p></div></div><div class="review-list">${effectiveReviewMoveList(analysis)}</div></section>
@@ -1903,7 +1925,7 @@ function resultOverlay() {
   const practice = state.setup.type === "practice";
   const winner = won ? state.user : opponent();
   const reason = state.game?.status === "resigned" ? "by resignation" : state.game?.status === "timeout" ? "on time" : state.game?.status === "checkmate" ? "by checkmate" : state.game?.status === "stalemate" ? "by stalemate" : "by draw";
-  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? "Game drawn" : won ? "Victory!" : "Good game"}</h2><p>${draw ? "An even battle." : `${identityLabel(winner.username, winner.role)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${identityLabel(opponent().username, opponent().role)}'s profile</button>`}</div><div class="result-body stack">
+  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? t("result.drawn", "Game drawn") : won ? t("result.victory", "Victory!") : t("result.defeat", "Good game")}</h2><p>${draw ? "An even battle." : `${identityLabel(winner.username, winner.role)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${identityLabel(opponent().username, opponent().role)}'s profile</button>`}</div><div class="result-body stack">
     ${practice ? `<div class="rating-change"><div><small class="muted">Practice game</small><strong>${escapeHTML(state.practice.bot?.name || "Bot")}</strong></div><span class="badge">No rating change</span></div>` : state.setup.rated === false ? `<div class="rating-change"><div><small class="muted">Casual game</small><strong>No rating impact</strong></div><span class="badge">±0</span></div>` : ratedResultHTML()}
     <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
     ${practice ? `<div class="row"><button class="btn btn-primary grow" data-action="practice-rematch">${icon("rotate",16)} Rematch Bot</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} ${t("game.review")}</button></div><div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `${onlineResultActionsHTML()}<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
@@ -1926,14 +1948,14 @@ function friendsView() {
   const tabs = `<div class="friends-tabs" role="tablist">${[["friends","Friends",state.friends.length],["requests","Requests",state.friendRequests.length + state.challenges.length],["chats","Chats",state.chatUnread]].map(([tab,label,count]) => `<button role="tab" aria-selected="${state.friendsTab === tab}" class="${state.friendsTab === tab ? "active" : ""}" data-friends-tab="${tab}">${label}${count ? `<span>${Math.min(99,count)}</span>` : ""}</button>`).join("")}</div>`;
   const findPlayer = `<aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Real accounts only</div><h2 style="margin-bottom:7px">Build your friend list</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Search a registered username and send a request. Friendships are mutual.</p></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Enter the exact username of a real BoardCall account.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} Send request</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">View profile</button></div></form></section></aside>`;
   if (state.friendsTab === "friends") {
-    const friendCards = state.friends.length ? state.friends.map(friend => `<article class="friend-card" data-friend-name="${escapeHTML(friend.username.toLowerCase())}">${profileAvatar(friend.username,"",friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow">${profileName(friend.username,"",friend.role)}<div class="muted" style="font-size:11px">${friend.rating} rating · ${friend.inGame ? "In a game" : friend.online ? "Online" : "Offline"}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-friend" data-friend-id="${friend.id}" ${friend.online && !friend.inGame ? "" : "disabled"}>${icon("play",13)} ${friend.inGame ? "In game" : "Challenge"}</button><button class="btn btn-light btn-sm" data-action="open-friend-chat" data-friend-id="${friend.id}">${icon("message",13)} Chat</button><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">Profile</button><button class="btn btn-ghost btn-sm" data-action="remove-friend" data-friend-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Remove</button><button class="btn btn-ghost btn-sm" data-action="block-user" data-user-id="${friend.id}" data-name="${escapeHTML(friend.username)}">Block</button></div></article>`).join("") : `<div class="empty-state">${icon("users",32)}<h3>0 friends</h3><p>Your account starts with no friends. Add a registered BoardCall player by their exact username.</p></div>`;
+    const friendCards = state.friends.length ? state.friends.map(friend => `<article class="friend-card" data-friend-name="${escapeHTML(friend.username.toLowerCase())}">${profileAvatar(friend.username,"",friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow">${profileName(friend.username,"",friend.role)}<div class="muted" style="font-size:11px">${friend.rating} ${t("profile.rating", "rating")} · ${friend.inGame ? "In a game" : friend.online ? "Online" : "Offline"}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-friend" data-friend-id="${friend.id}" ${friend.online && !friend.inGame ? "" : "disabled"}>${icon("play",13)} ${friend.inGame ? "In game" : t("common.challenge", "Challenge")}</button><button class="btn btn-light btn-sm" data-action="open-friend-chat" data-friend-id="${friend.id}">${icon("message",13)} ${t("nav.chat", "Chat")}</button><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">${t("nav.profile", "Profile")}</button><button class="btn btn-ghost btn-sm" data-action="remove-friend" data-friend-id="${friend.id}" data-name="${escapeHTML(friend.username)}">${t("common.remove", "Remove")}</button><button class="btn btn-ghost btn-sm" data-action="block-user" data-user-id="${friend.id}" data-name="${escapeHTML(friend.username)}">${t("common.block", "Block")}</button></div></article>`).join("") : `<div class="empty-state">${icon("users",32)}<h3>0 friends</h3><p>Your account starts with no friends. Add a registered BoardCall player by their exact username.</p></div>`;
     return shell(`${tabs}<div class="page-grid"><section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Only accepted friends can start a private chat.</p></div><span class="badge">${state.friendsOnline} online · ${state.friends.length} total</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends" ${state.friends.length ? "" : "disabled"}></div><div id="friend-list" class="stack" style="margin-top:17px">${friendCards}</div></section>${findPlayer}</div>`);
   }
   if (state.friendsTab === "requests") {
-    const requests = state.friendRequests.length ? state.friendRequests.map(request => `<article class="friend-card">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username,"",request.player.role)}<div class="muted" style="font-size:11px">${request.player.rating} rating</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">Decline</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">Block</button></div></article>`).join("") : `<div class="empty-state">${icon("mail",30)}<h3>No friend requests</h3><p>Incoming requests will appear here in real time.</p></div>`;
+    const requests = state.friendRequests.length ? state.friendRequests.map(request => `<article class="friend-card">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username,"",request.player.role)}<div class="muted" style="font-size:11px">${request.player.rating} ${t("profile.rating", "rating")}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">${t("common.accept", "Accept")}</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">${t("common.decline", "Decline")}</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">${t("common.block", "Block")}</button></div></article>`).join("") : `<div class="empty-state">${icon("mail",30)}<h3>No friend requests</h3><p>Incoming requests will appear here in real time.</p></div>`;
     const challenges = state.challenges.map(challenge => `<article class="friend-card">${profileAvatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow">${profileName(challenge.player?.username || "Player","",challenge.player?.role)}<div class="muted" style="font-size:11px">${challenge.settings.minutes} min · ${challenge.settings.mode === "call" ? "Call Mode" : "Chat Only"} · ${challenge.settings.rated ? "Rated" : "Casual"}</div></div><div class="actions">${challenge.direction === "incoming" ? `<button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">Decline</button>` : `<button class="btn btn-light btn-sm" data-action="cancel-challenge" data-challenge-id="${challenge.id}">Cancel challenge</button>`}</div></article>`).join("");
     const sent = state.outgoingRequests.map(request => `<div class="friend-row">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username,"",request.player.role)}<div class="muted" style="font-size:11px">Awaiting response</div></div><span class="badge">Pending</span></div>`).join("");
-    return shell(`${tabs}<div class="page-grid"><div class="stack"><section class="card card-pad"><div class="section-head"><div><h2>Friend requests</h2><p class="muted">Accept, decline, or block the sender.</p></div><span class="badge">${state.friendRequests.length}</span></div><div class="stack">${requests}</div></section>${challenges ? `<section class="card card-pad"><h2>Game challenges</h2><div class="stack">${challenges}</div></section>` : ""}${sent ? `<section class="card card-pad"><h2>Sent requests</h2>${sent}</section>` : ""}</div>${findPlayer}</div>`);
+    return shell(`${tabs}<div class="page-grid"><div class="stack"><section class="card card-pad"><div class="section-head"><div><h2>${t("friends.requests", "Friend requests")}</h2><p class="muted">${t("common.accept", "Accept")}, ${t("common.decline", "decline")}, or ${t("common.block", "block")}.</p></div><span class="badge">${state.friendRequests.length}</span></div><div class="stack">${requests}</div></section>${challenges ? `<section class="card card-pad"><h2>Game challenges</h2><div class="stack">${challenges}</div></section>` : ""}${sent ? `<section class="card card-pad"><h2>Sent requests</h2>${sent}</section>` : ""}</div>${findPlayer}</div>`);
   }
   const conversations = state.conversations.length ? state.conversations.map(conversation => `<button class="conversation-row ${state.activeConversation?.id === conversation.id ? "active" : ""}" data-action="open-conversation" data-conversation-id="${conversation.id}">${avatar(conversation.friend.username,"",conversation.friend.avatar)}<span class="grow"><strong class="player-name-wrap">${escapeHTML(conversation.friend.username)}${ownerBadge(conversation.friend.role)}</strong><small>${escapeHTML(conversation.latestMessage?.text || "Start your private conversation")}</small></span><span class="conversation-meta"><time>${conversation.latestMessage ? gameWhen(conversation.latestMessage.createdAt) : ""}</time>${conversation.unreadCount ? `<b>${Math.min(99,conversation.unreadCount)}</b>` : ""}</span></button>`).join("") : `<div class="empty-state">${icon("message",34)}<h3>No conversations yet</h3><p>Open Chat from an accepted friend card to start messaging.</p><button class="btn btn-light btn-sm" data-friends-tab="friends">View friends</button></div>`;
   const active = state.activeConversation;
@@ -1982,13 +2004,14 @@ function memberSince() {
 
 function profileView() {
   const finishedGames = state.user.wins + state.user.losses;
+  const finished = finishedGames;
   const winRate = finishedGames ? Math.round((state.user.wins / finishedGames) * 100) : 0;
   const staffTools = ["admin", "owner"].includes(state.user.role)
     ? `<section class="card card-pad"><div class="section-head"><div><h3>Staff tools</h3><p class="muted">Reports, suspensions, and audit history</p></div><span class="badge">${escapeHTML(state.user.role)}</span></div><button class="btn btn-primary wide" data-view="admin">${icon("shield",15)} Open moderation dashboard</button></section>`
     : "";
   return shell(`<div class="page-grid"><div class="stack">
-    <section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${profileName(state.user.username, "", state.user.role)}</h2><p>${escapeHTML(state.user.email)} · ${memberSince()}</p><div class="row" style="margin-top:9px"><span class="badge">${state.recentGames.length} saved games</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} Fair player</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} Edit</button></div><div class="profile-stats"><div class="profile-stat"><small>Rapid rating</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>Win rate</small><strong>${winRate}%</strong></div></div></section>
-    <section class="card card-pad"><div class="section-head"><div><h3>Match history</h3><p class="muted">Only completed games played on this account</p></div><span class="badge">${state.recentGames.length} games</span></div>${gameHistoryRows(state.recentGames)}</section>
+    <section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${profileName(state.user.username, "", state.user.role)}</h2><p>${escapeHTML(state.user.email)} · ${memberSince()}</p><div class="row" style="margin-top:9px"><span class="badge">${state.recentGames.length} ${t("profile.games", "games")}</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} BoardCall</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} ${t("common.continue", "Edit")}</button></div><div class="profile-stats"><div class="profile-stat"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>${t("profile.wins", "Wins")}</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>${t("profile.losses", "Losses")}</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>${t("profile.games", "Games")}</small><strong>${finished}</strong></div></div></section>
+    <section class="card card-pad"><div class="section-head"><div><h3>${t("profile.history", "Match history")}</h3><p class="muted">BoardCall</p></div><span class="badge">${state.recentGames.length} ${t("profile.games", "games")}</span></div>${gameHistoryRows(state.recentGames)}</section>
   </div><aside class="stack">
     <section class="card card-pad"><div class="section-head"><div><h3>Account rating</h3><p class="muted">Current rapid rating</p></div><span class="badge">Live data</span></div><div class="empty-state" style="padding:22px 12px"><strong style="font-size:34px;color:var(--ink)">${state.user.rating}</strong><p>Rating history will appear here when rated result tracking is enabled.</p></div></section>
     ${staffTools}
@@ -2043,6 +2066,8 @@ function publicProfileView() {
 const settingsSections = [
   ["Account","user"],["Appearance","sparkles"],["Language","globe"],["Gameplay","play"],["Notifications","bell"],["Audio & camera","video"],["Privacy","shield"],["Blocked users","users"]
 ];
+const settingsTranslationKeys = { Account:"settings.account", Appearance:"settings.appearance", Language:"settings.language", Gameplay:"settings.gameplay", Notifications:"nav.notifications", "Audio & camera":"settings.audio", Privacy:"settings.privacy", "Blocked users":"settings.blocked" };
+function settingsLabel(label) { return t(settingsTranslationKeys[label] || "", label); }
 
 function suspensionView() {
   const suspension = state.user.suspension || {};
@@ -2081,20 +2106,28 @@ function genderSettingsHTML() {
   return `<div class="setting-row"><div><h4>${t("auth.gender")}</h4><p>Private account information. It is not shown on public profiles.</p></div><select id="gender-setting" aria-label="${t("auth.gender")}"><option value="male" ${state.user.gender === "male" ? "selected" : ""}>${t("auth.male")}</option><option value="female" ${state.user.gender === "female" ? "selected" : ""}>${t("auth.female")}</option></select></div>`;
 }
 
+function boardThemeGalleryHTML(selectedTheme) {
+  return `<div class="board-theme-gallery" role="radiogroup" aria-label="${t("board.theme", "Chessboard Theme")}">${boardThemes.map(theme => {
+    const selected = selectedTheme === theme.id;
+    return `<button type="button" class="board-theme-card ${selected ? "selected" : ""}" data-action="set-board-theme" data-board-theme-choice="${theme.id}" role="radio" aria-checked="${selected}"><span class="board-theme-card-head"><strong>${t(`board.${theme.id}`, theme.name)}</strong><span class="board-theme-check">${selected ? icon("check", 13) : ""}</span></span><span class="board-theme-preview" data-preview-theme="${theme.id}" aria-hidden="true"><i><b>${theme.whitePiece}</b></i><i><b>${theme.blackPiece}</b></i><i></i><i></i></span></button>`;
+  }).join("")}</div>`;
+}
+
 function settingsContent() {
   if (state.settingsTab === "Account") {
     const staffTools = ["admin", "owner"].includes(state.user.role) ? `<div class="setting-row"><div><h4>Moderation dashboard</h4><p>Review reports, warnings, suspensions, and audit history.</p></div><button class="btn btn-primary btn-sm" data-view="admin">Open dashboard</button></div>` : "";
     const countryOptions = state.countries.map(country => `<option value="${country.code}" ${country.code === state.user.countryCode ? "selected" : ""}>${countryEmoji(country.code)} ${escapeHTML(country.name)}</option>`).join("");
-    return `<h2>Account</h2><p class="muted">Update your login and profile details.</p><div class="setting-row"><div><h4>Email address</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">Change</button></div><div class="setting-row"><div><h4>Change Password</h4><p>Confirm the change with a secure email code.</p></div><button class="btn btn-light btn-sm" data-action="change-password">Change Password</button></div><div class="setting-row"><div><h4>Username</h4><p>${identityLabel(state.user.username, state.user.role, state.user.countryCode)} · community rules always apply</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">Edit</button></div><div class="setting-row"><div><h4>Country</h4><p>Optional. Your country flag is public; BoardCall does not infer precise location.</p></div><select id="country-setting" aria-label="Public country"><option value="">Not set</option>${countryOptions}</select></div>${staffTools}<div class="setting-row"><div><h4>Log out</h4><p>End this session on this device.</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} Log out</button></div>`;
+    return `<h2>${t("settings.account", "Account")}</h2><p class="muted">BoardCall account and profile.</p><div class="setting-row"><div><h4>${t("settings.email", "Email address")}</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">${t("common.continue", "Change")}</button></div><div class="setting-row"><div><h4>${t("settings.changePassword", "Change Password")}</h4><p>${t("recovery.body", "Confirm with a secure email code.")}</p></div><button class="btn btn-light btn-sm" data-action="change-password">${t("settings.changePassword", "Change Password")}</button></div><div class="setting-row"><div><h4>${t("settings.username", "Username")}</h4><p>${identityLabel(state.user.username, state.user.role, state.user.countryCode)}</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">${t("common.continue", "Edit")}</button></div><div class="setting-row"><div><h4>${t("settings.country", "Country")}</h4><p>${t("settings.privacy", "Privacy")}</p></div><select id="country-setting" aria-label="${t("settings.country", "Country")}"><option value="">—</option>${countryOptions}</select></div>${staffTools}<div class="setting-row"><div><h4>${t("common.logout", "Log out")}</h4><p>BoardCall</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} ${t("common.logout", "Log out")}</button></div>`;
   }
   if (state.settingsTab === "Appearance") {
     const selectedTheme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "light";
+    const selectedBoardTheme = normalizeBoardTheme(state.user.preferences?.boardTheme);
     const selectedAnimation = PIECE_ANIMATIONS.has(state.user.preferences?.pieceAnimation) ? state.user.preferences.pieceAnimation : "fast";
-    return `<h2>${t("settings.appearance")}</h2><p class="muted">Choose how BoardCall looks and moves on this account and device.</p><div class="setting-row"><div><h4>Theme</h4><p>System follows your device immediately. Midnight uses an AMOLED-friendly near-black palette.</p></div><select id="theme-setting" aria-label="BoardCall theme"><option value="system" ${selectedTheme === "system" ? "selected" : ""}>${t("theme.system")}</option><option value="light" ${selectedTheme === "light" ? "selected" : ""}>${t("theme.light")}</option><option value="dark" ${selectedTheme === "dark" ? "selected" : ""}>${t("theme.dark")}</option><option value="midnight" ${selectedTheme === "midnight" ? "selected" : ""}>${t("theme.midnight")}</option></select></div><div class="setting-row"><div><h4>${t("animation.label")}</h4><p>Animation never delays game state or network synchronization. Reduced-motion preferences are always respected.</p></div><select id="piece-animation-setting" aria-label="${t("animation.label")}"><option value="off" ${selectedAnimation === "off" ? "selected" : ""}>${t("animation.off")}</option><option value="fast" ${selectedAnimation === "fast" ? "selected" : ""}>${t("animation.fast")}</option><option value="smooth" ${selectedAnimation === "smooth" ? "selected" : ""}>${t("animation.smooth")}</option></select></div><div class="theme-preview" aria-hidden="true"><span></span><div><i></i><i></i><i></i></div></div>`;
+    return `<h2>${t("settings.appearance")}</h2><p class="muted">BoardCall · ${t("settings.appearance")}</p><div class="setting-row"><div><h4>${t("settings.appAppearance", "App Appearance")}</h4><p>${t("theme.system")} · ${t("theme.light")} · ${t("theme.dark")} · ${t("theme.midnight")}</p></div><select id="theme-setting" aria-label="${t("settings.appAppearance", "App Appearance")}"><option value="system" ${selectedTheme === "system" ? "selected" : ""}>${t("theme.system")}</option><option value="light" ${selectedTheme === "light" ? "selected" : ""}>${t("theme.light")}</option><option value="dark" ${selectedTheme === "dark" ? "selected" : ""}>${t("theme.dark")}</option><option value="midnight" ${selectedTheme === "midnight" ? "selected" : ""}>${t("theme.midnight")}</option></select></div><div class="board-theme-setting"><div><h3>${t("board.theme", "Chessboard Theme")}</h3><p class="muted">${t("board.themeHelp", "Choose the board used in games, practice, and review.")}</p></div>${boardThemeGalleryHTML(selectedBoardTheme)}</div><div class="setting-row"><div><h4>${t("animation.label")}</h4><p>${t("animation.off")} · ${t("animation.fast")} · ${t("animation.smooth")}</p></div><select id="piece-animation-setting" aria-label="${t("animation.label")}"><option value="off" ${selectedAnimation === "off" ? "selected" : ""}>${t("animation.off")}</option><option value="fast" ${selectedAnimation === "fast" ? "selected" : ""}>${t("animation.fast")}</option><option value="smooth" ${selectedAnimation === "smooth" ? "selected" : ""}>${t("animation.smooth")}</option></select></div>`;
   }
   if (state.settingsTab === "Language") {
     const selectedLanguage = normalizeLocale(state.user.preferences?.language || initialLanguage);
-    return `<h2>${t("settings.language")}</h2><p class="muted">Core BoardCall controls update immediately. Missing advanced text safely falls back to English.</p><div class="setting-row"><div><h4>${t("settings.language")}</h4><p>Arabic, Persian, and Urdu automatically use right-to-left layout without flipping the board.</p></div><select id="language-setting" aria-label="${t("settings.language")}">${languageOptions.map(option => `<option value="${option.code}" ${selectedLanguage === option.code ? "selected" : ""}>${escapeHTML(option.name)}</option>`).join("")}</select></div>`;
+    return `<h2>${t("settings.language")}</h2><p class="muted">BoardCall · ${t("settings.language")}</p><div class="setting-row"><div><h4>${t("settings.language")}</h4><p>${languageOptions.find(option => option.code === selectedLanguage)?.name || "English"}</p></div><select id="language-setting" aria-label="${t("settings.language")}">${languageOptions.map(option => `<option value="${option.code}" ${selectedLanguage === option.code ? "selected" : ""}>${escapeHTML(option.name)}</option>`).join("")}</select></div>`;
   }
   if (state.settingsTab === "Gameplay") return `<h2>${t("settings.gameplay")}</h2><p class="muted">Control how the board behaves during live games.</p><div class="setting-row"><div><h4>Premove</h4><p>Queue a long sequence while your opponent is thinking. Each move executes only on your next legal turn and is revalidated by the server.</p></div><label class="toggle"><input id="premove-setting" type="checkbox" ${state.user.preferences?.premove !== false ? "checked" : ""}><span></span></label></div>`;
   if (state.settingsTab === "Notifications") return `<h2>Notifications</h2><p class="muted">Choose what BoardCall should tell you about.</p>${[["Friend requests","When another player adds you",true],["Game invites","When friends invite you to play",true],["Lesson reminders","A friendly weekly learning reminder",false],["Rating updates","A summary after rated games",true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
@@ -2108,20 +2141,20 @@ function settingsView() {
   const decoratedContent = state.settingsTab === "Account"
     ? content.replace('</p><div class="setting-row">', `</p>${genderSettingsHTML()}<div class="setting-row">`)
     : content;
-  return shell(`<div class="settings-layout"><nav class="card settings-menu">${settingsSections.map(([label,ico])=>`<button class="${state.settingsTab===label?"active":""}" data-settings-tab="${label}">${icon(ico,16)}${label === "Appearance" ? t("settings.appearance") : label === "Language" ? t("settings.language") : label === "Gameplay" ? t("settings.gameplay") : label}</button>`).join("")}</nav><section class="card settings-section">${decoratedContent}</section></div>`);
+  return shell(`<div class="settings-layout"><nav class="card settings-menu">${settingsSections.map(([label,ico])=>`<button class="${state.settingsTab===label?"active":""}" data-settings-tab="${label}">${icon(ico,16)}${settingsLabel(label)}</button>`).join("")}</nav><section class="card settings-section">${decoratedContent}</section></div>`);
 }
 
 function modalView() {
   if (state.modal === "mobile-menu") {
     const staff = ["admin", "owner"].includes(state.user.role);
     const menuItems = [
-      ["practice", "book", "Practice", "Train against BoardCall bots"],
-      ["notifications", "bell", "Notifications", state.unreadNotifications ? `${state.unreadNotifications} unread` : "All caught up"],
-      ["mobile-chat", "message", "Private chats", state.chatUnread ? `${state.chatUnread} unread` : "Message your friends"],
-      ["settings", "settings", "Settings", "Account, gameplay, privacy, and blocks"],
+      ["practice", "book", t("nav.practice", "Practice"), `BoardCall · ${t("nav.practice", "Practice")}`],
+      ["notifications", "bell", t("nav.notifications", "Notifications"), `${state.unreadNotifications || 0} · ${t("nav.notifications", "Notifications")}`],
+      ["mobile-chat", "message", t("nav.chat", "Chat"), `${state.chatUnread || 0} · ${t("nav.chat", "Chat")}`],
+      ["settings", "settings", t("nav.settings", "Settings"), `${t("settings.appearance", "Appearance")} · ${t("settings.gameplay", "Gameplay")}`],
       ...(staff ? [["admin", "shield", "Moderation", "Staff tools and reports"]] : [])
     ];
-    return `<div class="modal-backdrop mobile-menu-backdrop"><section class="modal mobile-menu-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-menu-title"><div class="row between"><div><div class="eyebrow">BoardCall</div><h2 id="mobile-menu-title">More</h2></div><button class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="Close menu">${icon("x",18)}</button></div><div class="mobile-menu-grid">${menuItems.map(([target,ico,label,description]) => `<button data-action="mobile-menu-target" data-target="${target}"><span>${icon(ico,20)}</span><span><strong>${label}</strong><small>${description}</small></span>${icon("arrow",16)}</button>`).join("")}</div><button class="btn btn-danger wide mobile-menu-logout" data-action="logout">${icon("logOut",16)} Log out</button></section></div>`;
+    return `<div class="modal-backdrop mobile-menu-backdrop"><section class="modal mobile-menu-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-menu-title"><div class="row between"><div><div class="eyebrow">BoardCall</div><h2 id="mobile-menu-title">${t("common.more", "More")}</h2></div><button class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="Close menu">${icon("x",18)}</button></div><div class="mobile-menu-grid">${menuItems.map(([target,ico,label,description]) => `<button data-action="mobile-menu-target" data-target="${target}"><span>${icon(ico,20)}</span><span><strong>${label}</strong><small>${description}</small></span>${icon("arrow",16)}</button>`).join("")}</div><button class="btn btn-danger wide mobile-menu-logout" data-action="logout">${icon("logOut",16)} ${t("common.logout", "Log out")}</button></section></div>`;
   }
   if (state.modal === "admin-ban") {
     return `<div class="modal-backdrop"><form class="modal stack moderation-modal" id="admin-ban-form"><div class="row between"><div><div class="eyebrow">Secure moderation</div><h2>Ban User</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="moderation-target">${avatar(state.modalData?.name || "Player", "", state.modalData?.avatar)}<div><strong>${escapeHTML(state.modalData?.name || "Player")}</strong><small>Current status: ${escapeHTML(state.modalData?.accountStatus || "active")}</small><span>${Number(state.modalData?.warningsCount) || 0} previous warnings · ${Number(state.modalData?.banCount) || 0} previous bans</span></div></div><div class="field"><label>Ban duration</label><select name="duration" required><option value="24h">24 hours</option><option value="7d">7 days</option><option value="permanent">Permanent</option></select></div><div class="field"><label>Reason / message to user</label><textarea name="reason" maxlength="1000" rows="4" placeholder="Your account has been suspended for abusive behavior."></textarea></div><label class="confirmation-check"><input type="checkbox" name="confirmed" required> I confirm this moderation action and understand it will be audited.</label><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-danger" type="submit">Confirm Ban</button></div></form></div>`;
@@ -4055,6 +4088,26 @@ app.addEventListener("click", async event => {
   const actionEl = event.target.closest("[data-action]");
   if (!actionEl) return;
   const action = actionEl.dataset.action;
+  if (action === "set-board-theme") {
+    const previous = normalizeBoardTheme(state.user.preferences?.boardTheme);
+    const next = normalizeBoardTheme(actionEl.dataset.boardThemeChoice);
+    state.user.preferences.boardTheme = next;
+    applyBoardThemePreference(next);
+    render();
+    if (!state.user.id) return;
+    try {
+      const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { boardTheme: next } });
+      applyUser(result.user);
+      render();
+      toast(t("board.updated", "Chessboard theme updated"));
+    } catch (error) {
+      state.user.preferences.boardTheme = previous;
+      applyBoardThemePreference(previous);
+      render();
+      toast(error.message);
+    }
+    return;
+  }
   if (action === "toggle-password") {
     const input = document.getElementById(actionEl.dataset.passwordTarget || "");
     if (!(input instanceof HTMLInputElement)) return;
@@ -4062,7 +4115,7 @@ app.addEventListener("click", async event => {
     const selectionEnd = input.selectionEnd;
     const reveal = input.type === "password";
     input.type = reveal ? "text" : "password";
-    actionEl.setAttribute("aria-label", reveal ? "Hide password" : "Show password");
+    actionEl.setAttribute("aria-label", reveal ? t("auth.hidePassword", "Hide password") : t("auth.showPassword", "Show password"));
     actionEl.setAttribute("aria-pressed", reveal ? "true" : "false");
     actionEl.innerHTML = icon(reveal ? "eyeOff" : "eye", 18);
     input.focus({ preventScroll: true });
@@ -4446,9 +4499,12 @@ app.addEventListener("click", async event => {
     state.opponent = null;
     state.passwordResetProof = "";
     state.passwordChangeProof = "";
-    state.user = { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, language: initialLanguage, pieceAnimation: "fast" } };
+    const localBoardTheme = normalizeBoardTheme(document.documentElement.dataset.boardTheme || initialBoardTheme);
+    const localLanguage = normalizeLocale(document.documentElement.lang || initialLanguage);
+    state.user = { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, boardTheme: localBoardTheme, language: localLanguage, pieceAnimation: "fast" } };
     applyThemePreference(initialThemeMode);
-    applyLanguagePreference(initialLanguage);
+    applyLanguagePreference(localLanguage);
+    applyBoardThemePreference(localBoardTheme);
     applyPieceAnimationPreference("fast");
     applyFriends({ friends: [], onlineCount: 0 });
     applyConversations({ conversations: [], unreadCount: 0 });
@@ -4546,9 +4602,9 @@ app.addEventListener("submit", async event => {
     const email = String(data.get("email") || "").trim();
     const password = String(data.get("password") || "");
     const gender = String(data.get("gender") || "");
-    if (data.get("terms") !== "on") { state.authError = "You must agree to the Terms of Play and Privacy Policy to continue."; render(); return; }
-    if (password.length < 8) { state.authError = "Password must be at least 8 characters."; render(); return; }
-    if (!["male", "female"].includes(gender)) { state.authError = "Choose Male or Female."; render(); return; }
+    if (data.get("terms") !== "on") { state.authError = t("signup.agree", "You must agree to the Terms of Play and Privacy Policy to continue."); render(); return; }
+    if (password.length < 8) { state.authError = t("signup.passwordHint", "Password must be at least 8 characters."); render(); return; }
+    if (!["male", "female"].includes(gender)) { state.authError = t("auth.gender", "Choose Male or Female."); render(); return; }
     state.authBusy = true;
     state.authError = "";
     render();
@@ -4571,10 +4627,19 @@ app.addEventListener("submit", async event => {
     const email = String(data.get("email") || "").trim();
     const password = String(data.get("password") || "");
     const remember = data.get("remember") === "on";
+    const signedOutLanguage = localLanguageExplicit ? normalizeLocale(state.user.preferences?.language || initialLanguage) : null;
     render();
     try {
       const result = await apiRequest("/api/auth/login", { method: "POST", body: { email, password, remember } });
       applyUser(result.user);
+      if (signedOutLanguage && signedOutLanguage !== state.user.preferences.language) {
+        try {
+          const preferenceResult = await apiRequest("/api/account/preferences", { method: "PATCH", body: { language: signedOutLanguage } });
+          applyUser(preferenceResult.user);
+        } catch {
+          applyLanguagePreference(state.user.preferences.language);
+        }
+      }
       if (state.user.accountStatus === "active" && result.user.username) await refreshAccountData({ rerender: false });
       if (state.user.accountStatus === "active" && result.user.username) connectSocialRealtime();
       state.view = state.user.accountStatus === "active" ? (result.user.username ? "home" : "username") : "suspended";
@@ -4803,12 +4868,17 @@ app.addEventListener("change", async event => {
     }
     return;
   }
-  if (event.target.id === "language-setting") {
+  if (["language-setting", "auth-language-setting"].includes(event.target.id)) {
     const previous = normalizeLocale(state.user.preferences?.language || initialLanguage);
     const next = normalizeLocale(event.target.value);
     state.user.preferences.language = next;
+    if (event.target.id === "auth-language-setting") localLanguageExplicit = true;
     applyLanguagePreference(next);
     render();
+    if (!state.user.id) {
+      toast(languageOptions.find(option => option.code === next)?.name || "Language updated");
+      return;
+    }
     try {
       const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { language: next } });
       applyUser(result.user);
@@ -5075,6 +5145,7 @@ async function refreshOnlineCount({ rerender = true } = {}) {
 }
 
 applyLanguagePreference(initialLanguage, { persist: false });
+applyBoardThemePreference(initialBoardTheme, { persist: false });
 applyPieceAnimationPreference("fast");
 
 themeMedia?.addEventListener?.("change", () => {

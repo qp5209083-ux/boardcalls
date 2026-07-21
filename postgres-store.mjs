@@ -14,7 +14,8 @@ const MIGRATIONS = [
   { version: 3, name: "chat-moderation-repair", file: "003_chat_moderation_repair.sql" },
   { version: 4, name: "shared-rate-limits", file: "004_shared_rate_limits.sql" },
   { version: 5, name: "player-country-and-starting-rating", file: "005_player_country_and_starting_rating.sql" },
-  { version: 6, name: "gender-and-player-preferences", file: "006_gender_and_player_preferences.sql" }
+  { version: 6, name: "gender-and-player-preferences", file: "006_gender_and_player_preferences.sql" },
+  { version: 7, name: "board-theme-preference", file: "007_board_theme_preference.sql" }
 ];
 const DATA_LOCK_ID = 2_024_070_190;
 
@@ -417,7 +418,7 @@ export function mergeLegacyDatabase(database, legacyInput) {
       countryCode: normalizeCountryCode(source.countryCode), gender: ["male", "female"].includes(source.gender) ? source.gender : null,
       rating: storedRating(source.rating), wins: Math.max(0, Number(source.wins) || 0),
       losses: Math.max(0, Number(source.losses) || 0), role: "user", accountStatus: "active",
-      preferences: source.preferences || { premove: true, theme: "light", language: "en", pieceAnimation: "fast" }
+      preferences: source.preferences || { premove: true, theme: "light", boardTheme: "boardcall-green", language: "en", pieceAnimation: "fast" }
     };
     database.users.push(user);
     usersById.set(id, user); usersByEmail.set(email, user);
