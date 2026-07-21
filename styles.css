@@ -641,6 +641,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .profile-hero { position: relative; overflow: hidden; padding: 30px; color: white; background: linear-gradient(130deg,#09271e,#0b6f4d); }
 .profile-hero::after { content: "♛"; position: absolute; right: 34px; bottom: -48px; font-size: 190px; opacity: .07; }
 .profile-user { position: relative; z-index: 1; display: flex; align-items: center; gap: 18px; }
+.profile-user > div { min-width: 0; }
 .profile-user .avatar { border: 3px solid rgba(255,255,255,.27); }
 .profile-user h2 { margin: 0 0 5px; }
 .profile-user p { margin: 0; color: rgba(255,255,255,.66); }
@@ -1086,6 +1087,10 @@ html[dir="rtl"] .eval-wrap { direction: ltr; }
   .practice-shield { width:100%; }
   .course-cover { height: 125px; }
   .profile-hero { padding: 22px; }
+  .profile-user { align-items: flex-start; gap: 12px; }
+  .profile-user > div { flex: 1 1 auto; }
+  .profile-user h2,.profile-user p { overflow-wrap: anywhere; }
+  .profile-user > .btn[data-action="edit-profile"] { flex: 0 0 auto; margin-left: 0 !important; }
   .profile-stats { grid-template-columns: 1fr 1fr; }
   .public-profile-hero .profile-user { align-items: flex-start; flex-wrap: wrap; }
   .public-profile-back { width: 100%; margin: 6px 0 0; }
