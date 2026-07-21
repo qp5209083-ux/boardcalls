@@ -845,6 +845,8 @@ function activeNav(view) {
 function shell(content) {
   const [title, subtitle] = pageMeta();
   const visibleNavItems = ["admin", "owner"].includes(state.user.role) ? [...navItems, ["admin", "shield", "Moderation"]] : navItems;
+  const mobileNavItems = navItems.filter(([view]) => ["home", "gameSetup", "friends", "profile"].includes(view));
+  const mobileMoreActive = ["practice", "settings", "admin"].includes(state.view) || state.modal === "mobile-menu";
   return `<div class="app-shell ${state.view === "game" ? "is-game-view" : ""}">
     <aside class="sidebar">
       <button class="brand" data-view="home" aria-label="BoardCall home">${brandMark()}<span class="brand-name">Board<i>Call</i></span></button>
@@ -854,7 +856,7 @@ function shell(content) {
     </aside>
     <header class="app-topbar"><div class="page-title"><h1>${escapeHTML(title)}${state.view === "home" ? ownerBadge(state.user.role) : ""}</h1><p>${escapeHTML(subtitle)}</p></div><div class="top-actions"><span class="online-dot" title="Online"></span><button class="btn btn-light btn-icon notification-bell" data-action="notifications" aria-label="Notifications">${icon("bell",18)}${state.unreadNotifications ? `<span>${Math.min(99,state.unreadNotifications)}</span>` : ""}</button><button class="btn btn-light btn-sm desktop-only" data-view="profile">${avatar(state.user.username)} ${identityLabel(state.user.username, state.user.role)}</button></div></header>
     <main class="content ${state.view === "game" ? "game-content" : ""}">${content}</main>
-    <nav class="mobile-nav" aria-label="Mobile navigation">${navItems.slice(0,5).map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span></button>`).join("")}</nav>
+    <nav class="mobile-nav" aria-label="Mobile navigation">${mobileNavItems.map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span>${view === "friends" && state.chatUnread ? `<b class="mobile-nav-badge">${Math.min(99,state.chatUnread)}</b>` : ""}</button>`).join("")}<button class="${mobileMoreActive ? "active" : ""}" aria-label="More navigation" data-action="open-mobile-menu">${icon("more",18)}<span>More</span>${state.unreadNotifications ? `<b class="mobile-nav-badge">${Math.min(99,state.unreadNotifications)}</b>` : ""}</button></nav>
   </div>${state.modal ? modalView() : ""}${state.resultVisible ? resultOverlay() : ""}`;
 }
 
@@ -1970,6 +1972,17 @@ function settingsView() {
 }
 
 function modalView() {
+  if (state.modal === "mobile-menu") {
+    const staff = ["admin", "owner"].includes(state.user.role);
+    const menuItems = [
+      ["practice", "book", "Practice", "Train against BoardCall bots"],
+      ["notifications", "bell", "Notifications", state.unreadNotifications ? `${state.unreadNotifications} unread` : "All caught up"],
+      ["mobile-chat", "message", "Private chats", state.chatUnread ? `${state.chatUnread} unread` : "Message your friends"],
+      ["settings", "settings", "Settings", "Account, gameplay, privacy, and blocks"],
+      ...(staff ? [["admin", "shield", "Moderation", "Staff tools and reports"]] : [])
+    ];
+    return `<div class="modal-backdrop mobile-menu-backdrop"><section class="modal mobile-menu-sheet" role="dialog" aria-modal="true" aria-labelledby="mobile-menu-title"><div class="row between"><div><div class="eyebrow">BoardCall</div><h2 id="mobile-menu-title">More</h2></div><button class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="Close menu">${icon("x",18)}</button></div><div class="mobile-menu-grid">${menuItems.map(([target,ico,label,description]) => `<button data-action="mobile-menu-target" data-target="${target}"><span>${icon(ico,20)}</span><span><strong>${label}</strong><small>${description}</small></span>${icon("arrow",16)}</button>`).join("")}</div><button class="btn btn-danger wide mobile-menu-logout" data-action="logout">${icon("logOut",16)} Log out</button></section></div>`;
+  }
   if (state.modal === "admin-ban") {
     return `<div class="modal-backdrop"><form class="modal stack moderation-modal" id="admin-ban-form"><div class="row between"><div><div class="eyebrow">Secure moderation</div><h2>Ban User</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="moderation-target">${avatar(state.modalData?.name || "Player", "", state.modalData?.avatar)}<div><strong>${escapeHTML(state.modalData?.name || "Player")}</strong><small>Current status: ${escapeHTML(state.modalData?.accountStatus || "active")}</small><span>${Number(state.modalData?.warningsCount) || 0} previous warnings · ${Number(state.modalData?.banCount) || 0} previous bans</span></div></div><div class="field"><label>Ban duration</label><select name="duration" required><option value="24h">24 hours</option><option value="7d">7 days</option><option value="permanent">Permanent</option></select></div><div class="field"><label>Reason / message to user</label><textarea name="reason" maxlength="1000" rows="4" placeholder="Your account has been suspended for abusive behavior."></textarea></div><label class="confirmation-check"><input type="checkbox" name="confirmed" required> I confirm this moderation action and understand it will be audited.</label><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">Cancel</button><button class="btn btn-danger" type="submit">Confirm Ban</button></div></form></div>`;
   }
@@ -3886,6 +3899,19 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "retry-app") { window.location.reload(); return; }
+  if (action === "open-mobile-menu") { state.modal = "mobile-menu"; state.modalData = null; render(); return; }
+  if (action === "mobile-menu-target") {
+    const target = actionEl.dataset.target;
+    if (target === "notifications") { state.modal = "notifications"; render(); return; }
+    if (target === "mobile-chat") {
+      state.friendsTab = "chats";
+      await refreshConversations({ rerender: false });
+      setView("friends");
+      return;
+    }
+    if (["practice", "settings", "admin"].includes(target)) setView(target);
+    return;
+  }
   if (action === "toggle-draw-mode") {
     if (!desktopBoardDrawingAvailable()) {
       clearBoardDrawings({ disableMode: true });

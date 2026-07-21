@@ -229,7 +229,10 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   ]);
   assert.deepEqual(counts.map(result => result.rows[0].count), [2, 1, 1, 0, 1, 1, 1]);
   const migrations = await harness.pool.query("SELECT version, name FROM boardcall_schema_migrations ORDER BY version");
-  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"], [3, "chat-moderation-repair"]]);
+  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"], [3, "chat-moderation-repair"], [4, "shared-rate-limits"]]);
+  const firstLimit = await harness.store.consumeRateLimit({ scope: "auth:login", subjectHash: "fixture", windowMs: 60_000, now: 120_000 });
+  const secondLimit = await harness.store.consumeRateLimit({ scope: "auth:login", subjectHash: "fixture", windowMs: 60_000, now: 120_001 });
+  assert.deepEqual([firstLimit.count, secondLimit.count], [1, 2], "shared rate-limit increments must be atomic");
   harness.queries.length = 0;
   await harness.store.initialize();
   assert.ok(!harness.queries.some(sql => sql.includes("CREATE TABLE IF NOT EXISTS boardcall_users")), "applied schema migration must not rerun");
@@ -297,6 +300,6 @@ test("repair migration safely completes a ledger-marked partial chat schema", as
     ) AS account_status`);
   assert.deepEqual(repaired.rows[0], { conversations: true, bans: true, account_status: true });
   const migrations = await database.query("SELECT version FROM boardcall_schema_migrations ORDER BY version");
-  assert.deepEqual(migrations.rows.map(row => row.version), [1, 2, 3]);
+  assert.deepEqual(migrations.rows.map(row => row.version), [1, 2, 3, 4]);
   await store.close();
 });

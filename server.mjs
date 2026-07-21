@@ -19,12 +19,21 @@ import { createRealtimeService } from "./realtime-service.mjs";
 import { SocialService } from "./social-service.mjs";
 import { MessagingService } from "./messaging-service.mjs";
 import { ModerationService } from "./moderation-service.mjs";
+import { createRateLimiter } from "./rate-limit-service.mjs";
+import {
+  applySecurityHeaders,
+  clientAddress,
+  createProxyTrustConfig,
+  requestIsSecure,
+  sameOriginRequest
+} from "./request-security.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const assetsRoot = join(root, "assets");
 const publicFiles = new Set([
   "index.html",
   "styles.css",
+  "boot.js",
   "app.js",
   "board-drawing.js",
   "chess-engine.js",
@@ -75,42 +84,6 @@ function parseCookies(header = "") {
     const encoded = index >= 0 ? value.slice(index + 1) : "";
     try { return [key, decodeURIComponent(encoded)]; } catch { return [key, ""]; }
   }));
-}
-
-function requestIsSecure(req, environment) {
-  return environment.NODE_ENV === "production" || req.headers["x-forwarded-proto"] === "https";
-}
-
-function sameOriginRequest(req, additionalOrigins = new Set()) {
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    const originURL = new URL(origin);
-    const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
-    const forwardedProtocol = String(req.headers["x-forwarded-proto"] || (req.socket.encrypted ? "https" : "http"))
-      .split(",")[0]
-      .trim()
-      .toLowerCase();
-    const expectedOrigin = `${forwardedProtocol === "https" ? "https" : "http"}://${forwardedHost}`;
-    return originURL.origin === expectedOrigin || additionalOrigins.has(originURL.origin);
-  } catch {
-    return false;
-  }
-}
-
-function clientAddress(req) {
-  return String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
-}
-
-function createLimiter() {
-  const buckets = new Map();
-  return (key, maximum, windowMs) => {
-    const now = Date.now();
-    const recent = (buckets.get(key) || []).filter(timestamp => timestamp > now - windowMs);
-    recent.push(now);
-    buckets.set(key, recent);
-    if (recent.length > maximum) throw new AccountError(429, "Too many requests. Please try again later.", "RATE_LIMITED");
-  };
 }
 
 function apiError(res, error) {
@@ -189,6 +162,7 @@ export async function createBoardCallServer(options = {}) {
   const logEmailEvent = options.logEmailEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall email delivery.", details));
   const logDatabaseEvent = options.logDatabaseEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall database.", details));
   const production = environment.NODE_ENV === "production";
+  const proxyTrust = createProxyTrustConfig(environment);
   const databaseURLConfigured = Boolean(String(environment.DATABASE_URL || "").trim());
   const ownsStore = !options.store;
   let store = options.store || null;
@@ -216,7 +190,8 @@ export async function createBoardCallServer(options = {}) {
     resendConfigured: sendEmail.configured === true,
     emailFromNameConfigured: Boolean(String(environment.EMAIL_FROM_NAME || "").trim()),
     emailFromAddressConfigured: Boolean(String(environment.EMAIL_FROM_ADDRESS || environment.EMAIL_FROM || "").trim()),
-    appURLConfigured: Boolean(String(environment.APP_URL || "").trim())
+    appURLConfigured: Boolean(String(environment.APP_URL || "").trim()),
+    trustedProxyHops: proxyTrust.hops
   });
   const logEmailError = options.logEmailError || (environment.NODE_ENV === "test" ? () => {} : details => {
     console.error("BoardCall email delivery failed.", {
@@ -266,7 +241,12 @@ export async function createBoardCallServer(options = {}) {
     if (!available && checkedAt - databaseHealth.checkedAt >= 5_000) databaseHealth = { available: false, checkedAt };
     return available;
   };
-  const takeRateLimit = createLimiter();
+  const rateLimiter = options.rateLimiter || createRateLimiter({
+    environment,
+    store,
+    now: options.now || (() => Date.now()),
+    log: details => logRuntimeEvent(details)
+  });
   const requireAccountStorage = action => {
     if (authAvailable) return;
     logAuthEvent({ event: `${action}.blocked`, storageAvailable: false, code: "AUTH_STORAGE_UNAVAILABLE" });
@@ -342,11 +322,8 @@ export async function createBoardCallServer(options = {}) {
         logAuthEvent({ event: "session.performance", durationMs, status: res.statusCode });
       }
     });
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Frame-Options", "DENY");
-    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    res.setHeader("Permissions-Policy", "camera=(self), microphone=(self)");
-    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    const secureRequest = requestIsSecure(req, proxyTrust);
+    applySecurityHeaders(res, { production, secure: secureRequest });
 
     try {
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
@@ -357,7 +334,7 @@ export async function createBoardCallServer(options = {}) {
         res.setHeader("Vary", "Origin");
       }
       if (req.method === "OPTIONS") {
-        if (!sameOriginRequest(req, nativeAppOrigins)) {
+        if (!sameOriginRequest(req, nativeAppOrigins, proxyTrust)) {
           throw new AccountError(403, "Cross-origin request blocked.", "ORIGIN_BLOCKED");
         }
         res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS");
@@ -368,10 +345,11 @@ export async function createBoardCallServer(options = {}) {
       }
       const cookies = parseCookies(req.headers.cookie);
       const rawToken = cookies.bc_session || "";
-      const secureCookie = requestIsSecure(req, environment);
-      const rateKey = `${clientAddress(req)}:${url.pathname}`;
+      const secureCookie = secureRequest;
+      const requestAddress = clientAddress(req, proxyTrust);
+      const takeRateLimit = (scope, maximum, windowMs, subject = requestAddress) => rateLimiter.take(scope, subject, maximum, windowMs);
 
-      if (!["GET", "HEAD"].includes(req.method || "GET") && !sameOriginRequest(req, nativeAppOrigins)) {
+      if (!["GET", "HEAD"].includes(req.method || "GET") && !sameOriginRequest(req, nativeAppOrigins, proxyTrust)) {
         throw new AccountError(403, "Cross-origin request blocked.", "ORIGIN_BLOCKED");
       }
 
@@ -430,14 +408,14 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "POST" && url.pathname === "/api/auth/signup") {
         requireAccountStorage("signup");
-        takeRateLimit(rateKey, 8, 15 * 60 * 1000);
+        await takeRateLimit("auth:signup", 8, 15 * 60 * 1000);
         const result = await accounts.signup(await readJSON(req));
         return sendJSON(res, 201, { user: await moderation.sessionState(result.user) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/login") {
         requireAccountStorage("login");
-        takeRateLimit(rateKey, 12, 15 * 60 * 1000);
+        await takeRateLimit("auth:login", 12, 15 * 60 * 1000);
         const result = await accounts.login(await readJSON(req));
         return sendJSON(res, 200, { user: await moderation.sessionState(result.user) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
@@ -459,7 +437,7 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
         requireAccountStorage("password-reset");
-        takeRateLimit(rateKey, 6, 15 * 60 * 1000);
+        await takeRateLimit("auth:password-reset-request", 6, 15 * 60 * 1000);
         const { email } = await readJSON(req);
         const result = await accounts.requestPasswordReset(email);
         return sendJSON(res, 202, {
@@ -470,20 +448,20 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/verify") {
         requireAccountStorage("password-reset");
-        takeRateLimit(rateKey, 12, 15 * 60 * 1000);
+        await takeRateLimit("auth:password-reset-verify", 12, 15 * 60 * 1000);
         return sendJSON(res, 200, await accounts.verifyPasswordReset(await readJSON(req)));
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/complete") {
         requireAccountStorage("password-reset");
-        takeRateLimit(rateKey, 10, 15 * 60 * 1000);
+        await takeRateLimit("auth:password-reset-complete", 10, 15 * 60 * 1000);
         await accounts.completePasswordReset(await readJSON(req));
         return sendJSON(res, 200, { success: true });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/confirm") {
         requireAccountStorage("password-reset");
-        takeRateLimit(rateKey, 10, 15 * 60 * 1000);
+        await takeRateLimit("auth:password-reset-confirm", 10, 15 * 60 * 1000);
         await accounts.resetPassword(await readJSON(req));
         return sendJSON(res, 200, { success: true }, { "Set-Cookie": clearSessionCookie({ secure: secureCookie }) });
       }
@@ -501,30 +479,30 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/account/password/request") {
-        takeRateLimit(rateKey, 6, 15 * 60 * 1000);
         const user = await authenticated();
+        await takeRateLimit("account:password-request", 6, 15 * 60 * 1000, `user:${user.id}`);
         const { currentPassword = null } = await readJSON(req);
         return sendJSON(res, 202, await accounts.requestPasswordChange(user.id, currentPassword));
       }
 
       if (req.method === "POST" && url.pathname === "/api/account/password/verify") {
-        takeRateLimit(rateKey, 12, 15 * 60 * 1000);
         const user = await authenticated();
+        await takeRateLimit("account:password-verify", 12, 15 * 60 * 1000, `user:${user.id}`);
         const { code } = await readJSON(req);
         return sendJSON(res, 200, await accounts.verifyPasswordChange({ userId: user.id, code }));
       }
 
       if (req.method === "POST" && url.pathname === "/api/account/password/complete") {
-        takeRateLimit(rateKey, 10, 15 * 60 * 1000);
         const user = await authenticated();
+        await takeRateLimit("account:password-complete", 10, 15 * 60 * 1000, `user:${user.id}`);
         const payload = await readJSON(req);
         await accounts.completePasswordChange({ userId: user.id, rawToken, ...payload });
         return sendJSON(res, 200, { success: true });
       }
 
       if (req.method === "POST" && url.pathname === "/api/account/password/confirm") {
-        takeRateLimit(rateKey, 10, 15 * 60 * 1000);
         const user = await authenticated();
+        await takeRateLimit("account:password-confirm", 10, 15 * 60 * 1000, `user:${user.id}`);
         const payload = await readJSON(req);
         await accounts.changePassword({ userId: user.id, rawToken, ...payload });
         return sendJSON(res, 200, { success: true });
@@ -537,6 +515,7 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "POST" && url.pathname === "/api/reports") {
         const user = await authenticated();
+        await takeRateLimit("safety:game-report", 8, 60 * 60 * 1000, `user:${user.id}`);
         const payload = await readJSON(req);
         const match = matches.activeMatchFor(user.id);
         if (!match || match.id !== payload.gameId) {
@@ -561,8 +540,8 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/conversations") {
-        takeRateLimit(rateKey, 40, 15 * 60 * 1000);
         const user = await authenticated();
+        await takeRateLimit("messaging:open-conversation", 40, 15 * 60 * 1000, `user:${user.id}`);
         const { friendId } = await readJSON(req);
         return sendJSON(res, 201, await messaging.openConversation(user.id, String(friendId || "")));
       }
@@ -573,7 +552,7 @@ export async function createBoardCallServer(options = {}) {
         const [, conversationId, action] = conversationRoute;
         if (req.method === "GET" && !action) return sendJSON(res, 200, await messaging.getConversation(user.id, conversationId));
         if (req.method === "POST" && action === "messages") {
-          takeRateLimit(rateKey, 60, 60 * 1000);
+          await takeRateLimit("messaging:direct-message", 60, 60 * 1000, `user:${user.id}`);
           const { text } = await readJSON(req);
           return sendJSON(res, 201, await messaging.sendMessage(user.id, conversationId, text));
         }
@@ -583,6 +562,7 @@ export async function createBoardCallServer(options = {}) {
       const reportMessageRoute = /^\/api\/direct-messages\/([0-9a-f-]+)\/report$/.exec(url.pathname);
       if (req.method === "POST" && reportMessageRoute) {
         const user = await authenticated();
+        await takeRateLimit("safety:message-report", 8, 60 * 60 * 1000, `user:${user.id}`);
         const { details = "" } = await readJSON(req);
         return sendJSON(res, 201, await messaging.reportMessage(user.id, reportMessageRoute[1], details));
       }
@@ -595,6 +575,7 @@ export async function createBoardCallServer(options = {}) {
       const adminUserRoute = /^\/api\/admin\/users\/([0-9a-f-]+)\/(warn|ban|unban)$/.exec(url.pathname);
       if (req.method === "POST" && adminUserRoute) {
         const user = await authenticated({ staff: true });
+        await takeRateLimit("admin:user-action", 30, 15 * 60 * 1000, `staff:${user.id}`);
         const [, targetUserId, action] = adminUserRoute;
         const payload = await readJSON(req);
         const result = action === "warn"
@@ -609,6 +590,7 @@ export async function createBoardCallServer(options = {}) {
       const adminReportRoute = /^\/api\/admin\/reports\/([0-9a-f-]+)\/(resolve|dismiss)$/.exec(url.pathname);
       if (req.method === "POST" && adminReportRoute) {
         const user = await authenticated({ staff: true });
+        await takeRateLimit("admin:report-action", 60, 15 * 60 * 1000, `staff:${user.id}`);
         return sendJSON(res, 200, await moderation.resolveReport(user.id, adminReportRoute[1], adminReportRoute[2]));
       }
 
@@ -619,8 +601,8 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/friends") {
-        takeRateLimit(rateKey, 30, 15 * 60 * 1000);
         const user = await authenticated();
+        await takeRateLimit("social:friend-request", 30, 15 * 60 * 1000, `user:${user.id}`);
         const { username } = await readJSON(req);
         return sendJSON(res, 202, await social.sendFriendRequest(user.id, username));
       }
@@ -634,17 +616,22 @@ export async function createBoardCallServer(options = {}) {
       const friendRequestRoute = /^\/api\/friend-requests\/([0-9a-f-]+)\/(accept|decline|block)$/.exec(url.pathname);
       if (req.method === "POST" && friendRequestRoute) {
         const user = await authenticated();
+        await takeRateLimit("social:friend-response", 60, 15 * 60 * 1000, `user:${user.id}`);
         return sendJSON(res, 200, await social.respondFriendRequest(user.id, friendRequestRoute[1], friendRequestRoute[2]));
       }
 
       const blockRoute = /^\/api\/users\/([0-9a-f-]+)\/block$/.exec(url.pathname);
       if (req.method === "POST" && blockRoute) {
-        return sendJSON(res, 200, await social.blockUser((await authenticated()).id, blockRoute[1]));
+        const user = await authenticated();
+        await takeRateLimit("social:block", 30, 15 * 60 * 1000, `user:${user.id}`);
+        return sendJSON(res, 200, await social.blockUser(user.id, blockRoute[1]));
       }
 
       const blockByUsernameRoute = /^\/api\/users\/by-username\/([^/]+)\/block$/.exec(url.pathname);
       if (req.method === "POST" && blockByUsernameRoute) {
-        return sendJSON(res, 200, await social.blockByUsername((await authenticated()).id, decodeURIComponent(blockByUsernameRoute[1])));
+        const user = await authenticated();
+        await takeRateLimit("social:block", 30, 15 * 60 * 1000, `user:${user.id}`);
+        return sendJSON(res, 200, await social.blockByUsername(user.id, decodeURIComponent(blockByUsernameRoute[1])));
       }
 
       const unblockRoute = /^\/api\/blocked-users\/([0-9a-f-]+)$/.exec(url.pathname);
@@ -660,6 +647,7 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "POST" && url.pathname === "/api/challenges") {
         const user = await authenticated();
+        await takeRateLimit("social:challenge", 30, 15 * 60 * 1000, `user:${user.id}`);
         const { friendId, ...settings } = await readJSON(req);
         return sendJSON(res, 201, await social.createChallenge(user.id, friendId, settings));
       }
@@ -667,6 +655,7 @@ export async function createBoardCallServer(options = {}) {
       const challengeRoute = /^\/api\/challenges\/([0-9a-f-]+)\/(accept|decline|cancel)$/.exec(url.pathname);
       if (req.method === "POST" && challengeRoute) {
         const user = await authenticated();
+        await takeRateLimit("social:challenge-response", 60, 15 * 60 * 1000, `user:${user.id}`);
         const [, challengeId, action] = challengeRoute;
         const result = action === "cancel"
           ? await social.cancelChallenge(user.id, challengeId)
@@ -701,8 +690,8 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/matchmaking/join") {
-        takeRateLimit(rateKey, 30, 15 * 60 * 1000);
         const user = await authenticated();
+        await takeRateLimit("matchmaking:join", 30, 15 * 60 * 1000, `user:${user.id}`);
         const previousMatch = matches.activeMatchFor(user.id);
         const result = matches.join(user, await readJSON(req));
         await persistCompletedMatch(previousMatch || matches.activeMatchFor(user.id));
@@ -740,7 +729,7 @@ export async function createBoardCallServer(options = {}) {
           result = matches.draw(user, matchId, drawAction);
         }
         if (req.method === "POST" && action === "messages") {
-          takeRateLimit(rateKey, 45, 60 * 1000);
+          await takeRateLimit("messaging:match-chat", 45, 60 * 1000, `user:${user.id}`);
           payload = await readJSON(req);
           const { text } = payload;
           result = matches.sendMessage(user, matchId, text);
@@ -831,7 +820,7 @@ export async function createBoardCallServer(options = {}) {
     authorizeUser: async userId => {
       return moderation.assertActive({ id: userId });
     },
-    originAllowed: request => sameOriginRequest(request, nativeAppOrigins),
+    originAllowed: request => sameOriginRequest(request, nativeAppOrigins, proxyTrust),
     persistCompletedMatch,
     rtcConfigForUser,
     social

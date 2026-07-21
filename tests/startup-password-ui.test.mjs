@@ -6,11 +6,12 @@ import test from "node:test";
 import { createBoardCallServer } from "../server.mjs";
 
 const root = new URL("../", import.meta.url);
-const [appSource, indexSource, stylesSource, serverSource] = await Promise.all([
+const [appSource, indexSource, stylesSource, serverSource, bootSource] = await Promise.all([
   readFile(new URL("app.js", root), "utf8"),
   readFile(new URL("index.html", root), "utf8"),
   readFile(new URL("styles.css", root), "utf8"),
-  readFile(new URL("server.mjs", root), "utf8")
+  readFile(new URL("server.mjs", root), "utf8"),
+  readFile(new URL("boot.js", root), "utf8")
 ]);
 
 test("every BoardCall password entry uses an accessible visibility control", () => {
@@ -36,7 +37,8 @@ test("every BoardCall password entry uses an accessible visibility control", () 
 test("the HTML response contains an immediate branded shell and retry fallback", () => {
   assert.match(indexSource, /class="boot-shell"/);
   assert.match(indexSource, /Loading BoardCall/);
-  assert.match(indexSource, /BoardCall is taking longer than expected to load\./);
+  assert.match(indexSource, /src="\/boot\.js"/);
+  assert.match(bootSource, /BoardCall is taking longer than expected to load\./);
   assert.match(indexSource, /id="boot-retry"/);
   assert.match(appSource, /state\.view = "loadError"/);
   assert.match(appSource, /data-action="retry-app"/);

@@ -9,11 +9,6 @@ ALTER TABLE boardcall_users
 CREATE UNIQUE INDEX IF NOT EXISTS boardcall_users_single_owner_idx
   ON boardcall_users (role) WHERE role = 'owner';
 
-UPDATE boardcall_users
-SET role = 'owner', updated_at = now()
-WHERE email = 'mm4329824@gmail.com'
-  AND NOT EXISTS (SELECT 1 FROM boardcall_users WHERE role = 'owner');
-
 CREATE TABLE IF NOT EXISTS boardcall_conversations (
   id UUID PRIMARY KEY,
   user_a UUID NOT NULL REFERENCES boardcall_users(id) ON DELETE CASCADE,
