@@ -90,3 +90,32 @@ test("six visual board themes apply globally and auth language switching is real
   assert.match(styles, /--board-dark:/);
   assert.match(styles, /html\[dir="rtl"\] \.chess-board/);
 });
+
+test("profile editing, unlimited practice, and challenge waiting use the focused localized flows", async () => {
+  const [app, styles, accounts] = await Promise.all([
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../styles.css", import.meta.url), "utf8"),
+    readFile(new URL("../account-service.mjs", import.meta.url), "utf8")
+  ]);
+  assert.equal(translate("en", "common.edit"), "Edit");
+  assert.equal(translate("fr", "common.edit"), "Modifier");
+  assert.equal(translate("ar", "common.edit"), "تعديل");
+  assert.equal(translate("es", "challenge.cancel"), "Cancelar desafío");
+  assert.equal(translate("de", "practice.unlimited"), "Unbegrenzte Zeit");
+  assert.equal(translate("ar", "challenge.friend"), "تحدي صديق");
+  assert.equal(translate("de", "challenge.send"), "Herausforderung senden");
+  assert.equal(translate("fr", "challenge.waiting", "", { username: "Amina" }), "En attente de l’acceptation de Amina…");
+  assert.match(app, /data-action="edit-profile"[^>]*>[\s\S]*?t\("common\.edit", "Edit"\)/);
+  const practiceModal = app.slice(app.indexOf('state.modal === "practice-setup"'), app.indexOf('state.modal === "challenge"'));
+  assert.doesNotMatch(practiceModal, /practiceTime|customMinutes|Time control|No timer|1 min|10 min/);
+  assert.match(practiceModal, /practice-unlimited-note/);
+  assert.match(app, /const noTimer = true;\s*const minutes = 60;/);
+  assert.match(accounts, /minutes: null,\s*noTimer: true/);
+  assert.match(styles, /\.practice-setup-backdrop[^}]*overflow-y:auto/);
+  assert.match(styles, /\.practice-setup-modal \.modal-actions \{ grid-template-columns:1fr/);
+  assert.match(app, /state\.modal === "challenge-waiting"/);
+  assert.match(app, /activeChallengeMatchId/);
+  assert.match(app, /async function enterChallengeMatch/);
+  assert.match(app, /t\("challenge\.communication", "Communication"\)/);
+  assert.match(app, /t\("challenge\.send", "Send Challenge"\)/);
+});

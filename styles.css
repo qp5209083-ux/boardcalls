@@ -768,7 +768,14 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .compact-options span { min-height:36px; padding:0 11px; display:grid; place-items:center; border:1px solid var(--line); border-radius:10px; background:var(--surface); font-size:11px; font-weight:750; cursor:pointer; }
 .compact-options input:checked + span { color:var(--green-2); border-color:var(--green); background:var(--green-3); }
 .practice-toggles { display:grid; gap:10px; }
-.practice-toggles label { display:flex; align-items:center; gap:9px; font-size:12px; font-weight:650; }
+.practice-toggles label { min-width:0; min-height:44px; padding:9px 11px; display:grid; grid-template-columns:18px minmax(0,1fr); align-items:center; gap:10px; border:1px solid var(--line); border-radius:11px; background:var(--surface-2); font-size:12px; font-weight:650; }
+.practice-toggles input { width:18px; height:18px; margin:0; accent-color:var(--green); }
+.practice-toggles span { min-width:0; overflow-wrap:anywhere; }
+.practice-unlimited-note { min-width:0; padding:12px 14px; display:grid; grid-template-columns:22px minmax(0,1fr); align-items:center; gap:10px; border:1px solid var(--line); border-radius:13px; color:var(--green-2); background:var(--green-3); }
+.practice-unlimited-note strong,.practice-unlimited-note span { display:block; }
+.practice-unlimited-note span { margin-top:2px; color:var(--muted); font-size:11px; line-height:1.4; }
+.practice-setup-modal { width:min(100%,440px); min-width:0; }
+.practice-setup-modal .field,.practice-setup-modal select { min-width:0; width:100%; }
 .notification-bell { position:relative; }
 .notification-bell > span { position:absolute; right:-5px; top:-5px; min-width:18px; height:18px; padding:0 4px; display:grid; place-items:center; border:2px solid white; border-radius:99px; color:white; background:#e1514b; font-size:9px; font-weight:900; }
 .notification-modal { width:min(100%,620px); }
@@ -779,6 +786,11 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .notification-item strong { font-size:12px; }
 .notification-item small { margin-top:4px; color:var(--muted); font-size:10px; }
 .challenge-modal,.practice-setup-modal { max-height:calc(100vh - 30px); overflow:auto; }
+.challenge-waiting-modal { width:min(100%,440px); padding:32px; display:grid; justify-items:center; gap:17px; text-align:center; }
+.challenge-waiting-modal .avatar { width:70px; height:70px; font-size:24px; }
+.challenge-waiting-modal h2 { overflow-wrap:anywhere; }
+.challenge-waiting-spinner { width:58px; height:58px; display:grid; place-items:center; border-radius:50%; color:var(--green-2); background:var(--green-3); animation:challenge-waiting-pulse 1.4s ease-in-out infinite; }
+@keyframes challenge-waiting-pulse { 50% { transform:scale(1.05); box-shadow:0 0 0 10px color-mix(in srgb,var(--green) 9%,transparent); } }
 .toast-region { position: fixed; z-index: 200; right: 22px; top: 22px; display: grid; gap: 9px; pointer-events: none; }
 .toast { min-width: 250px; max-width: 350px; padding: 13px 16px; display: flex; align-items: center; gap: 10px; border-radius: 12px; color: white; background: #102d24; box-shadow: 0 15px 40px rgba(0,0,0,.2); font-size: 12px; font-weight: 650; animation: toast-in .25s ease; }
 @keyframes toast-in { from { transform: translateY(-10px); opacity: 0; } }
@@ -1058,6 +1070,14 @@ html[dir="rtl"] .eval-wrap { direction: ltr; }
   .mobile-call-controls .call-more-control { width: 44px; height: 44px; }
   .modal-backdrop { padding: max(14px,env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) max(14px,env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px)); }
   .modal { max-height: calc(100dvh - 28px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)); overflow-y: auto; padding: 22px; }
+  .practice-setup-backdrop { place-items:start center; overflow-y:auto; overscroll-behavior:contain; }
+  .practice-setup-modal { width:100%; max-height:none; margin:auto 0; padding:20px; overflow:visible; }
+  .practice-setup-head { min-width:0; align-items:flex-start; }
+  .practice-setup-head > div { min-width:0; }
+  .practice-setup-head h2 { overflow-wrap:anywhere; }
+  .practice-setup-modal .modal-actions { grid-template-columns:1fr; margin-top:12px; }
+  .practice-setup-modal .modal-actions .btn { width:100%; min-height:46px; }
+  .challenge-waiting-modal { width:100%; padding:26px 20px; }
   .app-shell { padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)); }
   .mobile-nav { left: max(8px, env(safe-area-inset-left, 0px)); right: max(8px, env(safe-area-inset-right, 0px)); bottom: max(8px, env(safe-area-inset-bottom, 0px)); height: 58px; border-radius: 16px; }
   .app-topbar { padding: 0 15px; }

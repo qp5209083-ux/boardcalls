@@ -146,10 +146,12 @@ export class SocialService {
         };
       });
       const notifications = database.notifications.filter(entry => entry.userId === userId).slice(0, 50);
+      const activeChallengeMatch = this.activeMatchFor(userId);
       return {
         friends, onlineCount: friends.filter(friend => friend.online).length,
         incomingRequests, outgoingRequests, blocked, challenges,
-        notifications, unreadCount: notifications.filter(entry => !entry.read).length
+        notifications, unreadCount: notifications.filter(entry => !entry.read).length,
+        activeChallengeMatchId: activeChallengeMatch?.source === "challenge" && activeChallengeMatch.game?.status === "active" ? activeChallengeMatch.id : null
       };
     });
   }
@@ -393,10 +395,16 @@ export class SocialService {
     const now = this.now();
     const result = await this.store.mutate(database => {
       ensure(database);
-      const challenge = database.challenges.find(candidate => candidate.id === challengeId && candidate.toUserId === userId && candidate.status === "pending");
+      const challenge = database.challenges.find(candidate => candidate.id === challengeId && candidate.toUserId === userId);
       if (!challenge) throw new AccountError(404, "Challenge not found.", "CHALLENGE_NOT_FOUND");
       const challenger = database.users.find(candidate => candidate.id === challenge.fromUserId);
       const receiver = database.users.find(candidate => candidate.id === userId);
+      if (action === "accept" && challenge.status === "accepted" && challenge.matchId) {
+        if (typeof this.createPrivateMatch !== "function") throw new AccountError(503, "Private games are temporarily unavailable.", "PRIVATE_MATCH_UNAVAILABLE");
+        const match = this.createPrivateMatch(challenger, receiver, { ...challenge.settings, matchId: challenge.matchId });
+        return { otherId: challenger.id, match, alreadyAccepted: true };
+      }
+      if (challenge.status !== "pending") throw new AccountError(409, "This challenge is no longer pending.", "CHALLENGE_NOT_PENDING");
       if (challenge.expiresAt <= now) {
         challenge.status = "expired";
         throw new AccountError(410, "This challenge expired.", "CHALLENGE_EXPIRED");
@@ -415,14 +423,14 @@ export class SocialService {
         throw new AccountError(409, "One of the players is already in a game.", "PLAYER_IN_GAME");
       }
       if (typeof this.createPrivateMatch !== "function") throw new AccountError(503, "Private games are temporarily unavailable.", "PRIVATE_MATCH_UNAVAILABLE");
-      const match = this.createPrivateMatch(challenger, receiver, challenge.settings);
+      challenge.matchId = challenge.matchId || challenge.id;
+      const match = this.createPrivateMatch(challenger, receiver, { ...challenge.settings, matchId: challenge.matchId });
       challenge.status = "accepted";
       challenge.updatedAt = now;
-      challenge.matchId = match.id;
       notification(database, challenger.id, "challenge-accepted", `${receiver.username} accepted your challenge.`, receiver, challenge.id, { matchId: match.id });
-      return { otherId: challenger.id, match };
+      return { otherId: challenger.id, match, alreadyAccepted: false };
     });
-    await this.publish([userId, result.otherId], { type: action === "accept" ? "challenge-accepted" : "challenge-declined", challengeId, matchId: result.match?.id || null });
+    if (!result.alreadyAccepted) await this.publish([userId, result.otherId], { type: action === "accept" ? "challenge-accepted" : "challenge-declined", challengeId, matchId: result.match?.id || null });
     return { social: await this.overview(userId), match: result.match ? result.match.id : null };
   }
 

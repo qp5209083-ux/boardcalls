@@ -40,7 +40,19 @@ test("premove preference persists and practice history stays separate from rated
   const rankedHistory = await call(instance, "/api/games", { cookie });
   assert.equal(practiceHistory.payload.games.length, 1);
   assert.equal(practiceHistory.payload.games[0].bot.name, "Rookie Bot");
+  assert.equal(practiceHistory.payload.games[0].noTimer, true);
+  assert.equal(practiceHistory.payload.games[0].minutes, null);
   assert.equal(rankedHistory.payload.games.length, 0);
+
+  const staleTimedClient = await call(instance, "/api/practice-games", { method: "POST", cookie, body: {
+    id: "a6d9c39e-1584-43d0-b803-e1872c2a3b17",
+    bot: { id: "club", name: "Club Bot" }, playerColor: "b", noTimer: false, minutes: 1,
+    status: "timeout", winner: "w", moves: []
+  }});
+  assert.equal(staleTimedClient.response.status, 201);
+  assert.equal(staleTimedClient.payload.game.noTimer, true);
+  assert.equal(staleTimedClient.payload.game.minutes, null);
+  assert.notEqual(staleTimedClient.payload.game.status, "timeout");
 
   const illegal = await call(instance, "/api/practice-games", { method: "POST", cookie, body: {
     bot: { id: "engine", name: "Engine Bot" }, playerColor: "w", noTimer: true,

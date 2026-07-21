@@ -68,6 +68,13 @@ export class MatchService {
     if (!challenger?.id || !receiver?.id || challenger.id === receiver.id) {
       throw matchError(400, "Private match players are invalid.", "INVALID_PRIVATE_MATCH_PLAYERS");
     }
+    const requestedId = typeof input.matchId === "string" && input.matchId ? input.matchId : null;
+    const existing = requestedId ? this.matches.get(requestedId) : null;
+    if (existing) {
+      const existingIds = new Set([existing.players.w.id, existing.players.b.id]);
+      if (existingIds.has(challenger.id) && existingIds.has(receiver.id)) return existing;
+      throw matchError(409, "Private match ID is already in use.", "PRIVATE_MATCH_ID_CONFLICT");
+    }
     const settings = normalizeSettings(input);
     if (this.activeMatchFor(challenger.id)?.game?.status === "active" || this.activeMatchFor(receiver.id)?.game?.status === "active") {
       throw matchError(409, "One of the players is already in a game.", "PLAYER_IN_GAME");
@@ -79,7 +86,7 @@ export class MatchService {
     const challengerIsWhite = input.color === "w" ? true : input.color === "b" ? false : this.random() >= .5;
     const now = this.now();
     const match = {
-      id: randomUUID(),
+      id: requestedId || randomUUID(),
       players: challengerIsWhite ? { w: challengerProfile, b: receiverProfile } : { w: receiverProfile, b: challengerProfile },
       minutes: settings.minutes,
       mode: settings.mode,

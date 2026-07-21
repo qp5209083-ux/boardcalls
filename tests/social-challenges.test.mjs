@@ -6,9 +6,9 @@ import test from "node:test";
 import { WebSocket } from "ws";
 import { createBoardCallServer } from "../server.mjs";
 
-async function startApp() {
+async function startApp(options = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), "boardcall-social-test-"));
-  const server = await createBoardCallServer({ dataDir, environment: { NODE_ENV: "test" }, sendEmail: async () => {} });
+  const server = await createBoardCallServer({ dataDir, environment: { NODE_ENV: "test" }, sendEmail: async () => {}, ...options });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const baseURL = `http://127.0.0.1:${server.address().port}`;
   return { baseURL, server, async close() { for (const socket of server.realtime.websocketServer.clients) socket.terminate(); await new Promise(resolve => server.close(resolve)); await rm(dataDir, { recursive: true, force: true }); } };
@@ -83,6 +83,14 @@ test("friend and challenge activity is pushed live and creates the configured pr
   assert.equal(challengeAccepted.response.status, 200);
   assert.ok(challengeAccepted.payload.match);
   assert.equal((await acceptedChallengePush).event.matchId, challengeAccepted.payload.match);
+  const duplicateAccept = await request(app, `/api/challenges/${challenge.id}/accept`, { method: "POST", cookie: second.cookie, body: {} });
+  assert.equal(duplicateAccept.response.status, 200);
+  assert.equal(duplicateAccept.payload.match, challengeAccepted.payload.match, "repeated accepts must reuse the authoritative match");
+  const senderSocial = await request(app, "/api/social", { cookie: first.cookie });
+  const receiverSocial = await request(app, "/api/social", { cookie: second.cookie });
+  assert.equal(senderSocial.payload.activeChallengeMatchId, challengeAccepted.payload.match);
+  assert.equal(receiverSocial.payload.activeChallengeMatchId, challengeAccepted.payload.match);
+  assert.equal(senderSocial.payload.notifications.filter(entry => entry.type === "challenge-accepted" && entry.entityId === challenge.id).length, 1);
   const firstMatch = await request(app, `/api/matches/${challengeAccepted.payload.match}`, { cookie: first.cookie });
   const secondMatch = await request(app, `/api/matches/${challengeAccepted.payload.match}`, { cookie: second.cookie });
   assert.equal(firstMatch.payload.match.mode, "call");
@@ -99,4 +107,43 @@ test("friend and challenge activity is pushed live and creates the configured pr
   const ratedAccepted = await request(app, `/api/challenges/${ratedId}/accept`, { method: "POST", cookie: second.cookie, body: {} });
   await request(app, `/api/matches/${ratedAccepted.payload.match}/resign`, { method: "POST", cookie: second.cookie, body: {} });
   assert.ok((await request(app, "/api/auth/session", { cookie: first.cookie })).payload.user.rating > 400, "rated challenge must update rating");
+
+  const declinedPush = nextUpdate(firstSocket, "challenge-declined");
+  const declinedChallenge = await request(app, "/api/challenges", { method: "POST", cookie: first.cookie, body: { friendId: second.user.id, minutes: 1, mode: "chat", rated: false, color: "random" } });
+  const declinedId = declinedChallenge.payload.challenges.find(entry => entry.direction === "outgoing").id;
+  assert.equal((await request(app, `/api/challenges/${declinedId}/decline`, { method: "POST", cookie: second.cookie, body: {} })).response.status, 200);
+  assert.equal((await declinedPush).event.challengeId, declinedId);
+  assert.equal((await request(app, "/api/social", { cookie: first.cookie })).payload.challenges.some(entry => entry.id === declinedId), false);
+
+  const cancelledPush = nextUpdate(secondSocket, "challenge-cancelled");
+  const cancelledChallenge = await request(app, "/api/challenges", { method: "POST", cookie: first.cookie, body: { friendId: second.user.id, minutes: 10, mode: "call", rated: false, color: "random" } });
+  const cancelledId = cancelledChallenge.payload.challenges.find(entry => entry.direction === "outgoing").id;
+  assert.equal((await request(app, `/api/challenges/${cancelledId}/cancel`, { method: "POST", cookie: first.cookie, body: {} })).response.status, 200);
+  assert.equal((await cancelledPush).event.challengeId, cancelledId);
+  assert.equal((await request(app, "/api/social", { cookie: second.cookie })).payload.challenges.some(entry => entry.id === cancelledId), false);
+});
+
+test("pending challenges expire live and disappear from both players after refresh", async t => {
+  let nowValue = Date.now();
+  const app = await startApp({ now: () => nowValue, challengeExpiryIntervalMs: 10 });
+  t.after(() => app.close());
+  const first = await player(app, "expiry-one@boardcall.test", "ExpiryOne");
+  const second = await player(app, "expiry-two@boardcall.test", "ExpiryTwo");
+  const firstSocket = await openSocial(app, first.cookie);
+  const secondSocket = await openSocial(app, second.cookie);
+  t.after(() => { firstSocket.close(); secondSocket.close(); });
+
+  const requestPush = nextUpdate(secondSocket, "friend-request");
+  await request(app, "/api/friends", { method: "POST", cookie: first.cookie, body: { username: "ExpiryTwo" } });
+  const incoming = await requestPush;
+  await request(app, `/api/friend-requests/${incoming.overview.incomingRequests[0].id}/accept`, { method: "POST", cookie: second.cookie, body: {} });
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  const created = await request(app, "/api/challenges", { method: "POST", cookie: first.cookie, body: { friendId: second.user.id, minutes: 5, mode: "chat", rated: false, color: "random" } });
+  const challengeId = created.payload.challenges.find(entry => entry.direction === "outgoing").id;
+  const expiredPush = nextUpdate(firstSocket, "challenge-expired");
+  nowValue += 61_000;
+  assert.equal((await expiredPush).event.type, "challenge-expired");
+  assert.equal((await request(app, "/api/social", { cookie: first.cookie })).payload.challenges.some(entry => entry.id === challengeId), false);
+  assert.equal((await request(app, "/api/social", { cookie: second.cookie })).payload.challenges.some(entry => entry.id === challengeId), false);
 });
