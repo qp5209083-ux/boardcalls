@@ -46,8 +46,8 @@ test("the HTML response contains an immediate branded shell and retry fallback",
 
 test("initial rendering waits only for the session and defers optional account data", () => {
   assert.match(appSource, /apiRequest\("\/api\/auth\/session", \{ timeoutMs: 12_000 \}\)/);
-  assert.match(serverSource, /config: \{ privacyContactEmail \}/);
-  assert.match(appSource, /render\(\);\s*console\.info\("BoardCall performance\.", \{ event: "first-render"/);
+  assert.match(serverSource, /config: \{ privacyContactEmail, countries \}/);
+  assert.match(appSource, /render\(\);\s*void refreshOnlineCount\(\);\s*console\.info\("BoardCall performance\.", \{ event: "first-render"/);
   assert.match(appSource, /void refreshAccountData\(\)/);
   assert.match(serverSource, /event: "session\.performance"/);
   assert.match(serverSource, /event: "server\.startup"/);

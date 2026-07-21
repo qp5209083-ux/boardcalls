@@ -77,6 +77,8 @@ test("Android project is a locked-down branded Capacitor app", async () => {
   assert.match(runtime, /@capacitor\/network/);
   assert.match(runtime, /@capacitor\/app/);
   assert.match(runtime, /@capacitor\/push-notifications/);
+  assert.match(runtime, /@capacitor\/status-bar/);
+  assert.match(runtime, /boardcall:theme/);
   assert.match(runtime, /App\.addListener\("backButton"/);
   assert.match(runtime, /App\.addListener\("appUrlOpen"/);
   assert.match(browserApp, /credentials: apiOrigin \? "include"/);

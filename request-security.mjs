@@ -21,8 +21,9 @@ export function createProxyTrustConfig(environment = process.env) {
     || Boolean(String(environment.RENDER_SERVICE_ID || "").trim());
   let hops = Number.isInteger(configuredHops) && configuredHops > 0 ? configuredHops : 0;
   if (!hops && /^\d+$/.test(mode)) hops = Math.max(0, Number.parseInt(mode, 10));
-  if (!hops && mode === "render" && renderEnvironment) hops = 1;
-  return Object.freeze({ hops: Math.min(hops, 10), trusted: hops > 0 });
+  if (hops) return Object.freeze({ mode: "hops", hops: Math.min(hops, 10), trusted: true });
+  if (mode === "render" && renderEnvironment) return Object.freeze({ mode: "render", hops: 0, trusted: true });
+  return Object.freeze({ mode: "direct", hops: 0, trusted: false });
 }
 
 function trustedForwardedValue(req, proxyTrust, headerName) {
@@ -33,11 +34,15 @@ function trustedForwardedValue(req, proxyTrust, headerName) {
 
 export function clientAddress(req, proxyTrust = { trusted: false, hops: 0 }) {
   const remote = normalizeClientAddress(req.socket?.remoteAddress);
-  if (!proxyTrust.trusted || proxyTrust.hops < 1) return remote;
+  if (!proxyTrust.trusted) return remote;
   const forwarded = headerValues(req.headers?.["x-forwarded-for"])
     .map(normalizeClientAddress)
     .filter(address => address !== "unknown");
   if (!forwarded.length) return remote;
+  // Render documents the first X-Forwarded-For entry as the real external client.
+  // This provider rule is enabled only inside a verified Render runtime.
+  if (proxyTrust.mode === "render") return forwarded[0];
+  if (proxyTrust.mode !== "hops" || proxyTrust.hops < 1) return remote;
   const chain = [...forwarded, remote].filter(address => address !== "unknown");
   const boundaryIndex = chain.length - 1 - proxyTrust.hops;
   return boundaryIndex >= 0 ? chain[boundaryIndex] : remote;

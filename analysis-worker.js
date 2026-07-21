@@ -237,7 +237,7 @@ function phaseMetrics(records, color, phase) {
   return { moves: moves.length, accuracy, averageCentipawnLoss, counts, score };
 }
 
-export function estimatePerformanceRating({ currentRating = 1200, opponentRating = 1200, accuracy = 0, averageCentipawnLoss = 0, counts = {} }) {
+export function estimatePerformanceRating({ currentRating = 400, opponentRating = 400, accuracy = 0, averageCentipawnLoss = 0, counts = {} }) {
   const qualityBonus = (counts.Brilliant || 0) * 35 + (counts["Great Move"] || 0) * 20 + (counts["Best Move"] || 0) * 7;
   const errorPenalty = (counts.Inaccuracy || 0) * 14 + (counts.Mistake || 0) * 45 + (counts.Blunder || 0) * 105 + (counts["Missed Win"] || 0) * 85;
   const estimate = opponentRating
@@ -261,8 +261,8 @@ function performanceFor(records, ratings = {}) {
       averageCentipawnLoss,
       counts,
       rating: estimatePerformanceRating({
-        currentRating: Number(ratings[color]) || 1200,
-        opponentRating: Number(ratings[color === "w" ? "b" : "w"]) || 1200,
+        currentRating: Number(ratings[color]) || 400,
+        opponentRating: Number(ratings[color === "w" ? "b" : "w"]) || 400,
         accuracy,
         averageCentipawnLoss,
         counts

@@ -92,11 +92,11 @@ test("friend and challenge activity is pushed live and creates the configured pr
   assert.equal(secondMatch.payload.match.playerColor, "b");
 
   await request(app, `/api/matches/${challengeAccepted.payload.match}/resign`, { method: "POST", cookie: second.cookie, body: {} });
-  assert.equal((await request(app, "/api/auth/session", { cookie: first.cookie })).payload.user.rating, 1200, "casual challenge must not change rating");
+  assert.equal((await request(app, "/api/auth/session", { cookie: first.cookie })).payload.user.rating, 400, "casual challenge must not change rating");
 
   const ratedChallenge = await request(app, "/api/challenges", { method: "POST", cookie: first.cookie, body: { friendId: second.user.id, minutes: 5, mode: "chat", rated: true, color: "w" } });
   const ratedId = ratedChallenge.payload.challenges.find(entry => entry.direction === "outgoing").id;
   const ratedAccepted = await request(app, `/api/challenges/${ratedId}/accept`, { method: "POST", cookie: second.cookie, body: {} });
   await request(app, `/api/matches/${ratedAccepted.payload.match}/resign`, { method: "POST", cookie: second.cookie, body: {} });
-  assert.ok((await request(app, "/api/auth/session", { cookie: first.cookie })).payload.user.rating > 1200, "rated challenge must update rating");
+  assert.ok((await request(app, "/api/auth/session", { cookie: first.cookie })).payload.user.rating > 400, "rated challenge must update rating");
 });

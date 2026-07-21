@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const [appSource, stylesSource] = await Promise.all([
+const [appSource, stylesSource, themeSource] = await Promise.all([
   readFile(new URL("../app.js", import.meta.url), "utf8"),
-  readFile(new URL("../styles.css", import.meta.url), "utf8")
+  readFile(new URL("../styles.css", import.meta.url), "utf8"),
+  readFile(new URL("../theme-init.js", import.meta.url), "utf8")
 ]);
 
 test("mobile navigation exposes Settings and all account destinations through the More sheet", () => {
@@ -15,6 +16,16 @@ test("mobile navigation exposes Settings and all account destinations through th
   assert.match(appSource, /\["notifications", "bell", "Notifications"/);
   assert.match(appSource, /\["admin", "shield", "Moderation"/);
   assert.match(appSource, /class="btn btn-danger wide mobile-menu-logout" data-action="logout"/);
+});
+
+test("Light, Dark, and System appearance is persistent and mobile-safe", () => {
+  assert.match(appSource, /\["Account","user"\],\["Appearance","sparkles"\]/);
+  assert.match(appSource, /id="theme-setting"/);
+  assert.match(appSource, /body: \{ theme: next \}/);
+  assert.match(stylesSource, /:root\[data-theme="dark"\]/);
+  assert.match(stylesSource, /leaves board squares and pieces untouched/);
+  assert.match(themeSource, /localStorage\.getItem\("boardcall:theme"\)/);
+  assert.match(themeSource, /prefers-color-scheme: dark/);
 });
 
 test("mobile Friends and Settings controls remain safe-area aware and touch friendly", () => {

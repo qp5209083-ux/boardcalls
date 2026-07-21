@@ -13,6 +13,7 @@ import {
 } from "./account-service.mjs";
 import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
+import { countryOptions } from "./country-codes.mjs";
 import { MatchService } from "./match-service.mjs";
 import { createPostgresStore } from "./postgres-store.mjs";
 import { createRealtimeService } from "./realtime-service.mjs";
@@ -33,6 +34,7 @@ const assetsRoot = join(root, "assets");
 const publicFiles = new Set([
   "index.html",
   "styles.css",
+  "theme-init.js",
   "boot.js",
   "app.js",
   "board-drawing.js",
@@ -163,6 +165,7 @@ export async function createBoardCallServer(options = {}) {
   const logDatabaseEvent = options.logDatabaseEvent || (environment.NODE_ENV === "test" ? () => {} : details => console.info("BoardCall database.", details));
   const production = environment.NODE_ENV === "production";
   const proxyTrust = createProxyTrustConfig(environment);
+  const countries = countryOptions("en");
   const databaseURLConfigured = Boolean(String(environment.DATABASE_URL || "").trim());
   const ownsStore = !options.store;
   let store = options.store || null;
@@ -191,6 +194,7 @@ export async function createBoardCallServer(options = {}) {
     emailFromNameConfigured: Boolean(String(environment.EMAIL_FROM_NAME || "").trim()),
     emailFromAddressConfigured: Boolean(String(environment.EMAIL_FROM_ADDRESS || environment.EMAIL_FROM || "").trim()),
     appURLConfigured: Boolean(String(environment.APP_URL || "").trim()),
+    trustedProxyMode: proxyTrust.mode,
     trustedProxyHops: proxyTrust.hops
   });
   const logEmailError = options.logEmailError || (environment.NODE_ENV === "test" ? () => {} : details => {
@@ -374,7 +378,11 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/config") {
-        return sendJSON(res, 200, { privacyContactEmail });
+        return sendJSON(res, 200, { privacyContactEmail, countries });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/presence/count") {
+        return sendJSON(res, 200, { count: realtime?.onlineCount?.() ?? 0 });
       }
 
       if (req.method === "GET" && url.pathname === "/.well-known/assetlinks.json") {
@@ -426,7 +434,7 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, {
           authenticated: Boolean(user),
           user,
-          config: { privacyContactEmail }
+          config: { privacyContactEmail, countries }
         });
       }
 
@@ -511,6 +519,12 @@ export async function createBoardCallServer(options = {}) {
       if (req.method === "PATCH" && url.pathname === "/api/account/preferences") {
         const user = await authenticated();
         return sendJSON(res, 200, await accounts.updatePreferences(user.id, await readJSON(req)));
+      }
+
+      if (req.method === "PATCH" && url.pathname === "/api/account/country") {
+        const user = await authenticated();
+        const { countryCode = null } = await readJSON(req);
+        return sendJSON(res, 200, await accounts.updateCountry(user.id, countryCode));
       }
 
       if (req.method === "POST" && url.pathname === "/api/reports") {
