@@ -25,8 +25,8 @@ Authentication continues to use the server's secure `HttpOnly` session cookie in
 
 - App name: `BoardCalls`
 - Application/package ID: `com.boardcall.app`
-- Version name: `1.1.0`
-- Version code: `2`
+- Version name: `1.1.1`
+- Version code: `3`
 - Minimum Android API: 24
 - Target/compile Android API: 36
 - Default orientation: portrait
@@ -58,6 +58,8 @@ npm run android:open
 `android:sync` rebuilds `android-web`, bundles the native runtime, synchronizes Capacitor plugins, and deterministically regenerates the native light/dark icon and splash resources from the approved artwork.
 
 Android launchers do not consistently switch an app icon at runtime with the selected in-app theme. BoardCalls therefore uses the light artwork as the stable launcher icon, while Android night splash resources and all in-app/loading logos switch to the dark artwork automatically.
+
+The native launch screen uses a fixed-size centered logo instead of stretching the artwork to the device viewport. Capacitor auto-hides it after 1.5 seconds, while the bundled runtime also dismisses it immediately with lifecycle-event and timeout fallbacks so a missed WebView event cannot leave the app stuck on the splash.
 
 The production service URL is the default. To target a different HTTPS staging deployment for a test build:
 

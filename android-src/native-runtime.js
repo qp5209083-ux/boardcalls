@@ -80,6 +80,22 @@ window.BoardCallNativePush = Object.freeze({
   }
 });
 
-const hideSplash = () => void SplashScreen.hide({ fadeOutDuration: 250 }).catch(() => {});
-if (document.readyState === "complete") hideSplash();
-else window.addEventListener("load", hideSplash, { once: true });
+let splashHideStarted = false;
+const hideSplash = async () => {
+  if (splashHideStarted) return;
+  splashHideStarted = true;
+  try {
+    await SplashScreen.hide({ fadeOutDuration: 200 });
+  } catch {
+    splashHideStarted = false;
+  }
+};
+
+// Do not depend on a single WebView lifecycle event: cached Android launches can
+// complete before this module attaches its load listener. Capacitor's native
+// auto-hide is the final safety net if JavaScript cannot run at all.
+void hideSplash();
+document.addEventListener("DOMContentLoaded", hideSplash, { once: true });
+window.addEventListener("load", hideSplash, { once: true });
+window.addEventListener("pageshow", hideSplash, { once: true });
+window.setTimeout(hideSplash, 1200);
