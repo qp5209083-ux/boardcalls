@@ -6,7 +6,7 @@ import org.junit.Test;
 
 public class BoardCallUnitTest {
     @Test
-    public void versionContractStartsAtOne() {
-        assertEquals(1, 1);
+    public void arithmeticSanityCheck() {
+        assertEquals(4, 2 + 2);
     }
 }

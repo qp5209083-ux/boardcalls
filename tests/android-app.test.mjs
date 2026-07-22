@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,13 +39,18 @@ async function startAndroidServer() {
 }
 
 test("Android project is a locked-down branded Capacitor app", async () => {
-  const [config, manifest, gradle, runtime, browserApp, packageJSON] = await Promise.all([
+  const [config, manifest, gradle, runtime, browserApp, packageJSON, strings, androidBuilder, styles, launchBackground, nightLaunchBackground] = await Promise.all([
     source("capacitor.config.json"),
     source("android/app/src/main/AndroidManifest.xml"),
     source("android/app/build.gradle"),
     source("android-src/native-runtime.js"),
     source("app.js"),
-    source("package.json")
+    source("package.json"),
+    source("android/app/src/main/res/values/strings.xml"),
+    source("scripts/build-android-web.mjs"),
+    source("android/app/src/main/res/values/styles.xml"),
+    source("android/app/src/main/res/drawable/boardcalls_launch_background.xml"),
+    source("android/app/src/main/res/drawable-night/boardcalls_launch_background.xml")
   ]);
 
   const parsedConfig = JSON.parse(config);
@@ -57,6 +63,10 @@ test("Android project is a locked-down branded Capacitor app", async () => {
   assert.equal(parsedConfig.server.cleartext, false);
   assert.equal(parsedConfig.server.url, undefined, "production must not use Capacitor's live-reload server.url");
   assert.equal(parsedConfig.server.errorPath, "offline.html");
+  assert.equal(parsedConfig.plugins.SplashScreen.launchAutoHide, true);
+  assert.equal(parsedConfig.plugins.SplashScreen.launchShowDuration, 1500);
+  assert.equal(parsedConfig.plugins.SplashScreen.androidScaleType, "CENTER_INSIDE");
+  assert.equal(parsedConfig.plugins.SplashScreen.showSpinner, false);
 
   for (const permission of ["INTERNET", "RECORD_AUDIO", "CAMERA", "MODIFY_AUDIO_SETTINGS", "POST_NOTIFICATIONS"]) {
     assert.match(manifest, new RegExp(`android\\.permission\\.${permission}`));
@@ -69,16 +79,22 @@ test("Android project is a locked-down branded Capacitor app", async () => {
   assert.match(manifest, /android:pathPrefix="\/u\/"/);
   assert.match(manifest, /android:pathPrefix="\/profile\/"/);
   assert.match(gradle, /applicationId "com\.boardcall\.app"/);
-  assert.match(gradle, /versionCode 1/);
-  assert.match(gradle, /versionName "1\.0\.0"/);
+  assert.match(gradle, /versionCode 3/);
+  assert.match(gradle, /versionName "1\.1\.1"/);
   assert.match(gradle, /BOARDCALL_ANDROID_KEYSTORE_FILE/);
   assert.match(gradle, /releaseSigningReady/);
+  assert.match(strings, /<string name="app_name">BoardCalls<\/string>/);
+  assert.match(strings, /<string name="title_activity_main">BoardCalls<\/string>/);
 
   assert.match(runtime, /@capacitor\/network/);
   assert.match(runtime, /@capacitor\/app/);
   assert.match(runtime, /@capacitor\/push-notifications/);
   assert.match(runtime, /@capacitor\/status-bar/);
   assert.match(runtime, /boardcall:theme/);
+  assert.match(runtime, /syncSystemBars\(document\.documentElement\.dataset\.themeVariant\)/);
+  assert.match(runtime, /void hideSplash\(\)/);
+  assert.match(runtime, /DOMContentLoaded/);
+  assert.match(runtime, /window\.setTimeout\(hideSplash, 1200\)/);
   assert.match(runtime, /App\.addListener\("backButton"/);
   assert.match(runtime, /App\.addListener\("appUrlOpen"/);
   assert.match(browserApp, /credentials: apiOrigin \? "include"/);
@@ -87,11 +103,36 @@ test("Android project is a locked-down branded Capacitor app", async () => {
   assert.ok(parsedPackage.scripts["android:sync"]);
   assert.ok(parsedPackage.scripts["android:apk"]);
   assert.ok(parsedPackage.scripts["android:aab"]);
+  assert.match(parsedPackage.scripts["android:sync"], /android:assets/);
+  assert.match(androidBuilder, /boardcalls-logo-light\.jpg/);
+  assert.match(androidBuilder, /boardcalls-logo-dark\.jpg/);
+  assert.match(androidBuilder, /prefers-color-scheme:dark/);
+  assert.match(styles, /@drawable\/boardcalls_launch_background/);
+  assert.doesNotMatch(styles, /@drawable\/splash/);
+  assert.match(launchBackground, /android:width="144dp"/);
+  assert.match(launchBackground, /@drawable\/boardcalls_splash_logo/);
+  assert.match(nightLaunchBackground, /#030806/);
 
   const publicNativeSources = `${config}\n${manifest}\n${runtime}`;
   assert.doesNotMatch(publicNativeSources, /postgres(?:ql)?:\/\//i);
   assert.doesNotMatch(publicNativeSources, /BEGIN (?:RSA |EC )?PRIVATE KEY/);
   assert.doesNotMatch(publicNativeSources, /re_[A-Za-z0-9]{20,}/);
+});
+
+test("Android uses the approved BoardCalls artwork without modifying it", async () => {
+  const digest = input => createHash("sha256").update(input).digest("hex");
+  const [webLight, androidLight, splashLight, webDark, androidDark, splashDark] = await Promise.all([
+    readFile(new URL("assets/boardcalls-logo-light.jpg", root)),
+    readFile(new URL("android-assets/logo.jpg", root)),
+    readFile(new URL("android/app/src/main/res/drawable-nodpi/boardcalls_splash_logo.jpg", root)),
+    readFile(new URL("assets/boardcalls-logo-dark.jpg", root)),
+    readFile(new URL("android-assets/logo-dark.jpg", root)),
+    readFile(new URL("android/app/src/main/res/drawable-night-nodpi/boardcalls_splash_logo.jpg", root))
+  ]);
+  assert.equal(digest(androidLight), digest(webLight));
+  assert.equal(digest(splashLight), digest(webLight));
+  assert.equal(digest(androidDark), digest(webDark));
+  assert.equal(digest(splashDark), digest(webDark));
 });
 
 test("trusted Android origin shares authenticated APIs and real-time connections safely", async t => {

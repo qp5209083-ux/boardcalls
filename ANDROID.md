@@ -25,12 +25,12 @@ Authentication continues to use the server's secure `HttpOnly` session cookie in
 
 - App name: `BoardCalls`
 - Application/package ID: `com.boardcall.app`
-- Version name: `1.0.0`
-- Version code: `1`
+- Version name: `1.1.1`
+- Version code: `3`
 - Minimum Android API: 24
 - Target/compile Android API: 36
 - Default orientation: portrait
-- Icon and splash source: `android-assets/logo.svg`, copied from the approved BoardCalls app icon
+- Icon and splash sources: the approved `android-assets/logo.jpg` and `android-assets/logo-dark.jpg` BoardCalls artwork
 
 ## Prerequisites
 
@@ -55,7 +55,11 @@ npm run android:assets
 npm run android:open
 ```
 
-`android:sync` rebuilds `android-web`, bundles the native runtime, and synchronizes Capacitor plugins. Run `android:assets` when the approved icon or splash source changes.
+`android:sync` rebuilds `android-web`, bundles the native runtime, synchronizes Capacitor plugins, and deterministically regenerates the native light/dark icon and splash resources from the approved artwork.
+
+Android launchers do not consistently switch an app icon at runtime with the selected in-app theme. BoardCalls therefore uses the light artwork as the stable launcher icon, while Android night splash resources and all in-app/loading logos switch to the dark artwork automatically.
+
+The native launch screen uses a fixed-size centered logo instead of stretching the artwork to the device viewport. Capacitor auto-hides it after 1.5 seconds, while the bundled runtime also dismisses it immediately with lifecycle-event and timeout fallbacks so a missed WebView event cannot leave the app stuck on the splash.
 
 The production service URL is the default. To target a different HTTPS staging deployment for a test build:
 
@@ -88,7 +92,7 @@ You can also use Android Studio:
 3. Select **Build > Build APK(s)** for a debug APK.
 4. Select **Build > Generate Signed Bundle / APK** for a Play-ready signed APK or AAB.
 
-The `Android build` GitHub Actions workflow runs the web/server checks, syncs Capacitor, builds a debug APK and release AAB, and uploads both as a workflow artifact. CI artifacts are for review/testing until a production upload key is configured.
+The `Android build` GitHub Actions workflow runs the web/server checks, syncs Capacitor, builds a debug APK and release AAB, and uploads both in the `boardcalls-android-<commit>` workflow artifact. CI artifacts are for review/testing until a production upload key is configured.
 
 ## Release signing
 
