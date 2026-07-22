@@ -40,13 +40,15 @@ function publishNetwork(status) {
   window.dispatchEvent(new CustomEvent("boardcall:native-network", { detail: status }));
 }
 
-void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-void StatusBar.setBackgroundColor({ color: "#f7faf8" }).catch(() => {});
-window.addEventListener("boardcall:theme", event => {
-  const dark = ["dark", "midnight"].includes(event.detail?.resolved);
+function syncSystemBars(resolvedTheme) {
+  const resolved = resolvedTheme === "midnight" ? "midnight" : resolvedTheme === "dark" ? "dark" : "light";
+  const dark = resolved !== "light";
   void StatusBar.setStyle({ style: dark ? Style.Light : Style.Dark }).catch(() => {});
-  void StatusBar.setBackgroundColor({ color: event.detail?.resolved === "midnight" ? "#030806" : dark ? "#081b16" : "#f7faf8" }).catch(() => {});
-});
+  void StatusBar.setBackgroundColor({ color: resolved === "midnight" ? "#030806" : dark ? "#081b16" : "#f7faf8" }).catch(() => {});
+}
+
+syncSystemBars(document.documentElement.dataset.themeVariant);
+window.addEventListener("boardcall:theme", event => syncSystemBars(event.detail?.resolved));
 void Keyboard.setResizeMode({ mode: KeyboardResize.Native }).catch(() => {});
 void Network.getStatus().then(publishNetwork).catch(() => {});
 void Network.addListener("networkStatusChange", publishNetwork);
