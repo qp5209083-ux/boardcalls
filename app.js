@@ -1105,7 +1105,7 @@ function homeView() {
 
 function setupView() {
   const modeDescriptions = {
-    chat: [t("setup.chatLabel", "Chat only"), t("setup.chatOnlyDesc", "Play with text chat. No audio and no video.")],
+    chat: [t("setup.chatLabel", t("game.chatOnly","Chat only")), t("setup.chatOnlyDesc", "Play with text chat. No audio and no video.")],
     call: [t("setup.callLabel", "Call mode"), t("setup.callModeDesc", "Voice is included. Camera and mic can be toggled anytime.")]
   };
   return shell(`<div class="setup-layout">
@@ -1115,7 +1115,7 @@ function setupView() {
         <button class="choice-card ${state.setup.type === "friend" ? "selected" : ""}" data-setup-type="friend"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("users",23)}</span><h3>${t("setup.playFriend", "Play with a friend")}</h3><p>${t("setup.playFriendDesc", "Invite a friend or share a private game link.")}</p></button>
       </div></div>
       <div><div class="eyebrow">${t("setup.step2Comm", "2 · Communication")}</div><div class="section-head"><div><h2>${t("setup.howConnect", "How do you want to connect?")}</h2><p class="muted">${t("setup.howConnectDesc", "Choose before the match. Call settings stay in your control.")}</p></div></div><div class="choice-grid">
-        <button class="choice-card ${state.setup.mode === "chat" ? "selected" : ""}" data-setup-mode="chat"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("message",23)}</span><h3>${t("setup.chatOnly", "Chat only")}</h3><p>${t("setup.chatOnlyDesc", "Play with text chat. No audio and no video.")}</p></button>
+        <button class="choice-card ${state.setup.mode === "chat" ? "selected" : ""}" data-setup-mode="chat"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("message",23)}</span><h3>${t("setup.chatOnly", t("game.chatOnly","Chat only"))}</h3><p>${t("setup.chatOnlyDesc", "Play with text chat. No audio and no video.")}</p></button>
         <button class="choice-card ${state.setup.mode === "call" ? "selected" : ""}" data-setup-mode="call"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("phone",23)}</span><h3>${t("setup.callMode", "Call mode")}</h3><p>${t("setup.callModeDesc", "Voice is included. Camera and mic can be toggled anytime.")}</p></button>
       </div></div>
       <div><div class="eyebrow">${t("setup.step3Time", "3 · Time control")}</div><div class="section-head"><div><h2>${t("setup.choosePace", "Choose your pace")}</h2><p class="muted">${t("setup.choosePaceDesc", "Each player gets the selected amount of time.")}</p></div></div><div class="time-grid">
@@ -1161,7 +1161,7 @@ function visibleClock(color) {
   return Math.max(0, (state.clockSync.turnDeadlineAt - serverNow) / 1000);
 }
 
-function opponent() { return state.opponent || { username: "Opponent", avatar: null, rating: "—" }; }
+function opponent() { return state.opponent || { username: t("game.opponent","Opponent"), avatar: null, rating: "—" }; }
 
 function playerRow(color, isOpponent = false) {
   const data = isOpponent ? opponent() : state.user;
@@ -1170,14 +1170,14 @@ function playerRow(color, isOpponent = false) {
   const caps = capturedPieces(game.history)[color];
   return `<div class="card player-card" data-player-color="${color}">
     ${isOpponent && state.setup.type !== "practice" ? profileAvatar(data.username, "dark", data.avatar) : avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
-    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">You</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? t("game.white","White") : t("game.black","Black")}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
     <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${state.setup.type === "practice" && state.practice.noTimer ? "∞" : formatClock(visibleClock(color))}</time>
   </div>`;
 }
 
 function boardDrawingButtonsHTML() {
   const count = state.boardDrawings.length;
-  return `<button class="btn ${state.boardDrawMode ? "btn-primary" : "btn-light"} btn-sm draw-mode-toggle desktop-drawing-control" data-action="toggle-draw-mode" aria-pressed="${state.boardDrawMode}" title="Draw arrows and circles">${icon("edit",14)} Draw</button><button class="btn btn-light btn-sm clear-drawings desktop-drawing-control" data-action="clear-drawings" ${count ? "" : "hidden"}>Clear drawings${count ? ` (${count})` : ""}</button>`;
+  return `<button class="btn ${state.boardDrawMode ? "btn-primary" : "btn-light"} btn-sm draw-mode-toggle desktop-drawing-control" data-action="toggle-draw-mode" aria-pressed="${state.boardDrawMode}" title=t("game.drawArrowsTitle","Draw arrows and circles")>${icon("edit",14)} Draw</button><button class="btn btn-light btn-sm clear-drawings desktop-drawing-control" data-action="clear-drawings" ${count ? "" : "hidden"}>Clear drawings${count ? ` (${count})` : ""}</button>`;
 }
 
 function boardHTML(board, {
@@ -1361,8 +1361,8 @@ function cancelBoardDrawing(event) {
 function promotionSelectorHTML() {
   if (!state.promotion) return "";
   const color = state.promotion.color;
-  const choices = [["q","Queen"],["r","Rook"],["b","Bishop"],["n","Knight"]];
-  return `<div class="promotion-backdrop" role="dialog" aria-modal="true" aria-labelledby="promotion-title"><section class="promotion-menu"><div><span class="eyebrow">Pawn promotion</span><h3 id="promotion-title">${state.moveSubmitting ? "Confirming promotion…" : "Choose your new piece"}</h3><p>The move is paused until a valid choice is confirmed.</p></div><div class="promotion-choices">${choices.map(([piece,label]) => `<button data-promotion-piece="${piece}" aria-label="Promote to ${label}" ${state.moveSubmitting ? "disabled" : ""}><span class="piece ${color === "w" ? "white" : "black"}">${pieceSymbols[`${color}${piece}`]}</span><small>${label}</small></button>`).join("")}</div></section></div>`;
+  const choices = [["q",t("game.queen","Queen")],["r",t("game.rook","Rook")],["b",t("game.bishop","Bishop")],["n",t("game.knight","Knight")]];
+  return `<div class="promotion-backdrop" role="dialog" aria-modal="true" aria-labelledby="promotion-title"><section class="promotion-menu"><div><span class="eyebrow">Pawn promotion</span><h3 id="promotion-title">${state.moveSubmitting ? t("game.confirmingPromotion","Confirming promotion…") : t("game.chooseNewPiece","Choose your new piece")}</h3><p>The move is paused until a valid choice is confirmed.</p></div><div class="promotion-choices">${choices.map(([piece,label]) => `<button data-promotion-piece="${piece}" aria-label="Promote to ${label}" ${state.moveSubmitting ? "disabled" : ""}><span class="piece ${color === "w" ? "white" : "black"}">${pieceSymbols[`${color}${piece}`]}</span><small>${label}</small></button>`).join("")}</div></section></div>`;
 }
 
 function moveHistoryHTML() {
@@ -1376,7 +1376,7 @@ function moveHistoryHTML() {
 
 function chatHTML() {
   return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message-row ${message.mine ? "mine" : ""}">${message.mine ? avatar(state.user.username, "chat-avatar", state.user.avatar) : profileAvatar(opponent().username, "chat-avatar", opponent().avatar)}<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div></div>`).join("")}</div>
-  <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder="Write a respectful message…" aria-label="Chat message"><button class="btn btn-primary" aria-label="Send">${icon("send",16)}</button></form>`;
+  <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder=t("game.chatPlaceholder","Write a respectful message…") aria-label=t("game.chatMessageAria","Chat message")><button class="btn btn-primary" aria-label="Send">${icon("send",16)}</button></form>`;
 }
 
 function cameraControlLabel() {
@@ -1460,7 +1460,7 @@ function connectionIndicatorHTML() {
 }
 
 function gamePanelHTML() {
-  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} ${t("game.moves")}</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} Coach hints are enabled. Review highlights appear after the game.</div>` : ""}</div></section>`;
+  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} ${t("game.moves")}</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} t("game.coachHintsNote","Coach hints are enabled. Review highlights appear after the game.")</div>` : ""}</div></section>`;
   const commLabel = state.setup.mode === "call" ? "Call" : "Chat";
   return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab ${state.gamePanel === "moves" ? "active" : ""}" data-game-panel="moves">${icon("clock",14)} ${t("game.moves")}</button><button class="panel-tab ${state.gamePanel === "comm" ? "active" : ""}" data-game-panel="comm">${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${commLabel}</button></div>
     ${state.gamePanel === "moves" ? `<div class="panel-body">${moveHistoryHTML()}</div>` : (state.setup.mode === "call" ? callHTML() : chatHTML())}
@@ -1469,17 +1469,17 @@ function gamePanelHTML() {
 
 function gameStatusText() {
   if (!state.game) return "";
-  if (state.game.status !== "active") return "Game complete";
+  if (state.game.status !== "active") return t("game.complete","Game complete");
   const check = isInCheck(state.game.board, state.game.turn);
-  if (check) return `${state.game.turn === state.playerColor ? "Your king" : "Opponent's king"} is in check`;
+  if (check) return `${state.game.turn === state.playerColor ? t("game.yourKing","Your king") : t("game.opponentsKing","Opponent's king")} is in check`;
   if (state.premoves.length) return `${state.premoves.length} premove${state.premoves.length === 1 ? "" : "s"} queued`;
   return state.game.turn === state.playerColor ? t("game.yourTurn", "Your turn — take your time") : `${opponent().username} · ${t("game.opponentThinking", "Opponent is thinking…")}`;
 }
 
 function turnBannerContentHTML() {
   if (state.setup.type === "practice") return `<span><strong>${state.practice.thinking ? `${escapeHTML(opponent().username)} is thinking…` : gameStatusText()}</strong></span><span class="game-live-states"><span class="connection-quality good"><span></span>Practice</span>${icon("sparkles",14)} ${escapeHTML(state.practice.bot?.level || "Bot")}</span>`;
-  const callLabel = { connecting: "Connecting…", connected: "Connected", reconnecting: "Reconnecting…", unavailable: "Call unavailable", idle: "Call unavailable" }[state.call.status];
-  return `<span><strong>${gameStatusText()}</strong></span><span class="game-live-states">${connectionIndicatorHTML()}${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${state.setup.mode === "call" ? callLabel : "Chat only"}</span>`;
+  const callLabel = { connecting: t("call.connecting","Connecting…"), connected: t("call.connected","Connected"), reconnecting: t("call.reconnecting","Reconnecting…"), unavailable: t("call.unavailable","Call unavailable"), idle: t("call.unavailable","Call unavailable") }[state.call.status];
+  return `<span><strong>${gameStatusText()}</strong></span><span class="game-live-states">${connectionIndicatorHTML()}${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${state.setup.mode === "call" ? callLabel : t("game.chatOnly","Chat only")}</span>`;
 }
 
 function gameView() {
@@ -1488,12 +1488,12 @@ function gameView() {
   return shell(`<div class="game-layout">
     <aside class="game-info">
       ${playerRow(otherColor, true)}
-      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">Match</strong><span class="badge">${state.setup.type === "online" ? "Rated" : state.setup.type === "practice" ? "Practice" : "Private"}</span></div><div class="summary-line"><span>Mode</span><strong>${state.setup.type === "practice" ? `${escapeHTML(state.practice.bot?.level || "Bot")} training` : state.setup.mode === "call" ? "Voice + optional video" : "Text chat"}</strong></div><div class="summary-line"><span>Color</span><strong>You play ${state.playerColor === "w" ? "White" : "Black"}</strong></div>${state.setup.type === "practice" ? `<div class="summary-line"><span>Rating impact</span><strong>None</strong></div>` : `<button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} Safety tools</button>`}</div>
+      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">${t("game.match","Match")}</strong><span class="badge">${state.setup.type === "online" ? t("game.rated","Rated") : state.setup.type === "practice" ? t("nav.practice","Practice") : t("game.private","Private")}</span></div><div class="summary-line"><span>${t("game.mode","Mode")}</span><strong>${state.setup.type === "practice" ? `${escapeHTML(state.practice.bot?.level || "Bot")} ${t("game.training"," training")}` : state.setup.mode === "call" ? t("game.voiceVideo","Voice + optional video") : t("game.textChat","Text chat")}</strong></div><div class="summary-line"><span>${t("game.color","Color")}</span><strong>${t("game.you",t("game.you","You"))} ${state.playerColor === "w" ? t("game.white","White") : t("game.black","Black")}</strong></div>${state.setup.type === "practice" ? `<div class="summary-line"><span>${t("game.ratingImpact","Rating impact")}</span><strong>${t("game.none","None")}</strong></div>` : `<button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} ${t("game.safetyTools","Safety tools")}</button>`}</div>
       <div class="game-status">${gameStatusText()}</div>
       ${playerRow(state.playerColor, false)}
     </aside>
     ${mobileCallStageHTML()}
-    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>Undo</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? "Draw offered" : `½ ${t("game.offerDraw")}`}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">Clear premoves (${state.premoves.length})</button>` : ""}${boardDrawingButtonsHTML()}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} ${t("game.resign")}</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="Flip board">${icon("rotate",15)}</button></div></section>
+    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>${t("game.undo","Undo")}</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? t("game.drawOffered","Draw offered") : `½ ${t("game.offerDraw")}`}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">Clear premoves (${state.premoves.length})</button>` : ""}${boardDrawingButtonsHTML()}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} ${t("game.resign")}</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="${t("game.flipBoard","Flip board")}">${icon("rotate",15)}</button></div></section>
     ${gamePanelHTML()}${state.setup.type !== "practice" && state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay playsinline webkit-playsinline></audio>' : ""}
   </div>`);
 }
@@ -1534,7 +1534,7 @@ function renderGameLiveUpdate() {
   const draw = document.querySelector('[data-action="offer-draw"]');
   if (draw) {
     draw.disabled = state.drawOfferPending;
-    draw.textContent = state.drawOfferPending ? "Draw offered" : `½ ${t("game.offerDraw")}`;
+    draw.textContent = state.drawOfferPending ? t("game.drawOffered","Draw offered") : `½ ${t("game.offerDraw")}`;
   }
   syncBoardDrawingControls();
   syncCallMediaElements();
@@ -1578,14 +1578,14 @@ function classificationMeta(label) {
     "Brilliant": ["✦", "#8b5bd6"], "Brilliant Move": ["✦", "#8b5bd6"],
     "Great Move": ["▲", "#0c9f88"], "Best Move": ["★", "#079864"],
     "Excellent": ["✓+", "#18a9a0"], "Excellent Move": ["✓+", "#18a9a0"],
-    "Good": ["✓", "#5f9740"], "Good Move": ["✓", "#5f9740"], "Book": ["B", "#6175b5"],
+    t("game.connectionGood","Good"): ["✓", "#5f9740"], "Good Move": ["✓", "#5f9740"], "Book": ["B", "#6175b5"],
     "Inaccuracy": ["?!", "#d8a021"], "Mistake": ["!", "#e1782c"], "Blunder": ["×", "#d94743"],
     "Missed Win": ["◇", "#bd741f"]
   };
   return map[label] || ["✓", "#5f9740"];
 }
 
-function classificationSlug(label = "Good") {
+function classificationSlug(label = t("game.connectionGood","Good")) {
   return label.toLowerCase().replace(/\s+/g, "-");
 }
 
@@ -1629,7 +1629,7 @@ function legacyReviewView() {
       <section class="card card-pad"><div class="section-head"><div><div class="eyebrow">Performance</div><h2>Game summary</h2></div><span class="badge">1–0</span></div><div class="accuracy-grid"><div class="accuracy-card white"><small>You · White</small><strong>89.4%</strong><div class="accuracy-bar"><span style="width:89.4%"></span></div></div><div class="accuracy-card"><small>${escapeHTML(opponent().username)} · Black</small><strong>81.7%</strong><div class="accuracy-bar"><span style="width:81.7%"></span></div></div></div><div class="stats-row" style="margin-top:12px"><div class="stat"><small>Blunders</small><strong>1</strong></div><div class="stat"><small>Mistakes</small><strong>2</strong></div><div class="stat"><small>Best move</small><strong style="font-size:16px">Re1</strong></div></div></section>
       <section class="review-callout ${["Brilliant", "Brilliant Move"].includes(record?.classification) ? "brilliant" : ""}" style="border-left-color:${color}"><h3><span class="classification" style="background:${color}">${symbol}</span>${title}</h3><p>${explanation}</p>${["Mistake","Blunder","Inaccuracy"].includes(record?.classification) ? '<button class="btn btn-dark btn-sm" style="margin-top:13px" data-action="try-again">Try a better move</button>' : ""}</section>
       <section class="card card-pad"><div class="section-head"><div><h3>Move by move</h3><p class="muted">Select any move to inspect it</p></div></div><div class="review-list">${reviewMoveList()}</div></section>
-      <div class="row"><button class="btn btn-primary grow" data-action="${state.setup.type === "practice" ? "practice-rematch" : "rematch"}">${icon("rotate",16)} ${state.setup.type === "practice" ? "Rematch Bot" : "Rematch"}</button><button class="btn btn-light grow" data-view="${state.setup.type === "practice" ? "practice" : "home"}">${state.setup.type === "practice" ? "Back to Practice" : "Back home"}</button></div>
+      <div class="row"><button class="btn btn-primary grow" data-action="${state.setup.type === "practice" ? "practice-rematch" : "rematch"}">${icon("rotate",16)} ${state.setup.type === "practice" ? t("practice.rematchBot","Rematch Bot") : t("game.rematch","Rematch")}</button><button class="btn btn-light grow" data-view="${state.setup.type === "practice" ? "practice" : "home"}">${state.setup.type === "practice" ? t("practice.backToPractice","Back to Practice") : "Back home"}</button></div>
     </aside>
   </div>`);
 }
@@ -1715,7 +1715,7 @@ function reviewAnalytics() {
       const analysis = engineRecords[index];
       return {
         ...move,
-        classification: analysis?.classification || "Good",
+        classification: analysis?.classification || t("game.connectionGood","Good"),
         analysis,
         bestAlternative: analysis?.bestNotation || null,
         suggestion: engineSuggestion(analysis?.bestMove)
@@ -1761,8 +1761,8 @@ function reviewAnalytics() {
     records,
     accuracy: { w: accuracy("w"), b: accuracy("b") },
     counts: {
-      w: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent","Good","Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "w" && move.classification === category).length])),
-      b: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent","Good","Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "b" && move.classification === category).length]))
+      w: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent",t("game.connectionGood","Good"),"Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "w" && move.classification === category).length])),
+      b: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent",t("game.connectionGood","Good"),"Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "b" && move.classification === category).length]))
     },
     averageCentipawnLoss: { w: 0, b: 0 },
     gameRating: { w: safeRating(state.playerColor === "w" ? state.user.rating : opponent().rating), b: safeRating(state.playerColor === "b" ? state.user.rating : opponent().rating) },
@@ -1881,7 +1881,7 @@ function analysisProgressView(board, index) {
 }
 
 function reviewSummaryTable(analysis) {
-  const categories = ["Brilliant", "Great Move", "Best Move", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Blunder", "Missed Win"];
+  const categories = ["Brilliant", "Great Move", "Best Move", "Excellent", t("game.connectionGood","Good"), "Book", "Inaccuracy", "Mistake", "Blunder", "Missed Win"];
   return `<section class="card card-pad classification-summary"><div class="summary-table-head"><strong>Move quality</strong><span>White</span><span>Black</span></div>${categories.map(category => `<div class="summary-table-row"><span class="summary-quality-name">${qualityMarkerHTML(category)}${category}</span>${["w","b"].map(color => { const count = analysis.counts[color]?.[category] || 0; return `<button data-review-category="${category}" data-review-color="${color}" ${count ? "" : "disabled"}>${count}</button>`; }).join("")}</div>`).join("")}</section>`;
 }
 
@@ -1943,7 +1943,7 @@ function reviewView() {
   return shell(`<div class="review-layout">
     <section class="review-board">
       <div class="review-position-head"><div><span class="eyebrow">Position</span><strong>${trial ? `Try again before ${trial.targetRecord.notation}` : index ? `Move ${index} of ${state.game.history.length}` : "Starting position"}</strong></div><span class="review-board-tools">${boardDrawingButtonsHTML()}<button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} Flip board</button></span></div>
-      ${trial ? `<div class="review-trial-banner"><div><strong>Find a better move as ${trial.targetRecord.color === "w" ? "White" : "Black"}</strong><p>${trial.complete ? trial.feedback : "Select a piece, then choose a legal destination."}</p></div><div class="trial-actions">${trial.complete ? '<button class="btn btn-light btn-sm" data-action="reset-review-trial">Reset</button>' : ""}${trial.targetRecord.suggestion ? '<button class="btn btn-dark btn-sm" data-action="show-review-answer">Show suggestion</button>' : ""}<button class="btn btn-ghost btn-sm" data-action="exit-review-trial">Exit</button></div></div>` : ""}
+      ${trial ? `<div class="review-trial-banner"><div><strong>Find a better move as ${trial.targetRecord.color === "w" ? t("game.white","White") : t("game.black","Black")}</strong><p>${trial.complete ? trial.feedback : "Select a piece, then choose a legal destination."}</p></div><div class="trial-actions">${trial.complete ? '<button class="btn btn-light btn-sm" data-action="reset-review-trial">Reset</button>' : ""}${trial.targetRecord.suggestion ? '<button class="btn btn-dark btn-sm" data-action="show-review-answer">Show suggestion</button>' : ""}<button class="btn btn-ghost btn-sm" data-action="exit-review-trial">Exit</button></div></div>` : ""}
       <div class="eval-wrap"><div class="eval-side"><span>Black</span><div class="eval-bar"><span class="eval-score top">${evaluation.score < 0 ? evaluation.text : ""}</span><div class="eval-white" style="height:${whiteShare}%"></div><span class="eval-score bottom">${evaluation.score >= 0 ? evaluation.text : ""}</span></div><span>White</span></div>${trial ? trialBoard : boardHTML(reviewBoard,{ interactive:false, review:true, orientation:state.boardOrientation, highlightMove:reviewHighlight, reviewMarker })}</div>
       <div class="review-controls"><button class="btn btn-light" data-action="review-start" aria-label="First move" ${index === 0 || trial ? "disabled" : ""}>${icon("skipBack",16)}</button><button class="btn btn-light" data-action="review-prev" aria-label="Previous move" ${index === 0 || trial ? "disabled" : ""}>${icon("chevronLeft",18)}</button><input class="move-slider" aria-label="Move in game" type="range" min="0" max="${state.game.history.length}" value="${index}" id="review-slider" ${trial ? "disabled" : ""}><button class="btn btn-light" data-action="review-next" aria-label="Next move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("chevronRight",18)}</button><button class="btn btn-light" data-action="review-end" aria-label="Last move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("skipForward",16)}</button></div>${reviewTimeline(analysis.records)}
     </section>
@@ -1961,7 +1961,7 @@ function reviewView() {
 }
 
 function signedRatingChange(change) {
-  if (!change) return "No change";
+  if (!change) return t("result.noChange","No change");
   return `${change > 0 ? "+" : "−"}${Math.abs(change)}`;
 }
 
@@ -2001,8 +2001,8 @@ function resultOverlay() {
   const draw = !state.game?.winner;
   const practice = state.setup.type === "practice";
   const winner = won ? state.user : opponent();
-  const reason = state.game?.status === "resigned" ? "by resignation" : state.game?.status === "timeout" ? "on time" : state.game?.status === "checkmate" ? "by checkmate" : state.game?.status === "stalemate" ? "by stalemate" : "by draw";
-  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? t("result.drawn", "Game drawn") : won ? t("result.victory", "Victory!") : t("result.defeat", "Good game")}</h2><p>${draw ? "An even battle." : `${identityLabel(winner.username, winner.role)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${identityLabel(opponent().username, opponent().role)}'s profile</button>`}</div><div class="result-body stack">
+  const reason = state.game?.status === "resigned" ? t("result.byResignation","by resignation") : state.game?.status === "timeout" ? t("result.onTime","on time") : state.game?.status === "checkmate" ? t("result.byCheckmate","by checkmate") : state.game?.status === "stalemate" ? t("result.byStalemate","by stalemate") : t("result.byDraw","by draw");
+  return `<div class="result-overlay"><section class="result-card"><div class="result-head"><div class="trophy">${icon(draw ? "shield" : "trophy",34)}</div><div class="result-avatars">${avatar(state.user.username, "lg")}${practice ? avatar(opponent().username, "lg dark", opponent().avatar) : profileAvatar(opponent().username, "lg dark", opponent().avatar)}</div><h2>${draw ? t("result.drawn", "Game drawn") : won ? t("result.victory", "Victory!") : t("result.defeat", "Good game")}</h2><p>${draw ? t("result.evenBattle","An even battle.") : `${identityLabel(winner.username, winner.role)} wins ${reason}.`}</p>${practice ? "" : `<button class="result-profile-link" data-profile="${escapeHTML(opponent().username)}">View ${identityLabel(opponent().username, opponent().role)}'s profile</button>`}</div><div class="result-body stack">
     ${practice ? `<div class="rating-change"><div><small class="muted">Practice game</small><strong>${escapeHTML(state.practice.bot?.name || "Bot")}</strong></div><span class="badge">No rating change</span></div>` : state.setup.rated === false ? `<div class="rating-change"><div><small class="muted">Casual game</small><strong>No rating impact</strong></div><span class="badge">±0</span></div>` : ratedResultHTML()}
     <div class="stats-row"><div class="stat"><small>Moves</small><strong>${state.game.history.length}</strong></div><div class="stat"><small>Engine review</small><strong style="font-size:16px">Ready</strong></div><div class="stat"><small>Time left</small><strong style="font-size:16px">${formatClock(state.game.clocks[state.playerColor])}</strong></div></div>
     ${practice ? `<div class="row"><button class="btn btn-primary grow" data-action="practice-rematch">${icon("rotate",16)} Rematch Bot</button><button class="btn btn-dark grow review-game-cta" data-action="open-review">${icon("barChart",16)} ${t("game.review")}</button></div><div class="row"><button class="btn btn-light grow" data-view="practice">Change Bot</button><button class="btn btn-ghost grow" data-view="practice">Back to Practice</button></div>` : `${onlineResultActionsHTML()}<button class="btn btn-ghost wide btn-sm" data-view="home">Back to home</button>`}
@@ -2430,7 +2430,7 @@ function updateConnectionIndicator() {
   const indicator = document.querySelector(".connection-quality");
   if (!indicator) return;
   const unstable = state.realtime.status === "connected" && Number.isFinite(state.realtime.latency) && state.realtime.latency > 500;
-  const label = state.realtime.status === "connected" ? (unstable ? "Unstable" : "Good") : "Reconnecting";
+  const label = state.realtime.status === "connected" ? (unstable ? t("game.connectionUnstable","Unstable") : t("game.connectionGood","Good")) : "Reconnecting";
   indicator.className = `connection-quality ${state.realtime.status === "connected" ? (unstable ? "unstable" : "good") : "reconnecting"}`;
   indicator.title = `Game connection: ${label}`;
   indicator.lastChild.textContent = label;
@@ -3096,7 +3096,7 @@ function restartCall(status = "reconnecting") {
         sendRealtime({ type: "call-ready", camera: state.call.camera });
       } catch {
         state.call.status = "unavailable";
-        state.call.error = "Call unavailable";
+        state.call.error = t("call.unavailable","Call unavailable");
         render();
       }
     }
