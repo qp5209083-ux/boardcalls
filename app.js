@@ -94,6 +94,7 @@ const state = {
   },
   realtime: { status: "offline", latency: null },
   networkOnline: window.__BOARDCALL_NATIVE_NETWORK__?.connected ?? navigator.onLine,
+  offlineOnly: false,
   clockSync: null,
   reviewIndex: 0,
   reviewTrial: null,
@@ -111,7 +112,7 @@ const state = {
   matchmakingStep: 0,
   practice: {
     bot: null, setup: { time: "none", custom: 15, color: "random", showLegal: true, allowUndo: true, coachHints: false },
-    thinking: false, savedId: null, noTimer: true
+    thinking: false, savedId: null, noTimer: true, localOnly: false
   },
   settingsTab: "Account",
   usernameDraft: "",
@@ -156,6 +157,19 @@ const state = {
 };
 
 let recoveryCooldownTimer = null;
+const SESSION_TOKEN_KEY = "boardcall:native-session-token";
+
+function persistSessionToken(token) {
+  if (!nativeConfig.isNative || !token) return;
+  try { localStorage.setItem(SESSION_TOKEN_KEY, token); } catch {}
+}
+function readSessionToken() {
+  if (!nativeConfig.isNative) return "";
+  try { return localStorage.getItem(SESSION_TOKEN_KEY) || ""; } catch { return ""; }
+}
+function clearSessionToken() {
+  try { localStorage.removeItem(SESSION_TOKEN_KEY); } catch {}
+}
 
 const realtimeRuntime = {
   socket: null,
@@ -170,7 +184,7 @@ const realtimeRuntime = {
 
 const socialRuntime = { socket: null, reconnectTimer: null, generation: 0, heartbeatTimer: null };
 let onlineCountTimer = null;
-const practiceRuntime = { worker: null, requestId: 0, pending: null };
+const practiceRuntime = { worker: null, engine: null, modulePromise: null, requestId: 0, pending: null };
 
 const callRuntime = {
   peer: null,
@@ -446,11 +460,14 @@ async function apiRequest(path, { method = "GET", body, timeoutMs = 20_000 } = {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response;
+  const headers = body === undefined ? {} : { "Content-Type": "application/json" };
+  const storedToken = nativeConfig.isNative ? readSessionToken() : "";
+  if (storedToken) headers["X-BoardCalls-Token"] = storedToken;
   try {
     response = await fetch(apiOrigin ? new URL(path, `${apiOrigin}/`).href : path, {
       method,
       credentials: apiOrigin ? "include" : "same-origin",
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers: Object.keys(headers).length ? headers : undefined,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal
     });
@@ -591,10 +608,38 @@ async function refreshGameHistory({ rerender = true } = {}) {
 }
 
 async function refreshPracticeHistory({ rerender = true } = {}) {
-  if (!state.user.id) { state.practiceHistory = []; return; }
-  try { state.practiceHistory = (await apiRequest("/api/practice-games?limit=20")).games || []; }
-  catch (error) { if (error.code === "AUTH_REQUIRED") state.practiceHistory = []; }
+  const localGames = nativeConfig.isNative ? readLocalPracticeGames() : [];
+  if (!state.user.id || state.offlineOnly || state.networkOnline === false) {
+    state.practiceHistory = localGames;
+    if (rerender && ["practice", "profile"].includes(state.view)) render();
+    return;
+  }
+  try {
+    const remoteGames = (await apiRequest("/api/practice-games?limit=20")).games || [];
+    state.practiceHistory = [...localGames, ...remoteGames.filter(remote => !localGames.some(local => local.id === remote.id))]
+      .sort((a, b) => Number(b.completedAt) - Number(a.completedAt)).slice(0, 20);
+  } catch (error) {
+    state.practiceHistory = localGames;
+    if (error.code !== "AUTH_REQUIRED") console.warn("Practice history refresh failed.", { code: error.code || "PRACTICE_HISTORY_FAILED" });
+  }
   if (rerender && ["practice", "profile"].includes(state.view)) render();
+}
+
+const LOCAL_PRACTICE_HISTORY_KEY = "boardcall:offline-practice-games-v1";
+
+function readLocalPracticeGames() {
+  try {
+    const games = JSON.parse(localStorage.getItem(LOCAL_PRACTICE_HISTORY_KEY) || "[]");
+    return Array.isArray(games) ? games.filter(game => game?.id && Array.isArray(game.moves)).slice(0, 50) : [];
+  } catch { return []; }
+}
+
+function saveLocalPracticeRecord(record) {
+  const games = readLocalPracticeGames().filter(game => game.id !== record.id);
+  games.unshift(record);
+  try { localStorage.setItem(LOCAL_PRACTICE_HISTORY_KEY, JSON.stringify(games.slice(0, 50))); }
+  catch { throw new Error("Offline Practice history could not be saved on this device."); }
+  state.practiceHistory = games.slice(0, 20);
 }
 
 async function refreshAccountData({ rerender = true } = {}) {
@@ -712,6 +757,12 @@ function setView(view) {
       practiceRuntime.pending = null;
       state.practice.thinking = false;
     }
+    if (state.setup.type === "practice" && practiceRuntime.engine) {
+      practiceRuntime.engine.terminate();
+      practiceRuntime.engine = null;
+      practiceRuntime.modulePromise = null;
+      state.practice.thinking = false;
+    }
   }
   state.view = view;
   state.modal = null;
@@ -750,7 +801,8 @@ function authLanguageSelectorHTML() {
 
 function loadErrorView() {
   const offline = state.networkOnline === false;
-  return `<main class="load-error-page"><section class="load-error-card stack">${brandLogo(false, true)}<span class="load-error-icon">${icon(offline ? "wifiOff" : "clock",26)}</span><div><h1>${offline ? "You’re offline. Check your internet connection." : "BoardCalls is temporarily unavailable. Try again."}</h1><p>${offline ? "Reconnect to continue. Your account and game data remain safely stored." : "The service may be restarting. Your account and game data remain safely stored."}</p></div><button class="btn btn-primary" data-action="retry-app">Retry</button></section></main>`;
+  const offlinePractice = nativeConfig.isNative ? `<button class="btn btn-primary" data-action="offline-practice">Play Offline vs Bot</button>` : "";
+  return `<main class="load-error-page"><section class="load-error-card stack">${brandLogo(false, true)}<span class="load-error-icon">${icon(offline ? "wifiOff" : "clock",26)}</span><div><h1>${offline ? "You’re offline." : "BoardCalls is temporarily unavailable."}</h1><p>${nativeConfig.isNative ? "Online features need a connection. Practice against installed bots remains available." : offline ? "Reconnect to continue. Your account and game data remain safely stored." : "The service may be restarting. Your account and game data remain safely stored."}</p></div>${offlinePractice}<button class="btn btn-light" data-action="retry-app">Retry online</button></section></main>`;
 }
 
 function welcomeView() {
@@ -2000,7 +2052,8 @@ const practiceBots = [
 
 function practiceView() {
   const history = state.practiceHistory.length ? `<section class="card card-pad practice-history"><div class="section-head"><div><h2>${t("profile.history", "Match history")}</h2><p class="muted">${t("nav.practice", "Practice")}</p></div></div>${state.practiceHistory.slice(0,6).map(game => `<div class="match-row"><span class="avatar">${escapeHTML(practiceBots.find(bot => bot.id === game.bot?.id)?.piece || "♟")}</span><div class="grow"><strong>${escapeHTML(game.bot?.name || "BoardCalls Bot")}</strong><div class="muted" style="font-size:11px">${t("practice.unlimited", "Unlimited time")} · ${game.moveCount} ${t("game.moves", "moves")} · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? t("result.victory", "Won") : game.result === "loss" ? t("result.defeat", "Lost") : t("result.drawn", "Draw")}</span><button class="btn btn-ghost btn-icon" data-action="review-practice" data-game-id="${game.id}" aria-label="${t("game.review", "Review Game")}">${icon("barChart",17)}</button></div>`).join("")}</section>` : "";
-  return shell(`<section class="practice-hero"><div><div class="eyebrow">BoardCalls ${t("nav.practice", "Practice")}</div><h2>${t("nav.practice", "Practice")}</h2><p>${t("home.heroBody", "Train against a chess engine and review every move.")}</p></div><div class="practice-shield">${icon("shield",34)}<strong>${t("nav.practice", "Practice")}</strong><span>${t("practice.unlimited", "Unlimited time")}</span></div></section><section class="practice-grid">${practiceBots.map(bot => `<article class="card practice-bot-card"><div class="practice-bot-art"><span>${bot.piece}</span><div><small>${t("nav.practice", "Practice")}</small><strong>${escapeHTML(bot.name)}</strong></div></div><div class="card-pad"><div class="row between"><span class="badge">${t("profile.rating", "Rating")} ${escapeHTML(bot.elo)}</span><span class="engine-dot" title="BoardCalls"></span></div><p>${t("home.readyNext", "Ready for your next move?")}</p><button class="btn btn-primary wide" data-action="choose-practice-bot" data-bot-id="${bot.id}">${t("nav.practice", "Practice")}</button></div></article>`).join("")}</section>${history}`);
+  const availability = nativeConfig.isNative ? `<span class="offline-practice-note">${icon("shield",14)} Available offline · No login required</span>` : "";
+  return shell(`<section class="practice-hero"><div><div class="eyebrow">BoardCalls ${t("nav.practice", "Practice")}</div><h2>${t("nav.practice", "Practice")}</h2><p>${t("home.heroBody", "Train against a chess engine and review every move.")}</p>${availability}</div><div class="practice-shield">${icon("shield",34)}<strong>${t("nav.practice", "Practice")}</strong><span>${t("practice.unlimited", "Unlimited time")}</span></div></section><section class="practice-grid">${practiceBots.map(bot => `<article class="card practice-bot-card"><div class="practice-bot-art"><span>${bot.piece}</span><div><small>${escapeHTML(bot.level)}</small><strong>${escapeHTML(bot.name)}</strong></div></div><div class="card-pad"><div class="row between"><span class="badge">${t("profile.rating", "Rating")} ${escapeHTML(bot.elo)}</span><span class="engine-dot" title="Local Stockfish"></span></div><p>${escapeHTML(bot.desc)}</p><button class="btn btn-primary wide" data-action="choose-practice-bot" data-bot-id="${bot.id}">${t("nav.practice", "Practice")}</button></div></article>`).join("")}</section>${history}`);
 }
 
 function gameWhen(value) {
@@ -3549,6 +3602,20 @@ function ensurePracticeWorker() {
 }
 
 function requestPracticeMove() {
+  if (nativeConfig.localPracticeEngine) {
+    return (async () => {
+      practiceRuntime.modulePromise ||= import("./offline-practice-engine.js");
+      const module = await practiceRuntime.modulePromise;
+      practiceRuntime.engine ||= module.createOfflinePracticeEngine({ workerUrl: nativeConfig.localPracticeEngine });
+      const result = await practiceRuntime.engine.move(structuredClone(state.game), state.practice.bot?.id || "club");
+      const coordinate = String(result.move || "");
+      if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(coordinate)) throw new Error("The offline bot engine returned an invalid move.");
+      return {
+        ...result,
+        move: { from: fromAlgebraic(coordinate.slice(0, 2)), to: fromAlgebraic(coordinate.slice(2, 4)), promotion: coordinate[4] || null }
+      };
+    })();
+  }
   const id = ++practiceRuntime.requestId;
   return new Promise((resolve, reject) => {
     practiceRuntime.pending = { id, resolve, reject };
@@ -3595,6 +3662,7 @@ function startPracticeGame() {
   state.practice.noTimer = noTimer;
   state.practice.thinking = false;
   state.practice.savedId = null;
+  state.practice.localOnly = Boolean(nativeConfig.isNative && (state.offlineOnly || state.networkOnline === false || !state.user.id));
   state.gameId = globalThis.crypto?.randomUUID?.() || `practice-${Date.now()}`;
   state.selected = null; state.legal = []; state.promotion = null; clearPremove(); clearBoardDrawings({ disableMode: true, refresh: false });
   state.messages = [];
@@ -3616,11 +3684,36 @@ async function savePracticeGame() {
     moves: state.game.history.map(move => ({ from: move.from, to: move.to, promotion: move.promotion || null })),
     clocks: state.game.clocks
   };
+  const localRecord = {
+    ...payload,
+    id: state.gameId,
+    minutes: null,
+    noTimer: true,
+    moveCount: payload.moves.length,
+    completedAt: Date.now(),
+    result: payload.winner == null ? "draw" : payload.winner === payload.playerColor ? "win" : "loss",
+    storage: "local"
+  };
+  if (nativeConfig.isNative && state.practice.localOnly) {
+    try {
+      saveLocalPracticeRecord(localRecord);
+      state.practice.savedId = state.gameId;
+    } catch (error) { toast(error.message); }
+    return;
+  }
   try {
     const result = await apiRequest("/api/practice-games", { method: "POST", body: payload });
     state.practice.savedId = result.game?.id || state.gameId;
     void refreshPracticeHistory({ rerender: false });
-  } catch (error) { toast(error.message || "Practice history could not be saved."); }
+  } catch (error) {
+    if (nativeConfig.isNative) {
+      try {
+        saveLocalPracticeRecord(localRecord);
+        state.practice.savedId = state.gameId;
+        toast("Saved on this device as Offline Practice.");
+      } catch { toast(error.message || "Practice history could not be saved."); }
+    } else toast(error.message || "Practice history could not be saved.");
+  }
 }
 
 function undoPracticeTurn() {
@@ -3910,6 +4003,12 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
     }
     return;
   }
+  if (state.setup.type === "practice") {
+    state.moveSubmitting = false;
+    checkGameComplete();
+    if (state.game.status === "active") void playPracticeBotMove();
+    return;
+  }
   let verified = false;
   try {
     verified = await validateMoveOnServer(move, history);
@@ -3929,7 +4028,6 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   }
   state.moveSubmitting = false;
   checkGameComplete();
-  if (state.setup.type === "practice" && state.game.status === "active") void playPracticeBotMove();
 }
 
 async function attemptPremove() {
@@ -4007,7 +4105,8 @@ async function openSavedGame(gameId) {
 
 async function openPracticeReview(gameId) {
   try {
-    const { game: saved } = await apiRequest(`/api/practice-games/${gameId}`);
+    const local = nativeConfig.isNative ? readLocalPracticeGames().find(game => game.id === gameId) : null;
+    const saved = local || (await apiRequest(`/api/practice-games/${gameId}`)).game;
     const replay = createGame(saved.minutes || 60);
     for (const move of saved.moves || []) if (!playMove(replay, move)) throw new Error("This practice game contains an invalid move.");
     replay.status = saved.status; replay.winner = saved.winner; replay.clocks = saved.clocks || replay.clocks;
@@ -4170,6 +4269,12 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "retry-app") { window.location.reload(); return; }
+  if (action === "offline-practice") {
+    state.offlineOnly = true;
+    state.practiceHistory = readLocalPracticeGames();
+    setView("practice");
+    return;
+  }
   if (action === "open-mobile-menu") { state.modal = "mobile-menu"; state.modalData = null; render(); return; }
   if (action === "view-challenge") { state.friendsTab = "friends"; setView("friends"); return; }
   if (action === "mobile-menu-target") {
@@ -4541,6 +4646,7 @@ app.addEventListener("click", async event => {
   if (action === "logout") {
     if (state.matchmaking) { try { await apiRequest("/api/matchmaking", { method: "DELETE" }); } catch {} }
     try { await apiRequest("/api/auth/logout", { method: "POST", body: {} }); } catch {}
+    clearSessionToken();
     stopMatchPolling();
     disconnectSocialRealtime();
     state.game = null;
@@ -4656,6 +4762,7 @@ app.addEventListener("submit", async event => {
     render();
     try {
       const result = await apiRequest("/api/auth/signup", { method: "POST", body: { email, password, gender, language: normalizeLocale(state.user.preferences?.language || initialLanguage) } });
+      persistSessionToken(result.sessionToken || "");
       applyUser(result.user);
       state.usernameDraft = "";
       state.view = "username";
@@ -4677,6 +4784,7 @@ app.addEventListener("submit", async event => {
     render();
     try {
       const result = await apiRequest("/api/auth/login", { method: "POST", body: { email, password, remember } });
+      persistSessionToken(result.sessionToken || "");
       applyUser(result.user);
       if (signedOutLanguage && signedOutLanguage !== state.user.preferences.language) {
         try {
@@ -5022,6 +5130,8 @@ window.addEventListener("pagehide", () => {
   cleanupCall({ notify: true, rerender: false });
   disconnectRealtime({ reconnect: false });
   disconnectSocialRealtime();
+  practiceRuntime.engine?.terminate();
+  practiceRuntime.engine = null;
 });
 
 document.addEventListener("visibilitychange", () => {
@@ -5125,6 +5235,21 @@ async function initializeApp() {
   const initialAppView = appRoutes[window.location.pathname];
   const initialProfileUsername = profileUsernameFromPath();
   if (window.location.pathname === "/classes") window.history.replaceState({ view: "practice" }, "", "/practice");
+  if (nativeConfig.isNative && window.__BOARDCALL_NATIVE_NETWORK_READY__) {
+    const network = await Promise.race([
+      window.__BOARDCALL_NATIVE_NETWORK_READY__,
+      new Promise(resolve => setTimeout(() => resolve(null), 700))
+    ]);
+    if (network?.connected === false) {
+      state.networkOnline = false;
+      state.offlineOnly = true;
+      state.practiceHistory = readLocalPracticeGames();
+      state.view = initialPublicView || "practice";
+      render();
+      console.info("BoardCalls Android started in offline Practice mode.");
+      return;
+    }
+  }
   let result;
   const sessionStartedAt = Date.now();
   try {
@@ -5132,10 +5257,18 @@ async function initializeApp() {
     console.info("BoardCalls performance.", { event: "initial-session", durationMs: Date.now() - sessionStartedAt });
   } catch (error) {
     console.warn("BoardCalls initialization failed.", { code: error?.code || "INITIAL_SESSION_FAILED", durationMs: Date.now() - sessionStartedAt });
+    if (nativeConfig.isNative) {
+      state.offlineOnly = true;
+      state.practiceHistory = readLocalPracticeGames();
+      state.view = initialPublicView || "practice";
+      render();
+      return;
+    }
     state.view = "loadError";
     render();
     return;
   }
+  state.offlineOnly = false;
   if (typeof result.config?.privacyContactEmail === "string" && result.config.privacyContactEmail) {
     state.privacyContactEmail = result.config.privacyContactEmail;
   }

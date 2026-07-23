@@ -344,13 +344,13 @@ export async function createBoardCallServer(options = {}) {
           throw new AccountError(403, "Cross-origin request blocked.", "ORIGIN_BLOCKED");
         }
         res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS");
-        res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+        res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-BoardCalls-Token");
         res.setHeader("Access-Control-Max-Age", "600");
         res.writeHead(204);
         return res.end();
       }
       const cookies = parseCookies(req.headers.cookie);
-      const rawToken = cookies.bc_session || "";
+      const rawToken = cookies.bc_session || String(req.headers["x-boardcalls-token"] || "").trim() || "";
       const secureCookie = secureRequest;
       const requestAddress = clientAddress(req, proxyTrust);
       const takeRateLimit = (scope, maximum, windowMs, subject = requestAddress) => rateLimiter.take(scope, subject, maximum, windowMs);
@@ -420,14 +420,16 @@ export async function createBoardCallServer(options = {}) {
         requireAccountStorage("signup");
         await takeRateLimit("auth:signup", 8, 15 * 60 * 1000);
         const result = await accounts.signup(await readJSON(req));
-        return sendJSON(res, 201, { user: await moderation.sessionState(result.user) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+        const nativeSession = nativeAppOrigins.has(requestOrigin);
+        return sendJSON(res, 201, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/login") {
         requireAccountStorage("login");
         await takeRateLimit("auth:login", 12, 15 * 60 * 1000);
         const result = await accounts.login(await readJSON(req));
-        return sendJSON(res, 200, { user: await moderation.sessionState(result.user) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+        const nativeSession = nativeAppOrigins.has(requestOrigin);
+        return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
 
       if (req.method === "GET" && url.pathname === "/api/auth/session") {
