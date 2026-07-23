@@ -78,10 +78,10 @@ function quickGame(levelW, levelB, maxMoves = 80) {
 console.log("=== BoardCalls Offline Bot Calibration Report ===\n");
 
 console.log("--- 1. Configuration Summary ---");
-console.log("  Level     Target  EngineElo  Skill  MultiPV   Nodes    LossCp  Spread  Blunder%");
+console.log("  Level     Target  EngineElo  Skill  MultiPV   Nodes    LossCp  Spread  Blunder%  BookDepth");
 for (const id of ["rookie", "casual", "club", "sharp", "master", "engine"]) {
   const c = BOT_LEVEL_CONFIG[id];
-  console.log(`  ${id.padEnd(10)}${String(c.targetElo).padStart(5)}  ${String(c.engineElo).padStart(9)}  ${String(c.skillLevel).padStart(5)}  ${String(c.multiPv).padStart(6)}  ${String(c.nodes).padStart(7)}  ${String(c.targetLossCp).padStart(7)}  ${String(c.spreadCp).padStart(6)}  ${(c.blunderChance * 100).toFixed(1).padStart(7)}%`);
+  console.log(`  ${id.padEnd(10)}${String(c.targetElo).padStart(5)}  ${String(c.engineElo).padStart(9)}  ${String(c.skillLevel).padStart(5)}  ${String(c.multiPv).padStart(6)}  ${String(c.nodes).padStart(7)}  ${String(c.targetLossCp).padStart(7)}  ${String(c.spreadCp).padStart(6)}  ${(c.blunderChance * 100).toFixed(1).padStart(7)}%  ${String(c.bookDepth).padStart(9)}`);
 }
 
 console.log("\n--- 2. Error Model Analysis (10000 samples) ---");
@@ -133,12 +133,13 @@ for (const id of ids) {
   console.log(`  ${id.padEnd(8)} W=${String(r.wins).padStart(2)} L=${String(r.losses).padStart(2)} D=${String(r.draws).padStart(2)} (${winRate}% win rate)`);
 }
 
-console.log("\n--- 6. Previous vs Current Config (800 ELO bot) ---");
-console.log("  PREVIOUS casual(800): engineElo=1320, skillLevel=2, multiPv=10, nodes=6000, targetLossCp=210, spreadCp=150, blunder=22%");
-console.log("  CURRENT  casual(800): engineElo=1100, skillLevel=3, multiPv=8,  nodes=25000, targetLossCp=55,  spreadCp=50,  blunder=12%");
-console.log("  Key fix: targetLossCp reduced from 210cp (losing a pawn every move) to 55cp (reasonable inaccuracy)");
-console.log("  Key fix: nodes increased from 6000 to 25000 (engine can actually search positions)");
-console.log("  Key fix: engineElo adjusted so base strength + error model produces correct target");
+console.log("\n--- 6. Previous vs Current Config ---");
+console.log("  PREVIOUS club(1200): engineElo=1400, skillLevel=6, multiPv=6,  nodes=40000, targetLossCp=28,  spreadCp=25,  blunder=5%");
+console.log("  CURRENT  club(1200): engineElo=2000, skillLevel=11, multiPv=7, nodes=42000, targetLossCp=60,  spreadCp=45,  blunder=8%");
+console.log("  Key fix: engineElo raised from 1400 to 2000 so Stockfish produces viable candidates at all levels");
+console.log("  Key fix: error model rebalanced — club now averages 60cp loss (reasonable for 1200 ELO)");
+console.log("  Key fix: added opening book (bookDepth 6-10) for natural opening play at lower levels");
+console.log("  Key fix: practice-worker.js depth increased (2-4) with piece-square tables for positional play");
 
 console.log("\n--- 7. Estimated Effective ELO Ranges ---");
 console.log("  These are approximate ranges based on engineElo minus error model contribution:");

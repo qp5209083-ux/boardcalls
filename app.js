@@ -233,7 +233,10 @@ const drawingRuntime = {
   startY: 0,
   lastX: 0,
   lastY: 0,
-  suppressClickUntil: 0
+  suppressClickUntil: 0,
+  pathMode: false,
+  pathWaypoints: [],
+  pathColor: BOARD_DRAWING_COLOR
 };
 
 const iconPaths = {
@@ -1239,7 +1242,10 @@ function desktopBoardDrawingAvailable(pointerType = "") {
 function renderBoardDrawingLayer(preview = null) {
   const current = document.querySelector(".board-drawing-layer");
   if (!current) return;
-  const replacement = elementFromHTML(boardDrawingOverlayHTML(state.boardDrawings, state.boardOrientation, preview), ".board-drawing-layer");
+  const pathPreview = drawingRuntime.pathMode && drawingRuntime.pathWaypoints.length >= 2
+    ? { waypoints: drawingRuntime.pathWaypoints, color: drawingRuntime.pathColor }
+    : null;
+  const replacement = elementFromHTML(boardDrawingOverlayHTML(state.boardDrawings, state.boardOrientation, preview, pathPreview), ".board-drawing-layer");
   if (replacement) current.replaceWith(replacement);
 }
 
@@ -1269,6 +1275,8 @@ function resetDrawingGesture({ refresh = true } = {}) {
   drawingRuntime.board = null;
   drawingRuntime.active = false;
   drawingRuntime.cancelled = false;
+  drawingRuntime.pathMode = false;
+  drawingRuntime.pathWaypoints = [];
   if (refresh) renderBoardDrawingLayer();
 }
 
@@ -1283,10 +1291,26 @@ function clearBoardDrawings({ disableMode = false, refresh = true } = {}) {
 }
 
 function clearBoardDrawingsOnPrimaryPointer(event) {
-  if (!["game", "review"].includes(state.view) || !state.game || !state.boardDrawings.length) return;
+  if (!["game", "review"].includes(state.view) || !state.game) return;
   if (!desktopBoardDrawingAvailable(event.pointerType)) return;
+  if (drawingRuntime.pathMode && event.button === 0) { finishPathMode(); return; }
+  if (!state.boardDrawings.length) return;
   if (state.boardDrawMode || event.button !== 0 || !event.target.closest(".chess-board")) return;
   clearBoardDrawings();
+}
+
+function finishPathMode() {
+  if (!drawingRuntime.pathMode || drawingRuntime.pathWaypoints.length < 2) { drawingRuntime.pathMode = false; drawingRuntime.pathWaypoints = []; renderBoardDrawingLayer(); return; }
+  const wp = drawingRuntime.pathWaypoints;
+  const from = wp[0];
+  const to = wp[wp.length - 1];
+  const via = wp.slice(1, -1);
+  state.boardDrawings = toggleBoardDrawing(state.boardDrawings, from, to, drawingRuntime.pathColor, via);
+  drawingRuntime.pathMode = false;
+  drawingRuntime.pathWaypoints = [];
+  drawingRuntime.suppressClickUntil = Date.now();
+  renderBoardDrawingLayer();
+  syncBoardDrawingControls();
 }
 
 function activateBoardDrawing() {
@@ -1298,13 +1322,30 @@ function activateBoardDrawing() {
 }
 
 function beginBoardDrawing(event) {
-  if (!["game", "review"].includes(state.view) || !state.game || drawingRuntime.pointerId !== null) return;
+  if (!["game", "review"].includes(state.view) || !state.game) return;
   if (!desktopBoardDrawingAvailable(event.pointerType)) return;
   const from = drawingSquareFromElement(event.target);
   if (!from) return;
   const rightMouse = event.pointerType === "mouse" && event.button === 2;
   const drawModePress = state.boardDrawMode && event.button === 0;
   if (!rightMouse && !drawModePress) return;
+  if (drawingRuntime.pathMode && rightMouse) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    drawingRuntime.suppressClickUntil = Date.now();
+    const lastWp = drawingRuntime.pathWaypoints[drawingRuntime.pathWaypoints.length - 1];
+    if (lastWp && lastWp.row === from.row && lastWp.col === from.col) {
+      if (drawingRuntime.pathWaypoints.length >= 2) finishPathMode();
+      else { drawingRuntime.pathMode = false; drawingRuntime.pathWaypoints = []; renderBoardDrawingLayer(); }
+      return;
+    }
+    if (drawingRuntime.pathWaypoints.some(wp => wp.row === from.row && wp.col === from.col)) return;
+    drawingRuntime.pathWaypoints.push(from);
+    renderBoardDrawingLayer();
+    return;
+  }
+  if (drawingRuntime.pathMode && !rightMouse) { finishPathMode(); return; }
+  if (drawingRuntime.pointerId !== null) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   drawingRuntime.pointerId = event.pointerId;
@@ -2090,7 +2131,7 @@ function profileView() {
     ? `<section class="card card-pad"><div class="section-head"><div><h3>${t("profile.staffTools", "Staff tools")}</h3><p class="muted">${t("profile.reportsSuspensions", "Reports & suspensions")}</p></div><span class="badge">${escapeHTML(state.user.role)}</span></div><button class="btn btn-primary wide" data-view="admin">${icon("shield",15)} ${t("profile.openModeration", "Open moderation panel")}</button></section>`
     : "";
   return shell(`<div class="page-grid"><div class="stack">
-    <section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${profileName(state.user.username, "", state.user.role)}</h2><p>${escapeHTML(state.user.email)} · ${memberSince()}</p><div class="row" style="margin-top:9px"><span class="badge">${state.recentGames.length} ${t("profile.games", "games")}</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} BoardCalls</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} ${t("common.edit", "Edit")}</button></div><div class="profile-stats"><div class="profile-stat"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>${t("profile.wins", "Wins")}</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>${t("profile.losses", "Losses")}</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>${t("profile.games", "Games")}</small><strong>${finished}</strong></div></div></section>
+    <section class="card profile-hero"><div class="profile-user">${avatar(state.user.username,"lg")}<div><h2>${profileName(state.user.username, "", state.user.role)}</h2><p>${memberSince()}</p><div class="row" style="margin-top:9px"><span class="badge">${state.recentGames.length} ${t("profile.games", "games")}</span><span class="badge" style="background:rgba(255,255,255,.12);color:white">${icon("shield",11)} BoardCalls</span></div></div><button class="btn btn-light btn-sm" style="margin-left:auto" data-action="edit-profile">${icon("edit",14)} ${t("common.edit", "Edit")}</button></div><div class="profile-stats"><div class="profile-stat"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating}</strong></div><div class="profile-stat"><small>${t("profile.wins", "Wins")}</small><strong>${state.user.wins}</strong></div><div class="profile-stat"><small>${t("profile.losses", "Losses")}</small><strong>${state.user.losses}</strong></div><div class="profile-stat"><small>${t("profile.games", "Games")}</small><strong>${finished}</strong></div></div></section>
     <section class="card card-pad"><div class="section-head"><div><h3>${t("profile.history", "Match history")}</h3><p class="muted">BoardCalls</p></div><span class="badge">${state.recentGames.length} ${t("profile.games", "games")}</span></div>${gameHistoryRows(state.recentGames)}</section>
   </div><aside class="stack">
     <section class="card card-pad"><div class="section-head"><div><h3>${t("profile.accountRating", "Account rating")}</h3><p class="muted">${t("profile.currentRapidRating", "Current rapid rating")}</p></div><span class="badge">${t("profile.liveData", "Live data")}</span></div><div class="empty-state" style="padding:22px 12px"><strong style="font-size:34px;color:var(--ink)">${state.user.rating}</strong><p>${t("profile.ratingHistoryHere", "Rating history shows here")}</p></div></section>
@@ -4133,9 +4174,9 @@ document.addEventListener("pointerup", finishPieceDrag);
 document.addEventListener("pointercancel", cancelBoardDrawing);
 document.addEventListener("pointercancel", clearPieceDrag);
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && ["game", "review"].includes(state.view) && state.boardDrawings.length) {
-    clearBoardDrawings();
-    toast(t("toast.drawingsCleared", "Drawings cleared"));
+  if (event.key === "Escape" && ["game", "review"].includes(state.view) && (state.boardDrawings.length || drawingRuntime.pathMode)) {
+    if (drawingRuntime.pathMode) { drawingRuntime.pathMode = false; drawingRuntime.pathWaypoints = []; renderBoardDrawingLayer(); }
+    else { clearBoardDrawings(); toast(t("toast.drawingsCleared", "Drawings cleared")); }
     return;
   }
   if (event.key === "Escape" && state.view === "game" && state.premoves.length) {
@@ -5120,7 +5161,7 @@ setInterval(() => {
 document.addEventListener("pointerdown", () => { audioContext(); }, { once: true, passive: true });
 
 window.addEventListener("resize", () => {
-  if (!desktopBoardDrawingAvailable() && (state.boardDrawMode || state.boardDrawings.length)) {
+  if (!desktopBoardDrawingAvailable() && (state.boardDrawMode || state.boardDrawings.length || drawingRuntime.pathMode)) {
     clearBoardDrawings({ disableMode: true });
   }
 }, { passive: true });

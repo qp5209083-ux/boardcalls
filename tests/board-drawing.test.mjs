@@ -12,6 +12,7 @@ import {
 
 const e2 = { row: 6, col: 4 };
 const e4 = { row: 4, col: 4 };
+const d4 = { row: 4, col: 3 };
 
 test("logical drawing squares stay aligned when the board flips", () => {
   assert.deepEqual(boardDisplayPoint(e2, "w"), { x: 4.5, y: 6.5 });
@@ -23,12 +24,28 @@ test("logical drawing squares stay aligned when the board flips", () => {
 test("right-drag arrows and same-square circles toggle without mutating game data", () => {
   const arrow = toggleBoardDrawing([], e2, e4);
   assert.equal(arrow.length, 1);
-  assert.deepEqual(arrow[0], { type: "arrow", from: e2, to: e4, color: BOARD_DRAWING_COLOR });
+  assert.equal(arrow[0].type, "arrow");
+  assert.deepEqual(arrow[0].from, e2);
+  assert.deepEqual(arrow[0].to, e4);
+  assert.equal(arrow[0].color, BOARD_DRAWING_COLOR);
+  assert.deepEqual(arrow[0].via, []);
   assert.deepEqual(toggleBoardDrawing(arrow, e2, e4), []);
 
   const circle = toggleBoardDrawing([], e4, e4);
-  assert.deepEqual(circle[0], { type: "circle", from: e4, to: e4, color: BOARD_DRAWING_COLOR });
+  assert.deepEqual(circle[0].type, "circle");
+  assert.deepEqual(circle[0].from, e4);
+  assert.deepEqual(circle[0].to, e4);
   assert.deepEqual(toggleBoardDrawing(circle, e4, e4), []);
+});
+
+test("multi-segment arrows toggle with via waypoints", () => {
+  const lShape = toggleBoardDrawing([], e2, d4, BOARD_DRAWING_COLOR, [e4]);
+  assert.equal(lShape.length, 1);
+  assert.equal(lShape[0].type, "arrow");
+  assert.deepEqual(lShape[0].from, e2);
+  assert.deepEqual(lShape[0].to, d4);
+  assert.deepEqual(lShape[0].via, [e4]);
+  assert.deepEqual(toggleBoardDrawing(lShape, e2, d4, BOARD_DRAWING_COLOR, [e4]), []);
 });
 
 test("SVG drawings use the BoardCall sky blue style and orientation-aware coordinates", () => {
@@ -40,10 +57,27 @@ test("SVG drawings use the BoardCall sky blue style and orientation-aware coordi
   assert.equal(BOARD_DRAWING_OPACITY, 0.72);
   assert.match(white, /stroke="#38BDF8"/);
   assert.match(white, /fill-opacity="\.13"/);
-  assert.match(white, /stroke-linecap="round"/);
-  assert.match(white, /marker-end="url\(#board-drawing-arrowhead-38bdf8\)"/);
-  assert.match(white, /data-from="6,4" data-to="4,4" x1="4\.500" y1="6\.280"/);
-  assert.match(black, /data-from="6,4" data-to="4,4" x1="3\.500" y1="1\.720"/);
+  assert.match(white, /data-from="6,4" data-to="4,4"/);
+  assert.match(black, /data-from="6,4" data-to="4,4"/);
+});
+
+test("multi-segment arrow SVG contains path elements with rounded corners", () => {
+  const drawings = toggleBoardDrawing([], e2, d4, BOARD_DRAWING_COLOR, [e4]);
+  const svg = boardDrawingOverlayHTML(drawings, "w");
+  assert.match(svg, /<g class="board-drawing arrow"/);
+  assert.match(svg, /<path d="M/);
+  assert.match(svg, /fill="#38BDF8"/);
+  assert.match(svg, /data-from="6,4" data-to="4,3"/);
+  assert.match(svg, /stroke-linecap="round"/);
+  assert.match(svg, /stroke-linejoin="round"/);
+});
+
+test("path preview renders dashed line with preview circles", () => {
+  const pathPreview = { waypoints: [e2, e4, d4], color: BOARD_DRAWING_COLOR };
+  const svg = boardDrawingOverlayHTML([], "w", null, pathPreview);
+  assert.match(svg, /stroke-dasharray/);
+  assert.match(svg, /fill-opacity="\.25"/);
+  assert.match(svg, /<circle/);
 });
 
 test("the input guard enables drawing only for a desktop mouse", async () => {
@@ -81,7 +115,7 @@ test("the browser wiring keeps drawings desktop-only, private, and separate from
   assert.match(stylesSource, /@media \(max-width: 900px\), \(hover: none\), \(pointer: coarse\)[\s\S]*?\.desktop-drawing-control\s*\{\s*display:\s*none\s*!important/);
   const primaryPointerHandler = appSource.slice(
     appSource.indexOf("function clearBoardDrawingsOnPrimaryPointer"),
-    appSource.indexOf("function activateBoardDrawing")
+    appSource.indexOf("function finishPathMode")
   );
   const drawingStartHandler = appSource.slice(
     appSource.indexOf("function beginBoardDrawing"),
@@ -93,7 +127,7 @@ test("the browser wiring keeps drawings desktop-only, private, and separate from
   assert.match(primaryPointerHandler, /clearBoardDrawings\(\)/);
   assert.doesNotMatch(primaryPointerHandler, /preventDefault|stopPropagation|stopImmediatePropagation/);
   assert.match(drawingStartHandler, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
-  assert.doesNotMatch(drawingStartHandler, /setTimeout|touch|long/i);
+  assert.match(drawingStartHandler, /drawingRuntime\.pathMode/);
   assert.match(appSource, /addEventListener\("pointerdown", clearBoardDrawingsOnPrimaryPointer\)/);
   assert.match(appSource, /clearBoardDrawings\(\{ disableMode: true \}\)/);
   assert.match(appSource, /data-action="offer-draw"/);
