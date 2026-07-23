@@ -1137,11 +1137,11 @@ function setupView() {
 function matchmakingOverlay() {
   return `<div class="matchmaking"><div class="matchmaking-card">
     <div class="radar">${icon("search",34)}</div>
-    <div class="matchmaking-avatars">${avatar(state.user.username, "lg")}${avatar(t("matchmaking.registeredPlayer", "Registered player"), "lg dark", null)}</div>
-    <h2>${t("matchmaking.waiting", "Waiting for a real player…")}</h2>
-    <p class="muted">${t("matchmaking.searching", "Searching for a signed-in BoardCalls member who chose the same ${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes}-minute game.")}</p>
-    <div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">${t("matchmaking.noComputer", "No computer opponent will be added")}</small></div>
-    <button class="btn btn-ghost btn-sm" data-action="cancel-match">${t("matchmaking.cancel", "Cancel")}</button>
+    <div class="matchmaking-avatars">${avatar(state.user.username, "lg")}${avatar(t("setup.registeredPlayer", "Registered player"), "lg dark", null)}</div>
+    <h2>${t("setup.waitingForPlayer", "Waiting for a real player…")}</h2>
+    <p class="muted">${t("setup.searchingFor", "Searching for a signed-in BoardCalls member who chose the same {n}-minute game.", { n: state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes })}</p>
+    <div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">${t("setup.noComputerAdded", "No computer opponent will be added")}</small></div>
+    <button class="btn btn-ghost btn-sm" data-action="cancel-match">${t("setup.cancel", "Cancel")}</button>
   </div></div>`;
 }
 
@@ -1578,14 +1578,14 @@ function classificationMeta(label) {
     "Brilliant": ["✦", "#8b5bd6"], "Brilliant Move": ["✦", "#8b5bd6"],
     "Great Move": ["▲", "#0c9f88"], "Best Move": ["★", "#079864"],
     "Excellent": ["✓+", "#18a9a0"], "Excellent Move": ["✓+", "#18a9a0"],
-    t("game.connectionGood","Good"): ["✓", "#5f9740"], "Good Move": ["✓", "#5f9740"], "Book": ["B", "#6175b5"],
+    "Good": ["✓", "#5f9740"], "Good Move": ["✓", "#5f9740"], "Book": ["B", "#6175b5"],
     "Inaccuracy": ["?!", "#d8a021"], "Mistake": ["!", "#e1782c"], "Blunder": ["×", "#d94743"],
     "Missed Win": ["◇", "#bd741f"]
   };
   return map[label] || ["✓", "#5f9740"];
 }
 
-function classificationSlug(label = t("game.connectionGood","Good")) {
+function classificationSlug(label = "Good") {
   return label.toLowerCase().replace(/\s+/g, "-");
 }
 
