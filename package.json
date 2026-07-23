@@ -37,6 +37,7 @@
     "@capacitor/assets": "3.0.5",
     "@capacitor/cli": "8.4.2",
     "@electric-sql/pglite": "0.5.4",
-    "esbuild": "0.28.1"
+    "esbuild": "0.28.1",
+    "stockfish": "18.0.8"
   }
 }
