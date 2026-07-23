@@ -13,8 +13,19 @@ window.__BOARDCALL_NATIVE_CONFIG__ = Object.freeze({
   platform: Capacitor.getPlatform(),
   apiOrigin,
   publicOrigin,
-  isNative: Capacitor.isNativePlatform()
+  isNative: Capacitor.isNativePlatform(),
+  localPracticeEngine: "/stockfish/stockfish-18-lite-single.js"
 });
+
+if (Capacitor.isNativePlatform()) {
+  document.documentElement.classList.add("capacitor-native");
+  document.documentElement.classList.add("platform-" + Capacitor.getPlatform());
+}
+
+window.__BOARDCALL_NATIVE_NETWORK_READY__ = Network.getStatus().then(status => {
+  publishNetwork(status);
+  return status;
+}).catch(() => null);
 
 function boardCallPath(input) {
   try {
@@ -50,7 +61,6 @@ function syncSystemBars(resolvedTheme) {
 syncSystemBars(document.documentElement.dataset.themeVariant);
 window.addEventListener("boardcall:theme", event => syncSystemBars(event.detail?.resolved));
 void Keyboard.setResizeMode({ mode: KeyboardResize.Native }).catch(() => {});
-void Network.getStatus().then(publishNetwork).catch(() => {});
 void Network.addListener("networkStatusChange", publishNetwork);
 void App.addListener("appStateChange", ({ isActive }) => {
   window.dispatchEvent(new CustomEvent("boardcall:native-app-state", { detail: { isActive } }));
