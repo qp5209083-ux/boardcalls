@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { BOT_LEVEL_CONFIG, selectCandidate } from "../offline-practice-engine.js";
+import { createGame, playCoordinateMove } from "../chess-engine.js";
+
+test("offline bot levels have a strictly increasing bounded strength curve", () => {
+  const levels = ["rookie", "casual", "club", "sharp", "master", "engine"].map(id => BOT_LEVEL_CONFIG[id]);
+  for (let index = 1; index < levels.length; index++) {
+    assert.ok(levels[index].targetElo > levels[index - 1].targetElo);
+    assert.ok(levels[index].engineElo > levels[index - 1].engineElo);
+    assert.ok(levels[index].skillLevel > levels[index - 1].skillLevel);
+    assert.ok(levels[index].nodes > levels[index - 1].nodes);
+    assert.ok(levels[index].targetLossCp < levels[index - 1].targetLossCp);
+    assert.ok(levels[index].blunderChance <= levels[index - 1].blunderChance);
+    assert.ok(levels[index].multiPv <= levels[index - 1].multiPv);
+  }
+  assert.ok(levels.every(level => level.nodes <= 100000));
+  assert.ok(levels.every(level => level.multiPv >= 2 && level.multiPv <= 12));
+  assert.ok(levels[0].targetLossCp >= 60, "lowest level must have meaningful error");
+  assert.ok(levels[levels.length - 1].targetLossCp <= 2, "highest level must have near-zero error");
+});
+
+test("candidate error model chooses progressively smaller evaluation losses", () => {
+  const candidates = Array.from({ length: 12 }, (_, index) => ({ move: `a${index + 1}`, score: 500 - index * 55 }));
+  const meanLoss = level => {
+    let seed = 0x12345678;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    let total = 0;
+    for (let game = 0; game < 2000; game++) total += 500 - selectCandidate(candidates, level, random).score;
+    return total / 2000;
+  };
+  const losses = ["rookie", "casual", "club", "sharp", "master", "engine"].map(meanLoss);
+  for (let index = 1; index < losses.length; index++) assert.ok(losses[index] < losses[index - 1], `${losses[index]} must be below ${losses[index - 1]}`);
+});
+
+test("each bot level uses distinct engine parameters that match its target ELO", () => {
+  const levels = ["rookie", "casual", "club", "sharp", "master", "engine"];
+  for (const id of levels) {
+    const cfg = BOT_LEVEL_CONFIG[id];
+    assert.ok(cfg.engineElo >= cfg.targetElo, `${id}: engineElo (${cfg.engineElo}) must >= targetElo (${cfg.targetElo})`);
+    assert.ok(cfg.skillLevel >= 0 && cfg.skillLevel <= 20, `${id}: skillLevel (${cfg.skillLevel}) must be 0-20`);
+    assert.ok(cfg.nodes >= 10000, `${id}: nodes (${cfg.nodes}) must be >= 10000 for search quality`);
+    assert.ok(cfg.targetLossCp >= 0, `${id}: targetLossCp (${cfg.targetLossCp}) must be non-negative`);
+    assert.ok(cfg.blunderChance >= 0 && cfg.blunderChance < 1, `${id}: blunderChance (${cfg.blunderChance}) must be 0-1`);
+  }
+  assert.ok(BOT_LEVEL_CONFIG.rookie.engineElo <= 1000, "rookie base engine must be weak");
+  assert.ok(BOT_LEVEL_CONFIG.engine.engineElo >= 2400, "engine base engine must be strong");
+  assert.ok(BOT_LEVEL_CONFIG.casual.targetLossCp < 100, "casual error must be under 100cp (not the old 210cp)");
+  assert.ok(BOT_LEVEL_CONFIG.club.targetLossCp < 50, "club error must be under 50cp");
+});
+
+test("mean candidate loss separation between adjacent levels is meaningful", () => {
+  const candidates = Array.from({ length: 10 }, (_, i) => ({ move: `e${i + 2}`, score: 400 - i * 45 }));
+  let seed = 0xABCDEF01;
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };
+  const meanLoss = level => {
+    let total = 0;
+    for (let i = 0; i < 5000; i++) total += 400 - selectCandidate(candidates, level, random).score;
+    return total / 5000;
+  };
+  const id = ["rookie", "casual", "club", "sharp", "master", "engine"];
+  const losses = id.map(meanLoss);
+  for (let i = 1; i < losses.length; i++) {
+    const gap = losses[i - 1] - losses[i];
+    const minGap = i >= 4 ? 0.3 : 2;
+    assert.ok(gap > minGap, `gap between ${id[i - 1]} (${losses[i - 1].toFixed(1)}cp) and ${id[i]} (${losses[i].toFixed(1)}cp) must be > ${minGap}cp, got ${gap.toFixed(1)}`);
+  }
+  assert.ok(losses[0] > 20, "rookie must have substantial mean loss (>20cp)");
+  assert.ok(losses[losses.length - 1] < 5, "engine must have minimal mean loss (<5cp)");
+  const rookieLoss = losses[0];
+  const casualLoss = losses[1];
+  assert.ok(rookieLoss - casualLoss > 8, "rookie must be clearly weaker than casual");
+});
+
+test("local chess rules detect threefold repetition without a server", () => {
+  const game = createGame(60);
+  for (const [from, to] of [
+    ["g1", "f3"], ["g8", "f6"], ["f3", "g1"], ["f6", "g8"],
+    ["g1", "f3"], ["g8", "f6"], ["f3", "g1"], ["f6", "g8"]
+  ]) assert.ok(playCoordinateMove(game, from, to));
+  assert.equal(game.status, "draw");
+});
+
+test("Android bundle script packages Stockfish locally and offline entry bypasses backend failure", async () => {
+  const [builder, app, runtime] = await Promise.all([
+    readFile(new URL("../scripts/build-android-web.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../app.js", import.meta.url), "utf8"),
+    readFile(new URL("../android-src/native-runtime.js", import.meta.url), "utf8")
+  ]);
+  assert.match(builder, /stockfish-18-lite-single\.wasm/);
+  assert.match(builder, /Copying\.txt/);
+  assert.match(runtime, /localPracticeEngine/);
+  assert.match(app, /BoardCalls Android started in offline Practice mode/);
+  assert.match(app, /boardcall:offline-practice-games-v1/);
+  assert.match(app, /state\.practice\.localOnly/);
+});
