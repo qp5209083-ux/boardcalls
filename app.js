@@ -1105,31 +1105,31 @@ function homeView() {
 
 function setupView() {
   const modeDescriptions = {
-    chat: ["Chat only", "Keep it focused with friendly text chat. No microphone or camera."],
-    call: ["Call mode", "Talk by voice and turn video on or off whenever you choose."]
+    chat: [t("setup.chatLabel", "Chat only"), t("setup.chatOnlyDesc", "Play with text chat. No audio and no video.")],
+    call: [t("setup.callLabel", "Call mode"), t("setup.callModeDesc", "Voice is included. Camera and mic can be toggled anytime.")]
   };
   return shell(`<div class="setup-layout">
     <section class="card setup-card stack" style="gap:30px">
-      <div><div class="eyebrow">1 · Game</div><div class="section-head"><div><h2>Who are you playing?</h2><p class="muted">Rated matchmaking or a relaxed private game.</p></div></div><div class="choice-grid">
-        <button class="choice-card ${state.setup.type === "online" ? "selected" : ""}" data-setup-type="online"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("globe",23)}</span><h3>Competitive online</h3><p>Match with a similarly rated player. Rating changes apply.</p></button>
-        <button class="choice-card ${state.setup.type === "friend" ? "selected" : ""}" data-setup-type="friend"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("users",23)}</span><h3>Play with a friend</h3><p>Invite a friend or share a private game link.</p></button>
+      <div><div class="eyebrow">${t("setup.step1Game", "1 · Game")}</div><div class="section-head"><div><h2>${t("setup.whoPlaying", "Who are you playing?")}</h2><p class="muted">${t("setup.whoPlayingDesc", "Rated matchmaking or a relaxed private game.")}</p></div></div><div class="choice-grid">
+        <button class="choice-card ${state.setup.type === "online" ? "selected" : ""}" data-setup-type="online"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("globe",23)}</span><h3>${t("setup.competitiveOnline", "Competitive online")}</h3><p>${t("setup.competitiveOnlineDesc", "Match with a similarly rated player. Rating changes apply.")}</p></button>
+        <button class="choice-card ${state.setup.type === "friend" ? "selected" : ""}" data-setup-type="friend"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("users",23)}</span><h3>${t("setup.playFriend", "Play with a friend")}</h3><p>${t("setup.playFriendDesc", "Invite a friend or share a private game link.")}</p></button>
       </div></div>
-      <div><div class="eyebrow">2 · Communication</div><div class="section-head"><div><h2>How do you want to connect?</h2><p class="muted">Choose before the match. Call settings stay in your control.</p></div></div><div class="choice-grid">
-        <button class="choice-card ${state.setup.mode === "chat" ? "selected" : ""}" data-setup-mode="chat"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("message",23)}</span><h3>Chat only</h3><p>Play with text chat. No audio and no video.</p></button>
-        <button class="choice-card ${state.setup.mode === "call" ? "selected" : ""}" data-setup-mode="call"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("phone",23)}</span><h3>Call mode</h3><p>Voice is included. Camera and mic can be toggled anytime.</p></button>
+      <div><div class="eyebrow">${t("setup.step2Comm", "2 · Communication")}</div><div class="section-head"><div><h2>${t("setup.howConnect", "How do you want to connect?")}</h2><p class="muted">${t("setup.howConnectDesc", "Choose before the match. Call settings stay in your control.")}</p></div></div><div class="choice-grid">
+        <button class="choice-card ${state.setup.mode === "chat" ? "selected" : ""}" data-setup-mode="chat"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("message",23)}</span><h3>${t("setup.chatOnly", "Chat only")}</h3><p>${t("setup.chatOnlyDesc", "Play with text chat. No audio and no video.")}</p></button>
+        <button class="choice-card ${state.setup.mode === "call" ? "selected" : ""}" data-setup-mode="call"><span class="choice-check">${icon("check",13)}</span><span class="choice-icon">${icon("phone",23)}</span><h3>${t("setup.callMode", "Call mode")}</h3><p>${t("setup.callModeDesc", "Voice is included. Camera and mic can be toggled anytime.")}</p></button>
       </div></div>
-      <div><div class="eyebrow">3 · Time control</div><div class="section-head"><div><h2>Choose your pace</h2><p class="muted">Each player gets the selected amount of time.</p></div></div><div class="time-grid">
-        ${[[1,"Bullet"],[3,"Blitz"],[5,"Blitz"],[10,"Rapid"],["custom","Custom"]].map(([value,label]) => `<button class="time-choice ${state.setup.minutes === value ? "selected" : ""}" data-time="${value}">${value === "custom" ? icon("settings",18) : `${value} min`}<small>${label}</small></button>`).join("")}
-      </div>${state.setup.minutes === "custom" ? `<div class="field" style="margin-top:12px"><label for="custom-time">Minutes per player</label><input id="custom-time" type="number" min="1" max="60" value="${state.setup.custom}"></div>` : ""}</div>
+      <div><div class="eyebrow">${t("setup.step3Time", "3 · Time control")}</div><div class="section-head"><div><h2>${t("setup.choosePace", "Choose your pace")}</h2><p class="muted">${t("setup.choosePaceDesc", "Each player gets the selected amount of time.")}</p></div></div><div class="time-grid">
+        ${[[1,t("setup.bullet","Bullet")],[3,t("setup.blitz","Blitz")],[5,t("setup.blitz","Blitz")],[10,t("setup.rapid","Rapid")],["custom",t("setup.custom","Custom")]].map(([value,label]) => `<button class="time-choice ${state.setup.minutes === value ? "selected" : ""}" data-time="${value}">${value === "custom" ? icon("settings",18) : `${value} ${t("setup.minutes","min")}`}<small>${label}</small></button>`).join("")}
+      </div>${state.setup.minutes === "custom" ? `<div class="field" style="margin-top:12px"><label for="custom-time">${t("setup.minutesPerPlayer", "Minutes per player")}</label><input id="custom-time" type="number" min="1" max="60" value="${state.setup.custom}"></div>` : ""}</div>
     </section>
-    <aside class="card setup-summary"><div class="section-head"><div><div class="eyebrow">Match summary</div><h3>Ready when you are</h3></div></div>
-      <div class="summary-line"><span>Game type</span><strong>${state.setup.type === "online" ? "Rated online" : "Private friend game"}</strong></div>
-      <div class="summary-line"><span>Communication</span><strong>${modeDescriptions[state.setup.mode][0]}</strong></div>
-      <div class="summary-line"><span>Time</span><strong>${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes} minutes</strong></div>
-      <div class="summary-line"><span>Color</span><strong>Assigned randomly</strong></div>
-      <div class="privacy-note">${icon("shield",17)}<span>${state.setup.mode === "call" ? "Your camera starts off. You choose when to turn it on." : "Chat is moderated to keep games respectful."}</span></div>
-      <button class="btn btn-primary wide" data-action="start-match" ${state.setup.type === "online" ? "" : "disabled"}>${state.setup.type === "online" ? `${icon("search",18)} Find a real player` : `${icon("link",18)} Private invites coming soon`}</button>
-      <button class="btn btn-ghost wide btn-sm" data-view="home">Cancel</button>
+    <aside class="card setup-summary"><div class="section-head"><div><div class="eyebrow">${t("setup.matchSummary", "Match summary")}</div><h3>${t("setup.readyWhenYouAre", "Ready when you are")}</h3></div></div>
+      <div class="summary-line"><span>${t("setup.gameType", "Game type")}</span><strong>${state.setup.type === "online" ? t("setup.ratedOnline", "Rated online") : t("setup.privateFriend", "Private friend game")}</strong></div>
+      <div class="summary-line"><span>${t("setup.communication", "Communication")}</span><strong>${modeDescriptions[state.setup.mode][0]}</strong></div>
+      <div class="summary-line"><span>${t("setup.time", "Time")}</span><strong>${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes} ${t("setup.minutes", "minutes")}</strong></div>
+      <div class="summary-line"><span>${t("setup.color", "Color")}</span><strong>${t("setup.assignedRandomly", "Assigned randomly")}</strong></div>
+      <div class="privacy-note">${icon("shield",17)}<span>${state.setup.mode === "call" ? t("setup.callPrivacyNote", "Your camera starts off. You choose when to turn it on.") : t("setup.chatPrivacyNote", "Chat is moderated to keep games respectful.")}</span></div>
+      <button class="btn btn-primary wide" data-action="start-match" ${state.setup.type === "online" ? "" : "disabled"}>${state.setup.type === "online" ? `${icon("search",18)} ${t("setup.findRealPlayer", "Find a real player")}` : `${icon("link",18)} ${t("setup.privateComingSoon", "Private invites coming soon")}`}</button>
+      <button class="btn btn-ghost wide btn-sm" data-view="home">${t("setup.cancel", "Cancel")}</button>
     </aside>
   </div>${state.matchmaking ? matchmakingOverlay() : ""}`);
 }
@@ -1137,11 +1137,11 @@ function setupView() {
 function matchmakingOverlay() {
   return `<div class="matchmaking"><div class="matchmaking-card">
     <div class="radar">${icon("search",34)}</div>
-    <div class="matchmaking-avatars">${avatar(state.user.username, "lg")}${avatar("Registered player", "lg dark", null)}</div>
-    <h2>Waiting for a real player…</h2>
-    <p class="muted">Searching for a signed-in BoardCalls member who chose the same ${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes}-minute game.</p>
-    <div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">No computer opponent will be added</small></div>
-    <button class="btn btn-ghost btn-sm" data-action="cancel-match">Cancel</button>
+    <div class="matchmaking-avatars">${avatar(state.user.username, "lg")}${avatar(t("matchmaking.registeredPlayer", "Registered player"), "lg dark", null)}</div>
+    <h2>${t("matchmaking.waiting", "Waiting for a real player…")}</h2>
+    <p class="muted">${t("matchmaking.searching", "Searching for a signed-in BoardCalls member who chose the same ${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes}-minute game.")}</p>
+    <div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">${t("matchmaking.noComputer", "No computer opponent will be added")}</small></div>
+    <button class="btn btn-ghost btn-sm" data-action="cancel-match">${t("matchmaking.cancel", "Cancel")}</button>
   </div></div>`;
 }
 
