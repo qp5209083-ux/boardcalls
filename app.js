@@ -1,4 +1,4 @@
-import {
+﻿import {
   capturedPieces,
   cloneBoard,
   createGame,
@@ -2399,7 +2399,7 @@ function connectSocialRealtime() {
       if (eventType === "direct-message") {
         await refreshConversations({ rerender: false });
         if (state.view === "friends" && state.activeConversation?.id === message.event.conversationId) await loadConversation(message.event.conversationId);
-        else if (message.event.senderId !== state.user.id) toast("You received a new private message.");
+        else if (message.event.senderId !== state.user.id) toast(t("toast.newPrivateMessage", "You received a new private message."));
       }
       if (eventType === "account-suspended" && message.event.targetId === state.user.id) {
         const session = await apiRequest("/api/auth/session");
@@ -2601,7 +2601,7 @@ async function handleRealtimeMessage(message) {
     state.resultVisible = false;
     if (message.match) {
       openMatchedGame(message.match, { announce: false });
-      toast("Rematch accepted — colors have been swapped");
+      toast(t("toast.rematchAccepted", "Rematch accepted — colors have been swapped"));
       playSound("start");
     }
     return;
@@ -2612,11 +2612,11 @@ async function handleRealtimeMessage(message) {
     if (state.modal === "rematch-request") state.modal = null;
     render();
     if (message.type === "rematch-declined") {
-      toast("Rematch declined.");
+      toast(t("toast.rematchDeclined", "Rematch declined."));
     } else if (message.type === "rematch-cancelled") {
-      toast(request?.direction === "incoming" ? `${request.player?.username || "Your opponent"} cancelled the rematch request.` : "Rematch request cancelled.");
+      toast(t("toast.rematchRequestCancelled", request?.direction === "incoming" ? `${request.player?.username || "Your opponent"} cancelled the rematch request.` : "Rematch request cancelled."));
     } else {
-      toast(request?.direction === "outgoing" ? "Your rematch request expired." : "Rematch request expired.");
+      toast(t("toast.rematchExpired", request?.direction === "outgoing" ? "Your rematch request expired." : "Rematch request expired."));
     }
     return;
   }
@@ -3364,7 +3364,7 @@ async function restoreCallAfterForeground() {
 
 async function testAudioDevices() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-    toast("Audio testing requires HTTPS and browser media support");
+    toast(t("toast.audioRequiresHttps", "Audio testing requires HTTPS and browser media support"));
     return;
   }
   let stream;
@@ -3399,7 +3399,7 @@ async function testAudioDevices() {
     analyser.disconnect();
     toast(peak > 12 ? "Speaker tone played and microphone audio detected" : "Speaker tone played. Microphone is connected, but no sound was detected");
   } catch {
-    toast("Microphone access is required for the device test. Enable it in browser settings.");
+    toast(t("toast.micRequired", "Microphone access is required for the device test. Enable it in browser settings."));
   } finally {
     for (const track of stream?.getTracks() || []) track.stop();
   }
@@ -3531,7 +3531,7 @@ async function pollMatchmaking(token) {
 
 async function beginMatchmaking() {
   if (state.setup.type !== "online") {
-    toast("Private invites are not available yet. Choose Competitive online to play a real registered player.");
+    toast(t("toast.privateNotAvailable", "Private invites are not available yet. Choose Competitive online to play a real registered player."));
     return;
   }
   stopMatchPolling();
@@ -3641,7 +3641,7 @@ async function playPracticeBotMove() {
   } catch (error) {
     state.practice.thinking = false;
     renderGameLiveUpdate();
-    toast(error.message || "The practice engine could not move.");
+    toast(error.message || t("toast.practiceEngineError", "The practice engine could not move."));
   }
 }
 
@@ -3710,9 +3710,9 @@ async function savePracticeGame() {
       try {
         saveLocalPracticeRecord(localRecord);
         state.practice.savedId = state.gameId;
-        toast("Saved on this device as Offline Practice.");
-      } catch { toast(error.message || "Practice history could not be saved."); }
-    } else toast(error.message || "Practice history could not be saved.");
+        toast(t("toast.savedOffline", "Saved on this device as Offline Practice."));
+      } catch { toast(error.message || t("toast.practiceHistoryError", "Practice history could not be saved.")); }
+    } else toast(error.message || t("toast.practiceHistoryError", "Practice history could not be saved."));
   }
 }
 
@@ -3726,7 +3726,7 @@ function undoPracticeTurn() {
   clearPremove();
   clearBoardDrawings({ refresh: false });
   renderGameLiveUpdate();
-  toast("Last turn undone");
+  toast(t("toast.lastTurnUndone", "Last turn undone"));
 }
 
 function clearPremove() {
@@ -3751,7 +3751,7 @@ function projectedPremoveGame() {
 
 function queuePremove(move) {
   if (state.user.preferences?.premove === false) {
-    toast("Premove is disabled in Settings.");
+    toast(t("toast.premoveDisabled", "Premove is disabled in Settings."));
     return;
   }
   // A high silent safety ceiling prevents hostile memory exhaustion without imposing
@@ -3821,7 +3821,7 @@ function handleSquare(row, col) {
 
   if (state.game.turn !== state.playerColor) {
     if (state.user.preferences?.premove === false) {
-      toast("Premove is disabled in Settings.");
+      toast(t("toast.premoveDisabled", "Premove is disabled in Settings."));
       return;
     }
     const clickedQueuedSquare = state.premoves.some(move =>
@@ -3832,7 +3832,7 @@ function handleSquare(row, col) {
       if (!projection.board[row][col] || projection.board[row][col]?.color !== state.playerColor) {
         clearPremove();
         renderGameLiveUpdate();
-        toast("Premoves cleared");
+        toast(t("toast.premovesCleared", "Premoves cleared"));
         return;
       }
     }
@@ -3968,7 +3968,7 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   if (!record) {
     state.moveSubmitting = false;
     clearPremove();
-    toast("That move is no longer legal");
+    toast(t("toast.moveNoLongerLegal", "That move is no longer legal"));
     renderGameLiveUpdate();
     return;
   }
@@ -4015,14 +4015,14 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   } catch {
     state.game = previousGame;
     state.moveSubmitting = false;
-    toast("Move verification is temporarily unavailable");
+    toast(t("toast.moveVerificationUnavailable", "Move verification is temporarily unavailable"));
     renderGameLiveUpdate();
     return;
   }
   if (!verified) {
     state.game = previousGame;
     state.moveSubmitting = false;
-    toast("The server rejected that move");
+    toast(t("toast.serverRejectedMove", "The server rejected that move"));
     renderGameLiveUpdate();
     return;
   }
@@ -4045,7 +4045,7 @@ async function attemptPremove() {
   if (!legal) {
     clearPremove();
     renderGameLiveUpdate();
-    toast("Premove cancelled because the position changed");
+    toast(t("toast.premoveCancelledPositionChanged", "Premove cancelled because the position changed"));
     return;
   }
   state.premoves.shift();
@@ -4099,7 +4099,7 @@ async function openSavedGame(gameId) {
     clearBoardDrawings({ disableMode: true, refresh: false });
     setView("review");
   } catch (error) {
-    toast(error.message || "That saved game could not be opened.");
+    toast(error.message || t("toast.gameCouldNotBeOpened", "That saved game could not be opened."));
   }
 }
 
@@ -4117,7 +4117,7 @@ async function openPracticeReview(gameId) {
     state.reviewTrial = null; state.reviewAnalysis = null; state.reviewProgress = 0; state.reviewStatus = "idle"; state.reviewMode = "played"; state.reviewIndex = replay.history.length;
     clearBoardDrawings({ disableMode: true, refresh: false });
     setView("review");
-  } catch (error) { toast(error.message || "That practice game could not be opened."); }
+  } catch (error) { toast(error.message || t("toast.practiceCouldNotBeOpened", "That practice game could not be opened.")); }
 }
 
 app.addEventListener("contextmenu", event => {
@@ -4135,13 +4135,13 @@ document.addEventListener("pointercancel", clearPieceDrag);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && ["game", "review"].includes(state.view) && state.boardDrawings.length) {
     clearBoardDrawings();
-    toast("Drawings cleared");
+    toast(t("toast.drawingsCleared", "Drawings cleared"));
     return;
   }
   if (event.key === "Escape" && state.view === "game" && state.premoves.length) {
     clearPremove();
     renderGameLiveUpdate();
-    toast("Premoves cleared");
+    toast(t("toast.premovesCleared", "Premoves cleared"));
   }
 });
 
@@ -4300,11 +4300,11 @@ app.addEventListener("click", async event => {
       resetDrawingGesture();
       syncBoardDrawingControls();
     }
-    toast(state.boardDrawMode ? "Draw mode on — click and drag" : "Draw mode off");
+    toast(state.boardDrawMode ? t("toast.drawModeOn", "Draw mode on — click and drag") : t("toast.drawModeOff", "Draw mode off"));
     return;
   }
-  if (action === "clear-drawings") { clearBoardDrawings(); toast("Drawings cleared"); return; }
-  if (action === "cancel-premove") { clearPremove(); renderGameLiveUpdate(); toast("Premoves cleared"); return; }
+  if (action === "clear-drawings") { clearBoardDrawings(); toast(t("toast.drawingsCleared", "Drawings cleared")); return; }
+  if (action === "cancel-premove") { clearPremove(); renderGameLiveUpdate(); toast(t("toast.premovesCleared", "Premoves cleared")); return; }
   if (action === "choose-practice-bot") {
     state.practice.bot = practiceBots.find(bot => bot.id === actionEl.dataset.botId) || practiceBots[2];
     state.modal = "practice-setup";
@@ -4315,7 +4315,7 @@ app.addEventListener("click", async event => {
   if (action === "practice-undo") { undoPracticeTurn(); return; }
   if (action === "practice-rematch") { state.resultVisible = false; startPracticeGame(); return; }
   if (action === "review-practice") { await openPracticeReview(actionEl.dataset.gameId); return; }
-  if (action === "toggle-sounds") { updateSoundPreference(!state.soundsEnabled); render(); toast(state.soundsEnabled ? "Chess sounds on" : "Chess sounds off"); return; }
+  if (action === "toggle-sounds") { updateSoundPreference(!state.soundsEnabled); render(); toast(state.soundsEnabled ? t("toast.chessSoundsOn", "Chess sounds on") : t("toast.chessSoundsOff", "Chess sounds off")); return; }
   if (action === "forgot") {
     state.passwordResetStep = "code";
     state.passwordResetProof = "";
@@ -4336,7 +4336,7 @@ app.addEventListener("click", async event => {
     try {
       const result = await apiRequest("/api/account/password/request", { method: "POST", body: {} });
       startRecoveryCooldown("passwordChangeCooldownUntil", result.retryAfter);
-      toast("A new code has been sent.");
+      toast(t("toast.newCodeSent", "A new code has been sent."));
       render();
     } catch (error) { toast(error.message); }
     return;
@@ -4376,7 +4376,7 @@ app.addEventListener("click", async event => {
     try {
       const result = await apiRequest(`/api/matches/${state.gameId}/draw`, { method: "POST", body: { action: "offer" } });
       applyMatchSnapshot(result.match);
-      toast("Draw offer sent");
+      toast(t("toast.drawOfferSent", "Draw offer sent"));
     } catch (error) { toast(error.message); render(); }
     return;
   }
@@ -4385,7 +4385,7 @@ app.addEventListener("click", async event => {
     try {
       const result = await apiRequest(`/api/matches/${state.gameId}/draw`, { method: "POST", body: { action: action === "accept-draw" ? "accept" : "decline" } });
       applyMatchSnapshot(result.match);
-      if (action === "decline-draw") toast("Draw offer declined");
+      if (action === "decline-draw") toast(t("toast.drawOfferDeclined", "Draw offer declined"));
     } catch (error) { toast(error.message); render(); }
     return;
   }
@@ -4401,7 +4401,7 @@ app.addEventListener("click", async event => {
     try {
       await apiRequest("/api/reports", { method: "POST", body: { gameId: state.gameId, category: categories[reason] || "other" } });
       render();
-      toast("Report saved for the moderation team");
+      toast(t("toast.reportSaved", "Report saved for the moderation team"));
     } catch (error) { render(); toast(error.message); }
     return;
   }
@@ -4435,7 +4435,7 @@ app.addEventListener("click", async event => {
     if (!sendRealtime({ type: "rematch-request" })) {
       state.rematchRequest = null;
       render();
-      toast("The rematch request could not be sent. Reconnect and try again.");
+      toast(t("toast.rematchSendError", "The rematch request could not be sent. Reconnect and try again."));
     }
     return;
   }
@@ -4450,7 +4450,7 @@ app.addEventListener("click", async event => {
     const response = actionEl.dataset.response;
     if (!request?.id || !["accept", "decline"].includes(response)) return;
     if (!sendRealtime({ type: "rematch-response", requestId: request.id, action: response })) {
-      toast("The rematch response could not be sent. Reconnect and try again.");
+      toast(t("toast.rematchResponseError", "The rematch response could not be sent. Reconnect and try again."));
       return;
     }
     state.modal = null;
@@ -4461,7 +4461,7 @@ app.addEventListener("click", async event => {
     const request = state.rematchRequest;
     if (!request?.id) return;
     if (!sendRealtime({ type: "rematch-cancel", requestId: request.id })) {
-      toast("The rematch request could not be cancelled. Reconnect and try again.");
+      toast(t("toast.rematchCancelError", "The rematch request could not be cancelled. Reconnect and try again."));
     }
     return;
   }
@@ -4490,7 +4490,7 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "admin-ban" || action === "admin-warn" || action === "admin-unban") {
-    if (!actionEl.dataset.userId) { toast("This account could not be selected."); return; }
+    if (!actionEl.dataset.userId) { toast(t("toast.accountNotSelected", "This account could not be selected.")); return; }
     state.modal = action.replace("admin-", "admin-");
     const adminRecord = state.admin.users.find(user => user.id === actionEl.dataset.userId);
     const profileRecord = state.publicProfile?.moderationTargetId === actionEl.dataset.userId ? state.publicProfile : null;
@@ -4522,20 +4522,20 @@ app.addEventListener("click", async event => {
   if (action === "copy-profile-link") {
     const url = `${publicOrigin}/u/${encodeURIComponent(actionEl.dataset.username || state.publicProfile?.username || "")}`;
     await navigator.clipboard?.writeText(url).catch(() => {});
-    toast("Profile link copied");
+    toast(t("toast.profileLinkCopied", "Profile link copied"));
     return;
   }
   if (action === "profile-add-friend") {
     try {
       applySocial(await apiRequest("/api/friends", { method: "POST", body: { username: actionEl.dataset.username } }));
       await refreshCurrentPublicProfile();
-      toast("Friend request sent");
+      toast(t("toast.friendRequestSent", "Friend request sent"));
     } catch (error) { toast(error.message); }
     return;
   }
   if (action === "view-profile-search") {
     const username = document.querySelector('#find-friend-form input[name="username"]')?.value.trim();
-    if (!validateUsername(username || "").valid) { toast("Enter a valid BoardCalls username"); return; }
+    if (!validateUsername(username || "").valid) { toast(t("toast.enterValidUsername", "Enter a valid BoardCalls username")); return; }
     await loadPublicProfile(username);
     return;
   }
@@ -4567,7 +4567,7 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "cancel-challenge") {
-    try { applySocial(await apiRequest(`/api/challenges/${actionEl.dataset.challengeId}/cancel`, { method: "POST", body: {} })); render(); toast("Challenge cancelled."); }
+    try { applySocial(await apiRequest(`/api/challenges/${actionEl.dataset.challengeId}/cancel`, { method: "POST", body: {} })); render(); toast(t("toast.challengeCancelled", "Challenge cancelled.")); }
     catch (error) { toast(error.message); }
     return;
   }
@@ -4583,7 +4583,7 @@ app.addEventListener("click", async event => {
   if (action === "copy-link") {
     const value = "https://boardcall.app/join/BC-84K2";
     navigator.clipboard?.writeText(value).catch(() => {});
-    toast("Private invite link copied");
+    toast(t("toast.privateInviteCopied", "Private invite link copied"));
   }
   if (action === "remove-friend") {
     state.modal = "remove-friend";
@@ -4611,26 +4611,26 @@ app.addEventListener("click", async event => {
         ? `/api/users/${state.modalData.userId}/block`
         : `/api/users/by-username/${encodeURIComponent(state.modalData?.username || "")}/block`;
       applySocial(await apiRequest(path, { method: "POST", body: {} }));
-      state.modal = null; state.modalData = null; if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast("User blocked");
+      state.modal = null; state.modalData = null; if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast(t("toast.userBlocked", "User blocked"));
     }
     catch (error) { toast(error.message); }
     return;
   }
   if (action === "unblock-user") {
-    try { applySocial(await apiRequest(`/api/blocked-users/${actionEl.dataset.userId}`, { method: "DELETE" })); if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast("User unblocked"); }
+    try { applySocial(await apiRequest(`/api/blocked-users/${actionEl.dataset.userId}`, { method: "DELETE" })); if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else render(); toast(t("toast.userUnblocked", "User unblocked")); }
     catch (error) { toast(error.message); }
     return;
   }
   if (action === "edit-profile") { state.modal = "profile"; render(); }
   if (action === "save-profile") {
     const name = document.querySelector("#profile-name")?.value || "";
-    if (!validateUsername(name).valid) { toast("Please enter a valid, respectful username"); return; }
+    if (!validateUsername(name).valid) { toast(t("toast.enterValidUsernameRespectful", "Please enter a valid, respectful username")); return; }
     try {
       const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
       applyUser(result.user);
       state.modal = null;
       render();
-      toast("Profile updated");
+      toast(t("toast.profileUpdated", "Profile updated"));
     } catch (error) { toast(error.message); }
     return;
   }
@@ -4642,7 +4642,7 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "device-test") { await testAudioDevices(); return; }
-  if (action === "change-email") toast("Secure email update opened");
+  if (action === "change-email") toast(t("toast.secureEmailOpened", "Secure email update opened"));
   if (action === "logout") {
     if (state.matchmaking) { try { await apiRequest("/api/matchmaking", { method: "DELETE" }); } catch {} }
     try { await apiRequest("/api/auth/logout", { method: "POST", body: {} }); } catch {}
@@ -4668,7 +4668,7 @@ app.addEventListener("click", async event => {
     applyGameHistory({ games: [], stats: { wins: 0, losses: 0 } });
     state.view = "welcome";
     render();
-    toast("Logged out securely");
+    toast(t("toast.loggedOut", "Logged out securely"));
   }
 });
 
@@ -4688,7 +4688,7 @@ app.addEventListener("submit", async event => {
   if (form.id === "challenge-form") {
     const selected = String(data.get("minutes") || "5");
     const minutes = selected === "custom" ? Number(data.get("customMinutes")) : Number(selected);
-    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) { toast("Choose a time control between 1 and 60 minutes."); return; }
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) { toast(t("toast.invalidTimeControl", "Choose a time control between 1 and 60 minutes.")); return; }
     try {
       applySocial(await apiRequest("/api/challenges", { method: "POST", body: {
         friendId: state.modalData?.friendId, minutes, mode: data.get("mode"), rated: data.get("rated") === "true", color: data.get("color")
@@ -4718,12 +4718,12 @@ app.addEventListener("submit", async event => {
       state.modal = null;
       state.modalData = null;
       render();
-      toast("Message reported to BoardCalls moderation.");
+      toast(t("toast.messageReported", "Message reported to BoardCalls moderation."));
     } catch (error) { toast(error.message); }
     return;
   }
   if (form.id === "admin-ban-form") {
-    if (data.get("confirmed") !== "on") { toast("Confirm the moderation action first."); return; }
+    if (data.get("confirmed") !== "on") { toast(t("toast.confirmModerationFirst", "Confirm the moderation action first.")); return; }
     try {
       await apiRequest(`/api/admin/users/${state.modalData?.userId}/ban`, { method: "POST", body: {
         duration: String(data.get("duration") || "24h"), reason: String(data.get("reason") || ""), relatedReportId: state.modalData?.relatedReportId || null
@@ -4731,7 +4731,7 @@ app.addEventListener("submit", async event => {
       state.modal = null;
       state.modalData = null;
       if (state.view === "publicProfile") await refreshCurrentPublicProfile(); else await refreshAdmin();
-      toast("Account suspended.");
+      toast(t("toast.accountSuspended", "Account suspended."));
     } catch (error) { toast(error.message); }
     return;
   }
@@ -4797,7 +4797,7 @@ app.addEventListener("submit", async event => {
       if (state.user.accountStatus === "active" && result.user.username) await refreshAccountData({ rerender: false });
       if (state.user.accountStatus === "active" && result.user.username) connectSocialRealtime();
       state.view = state.user.accountStatus === "active" ? (result.user.username ? "home" : "username") : "suspended";
-      if (state.user.accountStatus === "active") toast("Welcome back to BoardCalls");
+      if (state.user.accountStatus === "active") toast(t("toast.welcomeBack", "Welcome back to BoardCalls"));
     } catch (error) {
       state.authError = error.message;
     } finally {
@@ -4853,7 +4853,7 @@ app.addEventListener("submit", async event => {
   }
   if (form.id === "username-form") {
     const name = String(data.get("username") || "").trim();
-    if (!validateUsername(name).valid) { toast("Please fix the username before continuing"); return; }
+    if (!validateUsername(name).valid) { toast(t("toast.fixUsername", "Please fix the username before continuing")); return; }
     try {
       const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
       applyUser(result.user);
@@ -4875,7 +4875,7 @@ app.addEventListener("submit", async event => {
   }
   if (form.id === "password-change-code-form") {
     const code = String(data.get("code") || "").trim();
-    if (!/^\d{4}$/.test(code)) { toast("Enter the 4-digit code from your email."); return; }
+    if (!/^\d{4}$/.test(code)) { toast(t("toast.enterFourDigitCode", "Enter the 4-digit code from your email.")); return; }
     try {
       const result = await apiRequest("/api/account/password/verify", { method: "POST", body: { code } });
       state.passwordChangeProof = result.proof;
@@ -4909,7 +4909,7 @@ app.addEventListener("submit", async event => {
   }
   if (form.id === "find-friend-form") {
     const username = String(data.get("username") || "").trim();
-    if (!validateUsername(username).valid) { toast("Enter a valid BoardCalls username"); return; }
+    if (!validateUsername(username).valid) { toast(t("toast.enterValidUsername", "Enter a valid BoardCalls username")); return; }
     try {
       applySocial(await apiRequest("/api/friends", { method: "POST", body: { username } }));
       form.reset();
