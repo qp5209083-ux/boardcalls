@@ -17,7 +17,8 @@
 import {
   BOARD_DRAWING_COLOR,
   boardDrawingOverlayHTML,
-  toggleBoardDrawing
+  toggleBoardDrawing,
+  ChessAnnotationController
 } from "./board-drawing.js";
 import { detectPreferredLocale, directionForLocale, languageOptions, normalizeLocale, translate } from "./i18n.js";
 import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
@@ -220,25 +221,7 @@ const dragRuntime = {
   suppressClickUntil: 0
 };
 
-const drawingRuntime = {
-  pointerId: null,
-  pointerType: null,
-  from: null,
-  to: null,
-  board: null,
-  active: false,
-  cancelled: false,
-  startX: 0,
-  startY: 0,
-  lastX: 0,
-  lastY: 0,
-  suppressClickUntil: 0,
-  squares: [],
-  waypoints: [],
-  lastDirX: 0,
-  lastDirY: 0,
-  lastSquare: null
-};
+const boardAnnotation = new ChessAnnotationController();
 
 const iconPaths = {
   home: '<path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/>',
@@ -718,6 +701,10 @@ function playSound(kind) {
     start: [[220, .06], [330, .07], [440, .1]],
     end: [[330, .08], [247, .08], [196, .13]]
   }[kind] || [[220, .06]];
+  if (state.soundsEnabled) {
+    const hapticPatterns = { move: [8], capture: [12], check: [15, 30, 15], checkmate: [20, 40, 20, 40, 20], start: [5, 30, 5, 30, 5], end: [30, 50, 30] };
+    try { navigator.vibrate?.(hapticPatterns[kind] || [8]); } catch {}
+  }
   let start = context.currentTime;
   for (const [frequency, duration] of notes) {
     const oscillator = context.createOscillator();
@@ -989,20 +976,21 @@ function resetPasswordView() {
 
 const blockedNames = ["admin", "moderator", "idiot", "nazi", "racist", "fuck", "shit"];
 
-function validateUsername(value) {
-  const name = value.trim();
+function validateUsername(value, role = null) {
+  const name = value.trim().toLowerCase();
   const letters = (name.match(/[a-z]/gi) || []).length;
   const adjacency = /\._|_\./.test(name);
   const allowed = /^[a-zA-Z0-9_\.]*$/.test(name);
   const offensive = blockedNames.some(word => name.toLowerCase().includes(word));
+  const isAdmin = role === "admin" || role === "owner";
   return {
-    letters: letters >= 3,
+    letters: isAdmin ? letters >= 1 : letters >= 3,
     notNumbers: !/^\d+$/.test(name) && name.length > 0,
     adjacency: !adjacency,
     allowed,
-    length: name.length >= 3 && name.length <= 20,
+    length: isAdmin ? (name.length >= 1 && name.length <= 20) : (name.length >= 3 && name.length <= 20),
     respectful: !offensive,
-    valid: letters >= 3 && !/^\d+$/.test(name) && !adjacency && allowed && name.length >= 3 && name.length <= 20 && !offensive
+    valid: (isAdmin ? letters >= 1 : letters >= 3) && !/^\d+$/.test(name) && !adjacency && allowed && (isAdmin ? name.length >= 1 : name.length >= 3) && name.length <= 20 && !offensive
   };
 }
 
@@ -1174,7 +1162,7 @@ function playerRow(color, isOpponent = false) {
   const caps = capturedPieces(game.history)[color];
   return `<div class="card player-card" data-player-color="${color}">
     ${isOpponent && state.setup.type !== "practice" ? profileAvatar(data.username, "dark", data.avatar) : avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
-    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">${t("game.youBadge", "You")}</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? t("game.white","White") : t("game.black","Black")}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? `<span class="badge" style="margin-left:4px">${t("game.youBadge", "You")}</span>` : ""}</strong><small>${data.rating} · ${color === "w" ? t("game.white","White") : t("game.black","Black")}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
     <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${state.setup.type === "practice" && state.practice.noTimer ? "∞" : formatClock(visibleClock(color))}</time>
   </div>`;
 }
@@ -1242,28 +1230,9 @@ function renderBoardDrawingLayer(preview = null) {
   if (replacement) current.replaceWith(replacement);
 }
 
-function resetDrawingGesture({ refresh = true } = {}) {
-  if (drawingRuntime.pointerId !== null && drawingRuntime.board?.hasPointerCapture?.(drawingRuntime.pointerId)) {
-    try { drawingRuntime.board.releasePointerCapture(drawingRuntime.pointerId); } catch {}
-  }
-  drawingRuntime.board?.classList.remove("drawing-active");
-  drawingRuntime.pointerId = null;
-  drawingRuntime.pointerType = null;
-  drawingRuntime.from = null;
-  drawingRuntime.to = null;
-  drawingRuntime.board = null;
-  drawingRuntime.active = false;
-  drawingRuntime.squares = [];
-  drawingRuntime.waypoints = [];
-  drawingRuntime.lastDirX = 0;
-  drawingRuntime.lastDirY = 0;
-  drawingRuntime.lastSquare = null;
-  if (refresh) renderBoardDrawingLayer();
-}
-
 function clearBoardDrawings({ refresh = true } = {}) {
   state.boardDrawings = [];
-  resetDrawingGesture({ refresh: false });
+  boardAnnotation.setAnnotations([]);
   if (refresh) renderBoardDrawingLayer();
 }
 
@@ -1276,29 +1245,6 @@ function clearBoardDrawingsOnPrimaryPointer(event) {
   toast(t("toast.drawingsCleared", "Drawings cleared"));
 }
 
-function activateBoardDrawing() {
-  if (drawingRuntime.pointerId === null) return;
-  drawingRuntime.active = true;
-  drawingRuntime.squares = [drawingRuntime.from];
-  drawingRuntime.waypoints = [];
-  drawingRuntime.lastDirX = 0;
-  drawingRuntime.lastDirY = 0;
-  drawingRuntime.lastSquare = drawingRuntime.from;
-  drawingRuntime.to = drawingRuntime.from;
-  drawingRuntime.board?.classList.add("drawing-active");
-  renderBoardDrawingLayer({ from: drawingRuntime.from, to: drawingRuntime.from, color: BOARD_DRAWING_COLOR });
-}
-
-function detectDirectionChange(prevSquare, newSquare, lastDirX, lastDirY) {
-  if (!prevSquare || !newSquare || (lastDirX === 0 && lastDirY === 0)) return false;
-  const dx = newSquare.col - prevSquare.col;
-  const dy = newSquare.row - prevSquare.row;
-  if (dx === 0 && dy === 0) return false;
-  const cross = lastDirX * dy - lastDirY * dx;
-  const dot = lastDirX * dx + lastDirY * dy;
-  return Math.abs(cross) > Math.abs(dot) * 0.5;
-}
-
 function beginBoardDrawing(event) {
   if (!["game", "review"].includes(state.view) || !state.game) return;
   if (!desktopBoardDrawingAvailable(event.pointerType)) return;
@@ -1306,73 +1252,38 @@ function beginBoardDrawing(event) {
   if (!from) return;
   const rightMouse = event.pointerType === "mouse" && event.button === 2;
   if (!rightMouse) return;
-  if (drawingRuntime.pointerId !== null) return;
+  if (boardAnnotation.hasActiveGesture()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  drawingRuntime.pointerId = event.pointerId;
-  drawingRuntime.pointerType = event.pointerType || "mouse";
-  drawingRuntime.from = from;
-  drawingRuntime.to = from;
-  drawingRuntime.board = event.target.closest(".chess-board");
-  drawingRuntime.startX = event.clientX;
-  drawingRuntime.startY = event.clientY;
-  drawingRuntime.lastX = event.clientX;
-  drawingRuntime.lastY = event.clientY;
-  drawingRuntime.active = false;
-  drawingRuntime.suppressClickUntil = Date.now();
-  try { drawingRuntime.board?.setPointerCapture?.(event.pointerId); } catch {}
-  activateBoardDrawing();
+  boardAnnotation.pointerDown(event, from);
+  renderBoardDrawingLayer({ from, to: from, color: BOARD_DRAWING_COLOR });
 }
 
 function moveBoardDrawing(event) {
-  if (event.pointerId !== drawingRuntime.pointerId) return;
+  if (!boardAnnotation.hasActiveGesture()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  drawingRuntime.lastX = event.clientX;
-  drawingRuntime.lastY = event.clientY;
-  if (!drawingRuntime.active) return;
-  const target = drawingSquareAtPoint(event.clientX, event.clientY);
-  if (!target || (drawingRuntime.lastSquare?.row === target.row && drawingRuntime.lastSquare?.col === target.col)) return;
-  const squares = drawingRuntime.squares;
-  const lastSquare = drawingRuntime.lastSquare;
-  if (lastSquare && (lastSquare.row !== target.row || lastSquare.col !== target.col)) {
-    if (detectDirectionChange(lastSquare, target, drawingRuntime.lastDirX, drawingRuntime.lastDirY)) {
-      drawingRuntime.waypoints.push({ row: lastSquare.row, col: lastSquare.col });
-    }
-    drawingRuntime.lastDirX = target.col - lastSquare.col;
-    drawingRuntime.lastDirY = target.row - lastSquare.row;
-    drawingRuntime.lastSquare = target;
-    squares.push({ row: target.row, col: target.col });
-    drawingRuntime.to = target;
-    renderBoardDrawingLayer({
-      from: drawingRuntime.from,
-      to: target,
-      color: BOARD_DRAWING_COLOR,
-      via: drawingRuntime.waypoints
-    });
-  }
+  const square = drawingSquareAtPoint(event.clientX, event.clientY);
+  const preview = boardAnnotation.pointerMove(event, square);
+  if (preview) renderBoardDrawingLayer(preview);
 }
 
 function finishBoardDrawing(event) {
-  if (event.pointerId !== drawingRuntime.pointerId) return;
+  if (!boardAnnotation.hasActiveGesture()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  const active = drawingRuntime.active;
-  const from = drawingRuntime.from;
-  const to = drawingSquareAtPoint(event.clientX, event.clientY) || drawingRuntime.to || from;
-  const via = drawingRuntime.waypoints;
-  drawingRuntime.suppressClickUntil = Date.now();
-  resetDrawingGesture({ refresh: false });
-  if (active && from && to) state.boardDrawings = toggleBoardDrawing(state.boardDrawings, from, to, BOARD_DRAWING_COLOR, via);
+  const square = drawingSquareAtPoint(event.clientX, event.clientY);
+  const result = boardAnnotation.pointerUp(event, square);
+  if (result !== null) state.boardDrawings = result;
   renderBoardDrawingLayer();
 }
 
 function cancelBoardDrawing(event) {
-  if (event.pointerId !== drawingRuntime.pointerId) return;
+  if (!boardAnnotation.hasActiveGesture()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  drawingRuntime.suppressClickUntil = Date.now();
-  resetDrawingGesture();
+  boardAnnotation.pointerCancel();
+  renderBoardDrawingLayer();
 }
 
 function promotionSelectorHTML() {
@@ -1393,7 +1304,7 @@ function moveHistoryHTML() {
 
 function chatHTML() {
   return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message-row ${message.mine ? "mine" : ""}">${message.mine ? avatar(state.user.username, "chat-avatar", state.user.avatar) : profileAvatar(opponent().username, "chat-avatar", opponent().avatar)}<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div></div>`).join("")}</div>
-  <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder=t("game.chatPlaceholder","Write a respectful message…") aria-label=t("game.chatMessageAria","Chat message")><button class="btn btn-primary" aria-label="${t("game.send2", "Send")}">${icon("send",16)}</button></form>`;
+  <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder="${t("game.chatPlaceholder","Write a respectful message…")}" aria-label="${t("game.chatMessageAria","Chat message")}"><button class="btn btn-primary" aria-label="${t("game.send2", "Send")}">${icon("send",16)}</button></form>`;
 }
 
 function cameraControlLabel() {
@@ -1477,7 +1388,7 @@ function connectionIndicatorHTML() {
 }
 
 function gamePanelHTML() {
-  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} ${t("game.moves")}</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} t("game.coachHintsNote","Coach hints are enabled. Review highlights appear after the game.")</div>` : ""}</div></section>`;
+  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} ${t("game.moves")}</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} ${t("game.coachHintsNote","Coach hints are enabled. Review highlights appear after the game.")}</div>` : ""}</div></section>`;
   const commLabel = state.setup.mode === "call" ? "Call" : "Chat";
   return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab ${state.gamePanel === "moves" ? "active" : ""}" data-game-panel="moves">${icon("clock",14)} ${t("game.moves")}</button><button class="panel-tab ${state.gamePanel === "comm" ? "active" : ""}" data-game-panel="comm">${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${commLabel}</button></div>
     ${state.gamePanel === "moves" ? `<div class="panel-body">${moveHistoryHTML()}</div>` : (state.setup.mode === "call" ? callHTML() : chatHTML())}
@@ -1505,7 +1416,7 @@ function gameView() {
   return shell(`<div class="game-layout">
     <aside class="game-info">
       ${playerRow(otherColor, true)}
-      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">${t("game.match","Match")}</strong><span class="badge">${state.setup.type === "online" ? t("game.rated","Rated") : state.setup.type === "practice" ? t("nav.practice","Practice") : t("game.private","Private")}</span></div><div class="summary-line"><span>${t("game.mode","Mode")}</span><strong>${state.setup.type === "practice" ? `${escapeHTML(state.practice.bot?.level || "Bot")} ${t("game.training"," training")}` : state.setup.mode === "call" ? t("game.voiceVideo","Voice + optional video") : t("game.textChat","Text chat")}</strong></div><div class="summary-line"><span>${t("game.color","Color")}</span><strong>${t("game.you",t("game.you","You"))} ${state.playerColor === "w" ? t("game.white","White") : t("game.black","Black")}</strong></div>${state.setup.type === "practice" ? `<div class="summary-line"><span>${t("game.ratingImpact","Rating impact")}</span><strong>${t("game.none","None")}</strong></div>` : `<button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} ${t("game.safetyTools","Safety tools")}</button>`}</div>
+      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">${t("game.match","Match")}</strong><span class="badge">${state.setup.type === "online" ? t("game.rated","Rated") : state.setup.type === "practice" ? t("nav.practice","Practice") : t("game.private","Private")}</span></div><div class="summary-line"><span>${t("game.mode","Mode")}</span><strong>${state.setup.type === "practice" ? `${escapeHTML(state.practice.bot?.level || "Bot")} ${t("game.training"," training")}` : state.setup.mode === "call" ? t("game.voiceVideo","Voice + optional video") : t("game.textChat","Text chat")}</strong></div><div class="summary-line"><span>${t("game.color","Color")}</span><strong>${t("game.you","You")} ${state.playerColor === "w" ? t("game.white","White") : t("game.black","Black")}</strong></div>${state.setup.type === "practice" ? `<div class="summary-line"><span>${t("game.ratingImpact","Rating impact")}</span><strong>${t("game.none","None")}</strong></div>` : `<button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} ${t("game.safetyTools","Safety tools")}</button>`}</div>
       <div class="game-status">${gameStatusText()}</div>
       ${playerRow(state.playerColor, false)}
     </aside>
@@ -1781,7 +1692,7 @@ function reviewAnalytics() {
       b: Object.fromEntries(["Brilliant","Great Move","Best Move","Excellent",t("game.connectionGood","Good"),"Book","Inaccuracy","Mistake","Blunder","Missed Win"].map(category => [category, records.filter(move => move.color === "b" && move.classification === category).length]))
     },
     averageCentipawnLoss: { w: 0, b: 0 },
-    gameRating: { w: safeRating(state.playerColor === "w" ? state.user.rating : opponent().rating), b: safeRating(state.playerColor === "b" ? state.user.rating : opponent().rating) },
+    gameRating: { w: null, b: null },
     phases: { w: {}, b: {} },
     result: state.game.winner === "w" ? "1–0" : state.game.winner === "b" ? "0–1" : "½–½",
     blunders: playerMoves.filter(move => move.classification === "Blunder").length,
@@ -1911,9 +1822,10 @@ function phaseIndicator(metrics) {
 function gameRatingHTML(analysis) {
   const whiteName = state.playerColor === "w" ? state.user.username : opponent().username;
   const blackName = state.playerColor === "b" ? state.user.username : opponent().username;
-  return `<section class="card card-pad game-rating-card"><div class="section-head"><div><div class="eyebrow">Engine performance</div><h2>Game Rating</h2></div><span class="badge">Analysis based</span></div>
-    <div class="game-rating-players"><div class="white">${profileName(whiteName)}<small>White</small><strong>${analysis.gameRating.w}</strong><span>${analysis.accuracy.w}% accuracy · ${analysis.averageCentipawnLoss.w} ACPL</span></div><div class="black">${profileName(blackName)}<small>Black</small><strong>${analysis.gameRating.b}</strong><span>${analysis.accuracy.b}% accuracy · ${analysis.averageCentipawnLoss.b} ACPL</span></div></div>
-    <div class="phase-rating-table"><div class="phase-rating-head"><strong>Phase</strong><span>White</span><span>Black</span></div>${[["opening",t("review.opening", "Opening")],["middlegame",t("review.middlegame", "Middlegame")],["endgame",t("review.endgame", "Endgame")]].map(([phase,label]) => `<div class="phase-rating-row"><strong>${label}</strong>${phaseIndicator(analysis.phases.w?.[phase])}${phaseIndicator(analysis.phases.b?.[phase])}</div>`).join("")}</div>
+  return `<section class="card card-pad game-rating-card"><div class="section-head"><div><div class="eyebrow">${t("review.enginePerformance", "Engine performance")}</div><h2>${t("review.estimatedPerformance", "Estimated performance")}</h2></div><span class="badge">${t("review.basedOnAccuracy", "Based on accuracy")}</span></div>
+    <div class="game-rating-players"><div class="white">${profileName(whiteName)}<small>${t("review.white", "White")}</small><strong>${analysis.gameRating.w ?? "—"}</strong><span>${analysis.accuracy.w}% ${t("review.accuracy", "accuracy")} · ${analysis.averageCentipawnLoss.w} ACPL</span></div><div class="black">${profileName(blackName)}<small>${t("review.black", "Black")}</small><strong>${analysis.gameRating.b ?? "—"}</strong><span>${analysis.accuracy.b}% ${t("review.accuracy", "accuracy")} · ${analysis.averageCentipawnLoss.b} ACPL</span></div></div>
+    <p class="muted" style="margin:8px 0 0"><small>${t("review.ratingDisclaimer", "Estimated from accuracy score using a standard performance rating formula. Not a FIDE rating.")}</small></p>
+    <div class="phase-rating-table"><div class="phase-rating-head"><strong>${t("review.phase", "Phase")}</strong><span>${t("review.white", "White")}</span><span>${t("review.black", "Black")}</span></div>${[["opening",t("review.opening", "Opening")],["middlegame",t("review.middlegame", "Middlegame")],["endgame",t("review.endgame", "Endgame")]].map(([phase,label]) => `<div class="phase-rating-row"><strong>${label}</strong>${phaseIndicator(analysis.phases.w?.[phase])}${phaseIndicator(analysis.phases.b?.[phase])}</div>`).join("")}</div>
   </section>`;
 }
 
@@ -2050,7 +1962,7 @@ function friendsView() {
     const socialSections = `${incomingChallenges ? `<section class="card card-pad incoming-challenges"><div class="section-head"><div><h2>${t("challenge.incoming", "Incoming challenges")}</h2><p class="muted">${t("challenge.friend", "Game challenges")}</p></div><span class="badge">${state.challenges.filter(challenge => challenge.direction === "incoming").length}</span></div><div class="stack">${incomingChallenges}</div></section>` : ""}${requests ? `<section class="card card-pad"><div class="section-head"><div><h2>${t("friends.requests", "Friend requests")}</h2><p class="muted">${t("common.accept", "Accept")} · ${t("common.decline", "Decline")} · ${t("common.block", "Block")}</p></div><span class="badge">${state.friendRequests.length}</span></div><div class="stack">${requests}</div></section>` : ""}`;
     return shell(`${tabs}<div class="page-grid"><div class="stack">${socialSections}<section class="card card-pad"><div class="section-head"><div><h2>${t("friends.list", "Friends list")}</h2><p class="muted">BoardCalls</p></div><span class="badge">${state.friendsOnline} ${t("common.online", "online")} · ${state.friends.length}</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" aria-label="${t("nav.friends", "Friends")}" placeholder="${t("nav.friends", "Friends")}" ${state.friends.length ? "" : "disabled"}></div><div id="friend-list" class="stack" style="margin-top:17px">${friendCards}</div></section>${sent ? `<section class="card card-pad"><h2>${t("friends.sent", "Sent requests")}</h2>${sent}</section>` : ""}</div>${findPlayer}</div>`);
   }
-  const conversations = state.conversations.length ? state.conversations.map(conversation => `<button class="conversation-row ${state.activeConversation?.id === conversation.id ? "active" : ""}" data-action="open-conversation" data-conversation-id="${conversation.id}">${avatar(conversation.friend.username,"",conversation.friend.avatar)}<span class="grow"><strong class="player-name-wrap">${escapeHTML(conversation.friend.username)}${ownerBadge(conversation.friend.role)}</strong><small>${escapeHTML(conversation.latestMessage?.text || t("friends.startConversation", "Start a conversation"))}</small></span><span class="conversation-meta"><time>${conversation.latestMessage ? gameWhen(conversation.latestMessage.createdAt) : ""}</time>${conversation.unreadCount ? `<b>${Math.min(99,conversation.unreadCount)}</b>` : ""}</span></button>`).join("") : `<div class="empty-state">${icon("message",34)}<h3>${t("friends.noConversationsYet", "No conversations yet")}</h3><p>${t("friends.openChatFromCard", "Open chat from a friend's card")}</p><button class="btn btn-light btn-sm" data-friends-tab="friends">${t("friends.viewFriends", "View friends")}</button></div>`;
+  const conversations = state.conversations.length ? state.conversations.map(conversation => `<button class="conversation-row ${state.activeConversation?.id === conversation.id ? "active" : ""}" data-action="open-conversation" data-conversation-id="${conversation.id}">${avatar(conversation.friend.username,"",conversation.friend.avatar)}<span class="grow">${profileName(conversation.friend.username,"",conversation.friend.role,conversation.friend.countryCode)}<small>${escapeHTML(conversation.latestMessage?.text || t("friends.startConversation", "Start a conversation"))}</small></span><span class="conversation-meta"><time>${conversation.latestMessage ? gameWhen(conversation.latestMessage.createdAt) : ""}</time>${conversation.unreadCount ? `<b>${Math.min(99,conversation.unreadCount)}</b>` : ""}</span></button>`).join("") : `<div class="empty-state">${icon("message",34)}<h3>${t("friends.noConversationsYet", "No conversations yet")}</h3><p>${t("friends.openChatFromCard", "Open chat from a friend's card")}</p><button class="btn btn-light btn-sm" data-friends-tab="friends">${t("friends.viewFriends", "View friends")}</button></div>`;
   const active = state.activeConversation;
   const messages = state.directChatStatus === "loading" ? `<div class="empty-state"><span class="spinner"></span><p>${t("friends.loadingMessages", "Loading messages")}</p></div>` : state.directMessages.length ? state.directMessages.map(message => `<div class="direct-message ${message.mine ? "mine" : "theirs"}"><div class="direct-message-bubble"><p>${escapeHTML(message.text)}</p><small>${new Date(message.createdAt).toLocaleString([], { month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" })}</small></div>${message.mine ? "" : `<button class="message-report" data-action="report-direct-message" data-message-id="${message.id}" title="${t("friends.reportMessage", "Report message")}">${icon("flag",13)}</button>`}</div>`).join("") : `<div class="empty-state">${icon("message",30)}<h3>${t("friends.sayHello", "Say hello")}</h3><p>${t("friends.messagesPrivate", "Private messages stay between you and your friend")}</p></div>`;
   const panel = active ? `<section class="direct-chat-panel"><header><button class="btn btn-ghost btn-icon chat-mobile-back" data-action="close-conversation">${icon("chevronLeft",18)}</button>${profileAvatar(active.friend.username,"",active.friend.avatar)}<div class="grow">${profileName(active.friend.username,"",active.friend.role)}<small>${active.friend.online ? t("friends.online", "Online") : t("friends.offline", "Offline")}</small></div><button class="btn btn-light btn-sm" data-profile="${escapeHTML(active.friend.username)}">${t("friends.profile", "View profile")}</button></header><div class="direct-message-list" id="direct-message-list">${messages}</div>${active.canMessage ? `<form id="direct-chat-form" class="direct-chat-compose"><input type="hidden" name="conversationId" value="${active.id}"><input name="message" maxlength="2000" autocomplete="off" placeholder="${t("friends.messagePlaceholder", "Message...")} ${escapeHTML(active.friend.username)}" aria-label="${t("friends.privateMessage", "Private message")}" required><button class="btn btn-primary btn-icon" aria-label="${t("friends.sendMessage", "Send message")}">${icon("send",17)}</button></form>` : `<div class="chat-unavailable">${icon("shield",16)} ${escapeHTML(active.unavailableReason || t("friends.newMessagesUnavailable", "New messages not available"))}</div>`}</section>` : `<section class="direct-chat-panel direct-chat-placeholder"><div class="empty-state">${icon("message",38)}<h3>${t("friends.selectConversation", "Select a conversation")}</h3><p>${t("friends.privateMessagesStay", "Private messages stay on this device")}</p></div></section>`;
@@ -2153,7 +2065,7 @@ function publicProfileView() {
   if (state.publicProfileStatus === "error" || !state.publicProfile) return publicProfileFrame(`<section class="card card-pad public-profile-error">${icon("user",36)}<h2>${escapeHTML(state.publicProfileError || t("profile.playerNotFound", "Player not found"))}</h2><p>${state.publicProfileError === "Player not found." ? t("profile.checkUsername", "Check username") : t("profile.couldNotLoad", "Could not load")}</p><button class="btn btn-light" data-action="profile-back">${t("profile.back", "Back")}</button></section>`);
   const profile = state.publicProfile;
   const unavailable = profile.relationship?.status === "unavailable";
-  return publicProfileFrame(`<div class="public-profile-layout"><div class="stack"><section class="card profile-hero public-profile-hero"><div class="profile-user">${avatar(profile.username,"lg",profile.avatar)}<div><div class="row public-profile-name-row"><h2 class="player-name-wrap">${escapeHTML(profile.username)}${ownerBadge(profile.role)}</h2>${!profile.limited ? `<span class="status ${profile.online ? "online" : ""}"></span><span class="profile-presence">${profile.inGame ? t("profile.inAGame", "In a game") : profile.online ? t("profile.onlineStatus", "Online status") : t("profile.offlineProfile", "Offline status")}</span>` : ""}</div><p>${profile.createdAt ? `${t("profile.memberSince", "Member since")} ${new Date(profile.createdAt).toLocaleDateString([], { month: "long", year: "numeric" })}` : t("profile.boardCallsMember", "BoardCalls member")}</p></div><button class="btn btn-light btn-sm public-profile-back" data-action="profile-back">${icon("chevronLeft",14)} ${t("profile.back", "Back")}</button></div>${!profile.limited ? `<div class="profile-stats"><div class="profile-stat"><small>${t("profile.currentRapidRatingLabel", "Current rapid rating")}</small><strong>${profile.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${profile.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${profile.losses}</strong></div><div class="profile-stat"><small>${t("profile.winRate", "Win rate")}</small><strong>${profile.winRate}%</strong></div></div>` : ""}</section>
+  return publicProfileFrame(`<div class="public-profile-layout"><div class="stack"><section class="card profile-hero public-profile-hero"><div class="profile-user">${avatar(profile.username,"lg",profile.avatar)}<div><div class="row public-profile-name-row"><h2 class="player-name-wrap">${profileName(profile.username, "", profile.role, profile.countryCode)}</h2>${!profile.limited ? `<span class="status ${profile.online ? "online" : ""}"></span><span class="profile-presence">${profile.inGame ? t("profile.inAGame", "In a game") : profile.online ? t("profile.onlineStatus", "Online status") : t("profile.offlineProfile", "Offline status")}</span>` : ""}</div><p>${profile.createdAt ? `${t("profile.memberSince", "Member since")} ${new Date(profile.createdAt).toLocaleDateString([], { month: "long", year: "numeric" })}` : t("profile.boardCallsMember", "BoardCalls member")}</p></div><button class="btn btn-light btn-sm public-profile-back" data-action="profile-back">${icon("chevronLeft",14)} ${t("profile.back", "Back")}</button></div>${!profile.limited ? `<div class="profile-stats"><div class="profile-stat"><small>${t("profile.currentRapidRatingLabel", "Current rapid rating")}</small><strong>${profile.rating}</strong></div><div class="profile-stat"><small>Wins</small><strong>${profile.wins}</strong></div><div class="profile-stat"><small>Losses</small><strong>${profile.losses}</strong></div><div class="profile-stat"><small>${t("profile.winRate", "Win rate")}</small><strong>${profile.winRate}%</strong></div></div>` : ""}</section>
     ${unavailable ? `<section class="card card-pad interaction-limited">${icon("shield",30)}<h3>${t("profile.cannotInteract", "Cannot interact")}</h3><p>${t("profile.boardCallsLimits", "BoardCalls limits apply")}</p></section>` : `<section class="card card-pad"><div class="section-head"><div><h3>${t("profile.playerActions", "Player actions")}</h3><p class="muted">${profile.relationship?.status === "friends" ? t("profile.youAreFriends", "You are friends") : t("profile.relationshipActions", "Relationship actions")}</p></div></div><div class="public-profile-actions">${publicProfileActions(profile)}</div></section>`}
     ${!profile.limited ? `<section class="card card-pad"><div class="section-head"><div><h3>${t("profile.recentPublicMatches", "Recent public matches")}</h3><p class="muted">Online games only · Practice is kept separate</p></div><span class="badge">${profile.totalGames} ${t("profile.total", "Total")}</span></div>${publicProfileGames(profile.recentGames)}</section>` : ""}</div>
     ${!profile.limited ? `<aside class="stack"><section class="card card-pad public-profile-record"><div class="eyebrow">${t("profile.publicRecord", "Public record")}</div><strong>${profile.rating}</strong><span>${t("profile.currentRapidRatingLabel", "Current rapid rating")}</span><div class="stats-row"><div class="stat"><small>${t("profile.games2", "Games")}</small><strong>${profile.totalGames}</strong></div><div class="stat"><small>${t("profile.draws", "Draws")}</small><strong>${profile.draws}</strong></div><div class="stat"><small>${t("profile.winRate", "Win rate")}</small><strong>${profile.winRate}%</strong></div></div></section><section class="card card-pad"><h3>${t("profile.shareProfile", "Share profile")}</h3><p class="muted">${t("profile.directUrl", "Direct URL")}</p><button class="btn btn-light wide" data-action="copy-profile-link" data-username="${escapeHTML(profile.username)}">${icon("copy",15)} ${t("profile.copyProfileLink", "Copy profile link")}</button></section></aside>` : ""}</div>`);
@@ -2189,7 +2101,7 @@ async function refreshAdmin(query = state.admin.query) {
 function adminView() {
   if (!["admin", "owner"].includes(state.user.role)) return shell(`<section class="card card-pad interaction-limited">${icon("shield",34)}<h2>${t("admin.accessDenied", "Access denied")}</h2><p>${t("admin.staffOnly", "Staff only")}</p></section>`);
   if (state.admin.status === "loading") return shell(`<section class="card card-pad empty-state"><span class="spinner"></span><h2>${t("admin.loadingModeration", "Loading moderation panel")}</h2></section>`);
-  const users = state.admin.users.length ? state.admin.users.map(user => `<article class="admin-user-row">${profileAvatar(user.username,"",user.avatar)}<div class="grow"><div class="player-name-wrap"><strong>${escapeHTML(user.username)}</strong>${ownerBadge(user.role)}</div><small>${escapeHTML(user.email)} · ${user.rating} rating · ${escapeHTML(user.accountStatus)}</small><span>${user.reportsCount} reports · ${user.warningsCount} warnings · ${user.banCount} bans</span></div><div class="actions"><button class="btn btn-light btn-sm" data-profile="${escapeHTML(user.username)}">${t("admin.profile2", "Profile")}</button>${user.id === state.user.id || user.role === "owner" ? "" : user.accountStatus === "active" ? `<button class="btn btn-light btn-sm" data-action="admin-warn" data-user-id="${user.id}" data-name="${escapeHTML(user.username)}">${t("admin.warn", "Warn")}</button><button class="btn btn-danger btn-sm" data-action="admin-ban" data-user-id="${user.id}" data-name="${escapeHTML(user.username)}">${t("admin.ban", "Ban")}</button>` : `<button class="btn btn-primary btn-sm" data-action="admin-unban" data-user-id="${user.id}" data-name="${escapeHTML(user.username)}">${t("admin.unban", "Unban")}</button>`}</div></article>`).join("") : `<div class="empty-state">${icon("search",30)}<h3>${t("admin.noUsersFound", "No users found")}</h3></div>`;
+  const users = state.admin.users.length ? state.admin.users.map(user => `<article class="admin-user-row">${profileAvatar(user.username,"",user.avatar)}<div class="grow"><div class="player-name-wrap">${profileName(user.username,"",user.role)}</div><small>${escapeHTML(user.email)} · ${user.rating} rating · ${escapeHTML(user.accountStatus)}</small><span>${user.reportsCount} reports · ${user.warningsCount} warnings · ${user.banCount} bans</span></div><div class="actions"><button class="btn btn-light btn-sm" data-profile="${escapeHTML(user.username)}">${t("admin.profile2", "Profile")}</button>${user.id === state.user.id || user.role === "owner" ? "" : user.accountStatus === "active" ? `<button class="btn btn-light btn-sm" data-action="admin-warn" data-user-id="${user.id}" data-name="${escapeHTML(user.username)}">${t("admin.warn", "Warn")}</button><button class="btn btn-danger btn-sm" data-action="admin-ban" data-user-id="${user.id}" data-name="${escapeHTML(user.username)}">${t("admin.ban", "Ban")}</button>` : `<button class="btn btn-primary btn-sm" data-action="admin-unban" data-user-id="${user.id}" data-name="${escapeHTML(user.username)}">${t("admin.unban", "Unban")}</button>`}</div></article>`).join("") : `<div class="empty-state">${icon("search",30)}<h3>${t("admin.noUsersFound", "No users found")}</h3></div>`;
   const reports = state.admin.reports.length ? state.admin.reports.map(report => `<article class="moderation-report"><div class="row between"><div><strong>${identityLabel(report.target?.username || "Player", report.target?.role)}</strong><span class="badge ${report.status === "open" ? "red" : ""}">${escapeHTML(report.status)}</span></div><small>${gameWhen(report.createdAt)}</small></div><p>${escapeHTML(report.details || report.category || "User report")}</p>${report.metadata?.contentSnapshot ? `<blockquote>${escapeHTML(report.metadata.contentSnapshot)}</blockquote>` : ""}<div class="actions"><button class="btn btn-light btn-sm" data-profile="${escapeHTML(report.target?.username || "")}">${t("admin.viewProfile", "View profile")}</button>${report.status === "open" ? `<button class="btn btn-light btn-sm" data-action="admin-report-resolution" data-report-id="${report.id}" data-resolution="dismiss">${t("admin.dismiss", "Dismiss")}</button><button class="btn btn-primary btn-sm" data-action="admin-report-resolution" data-report-id="${report.id}" data-resolution="resolve">${t("admin.resolve", "Resolve")}</button><button class="btn btn-danger btn-sm" data-action="admin-ban" data-user-id="${report.target?.id || ""}" data-name="${escapeHTML(report.target?.username || "Player")}" data-report-id="${report.id}">${t("admin.ban", "Ban")}</button>` : ""}</div></article>`).join("") : `<div class="empty-state">${icon("shield",30)}<h3>${t("admin.noReports", "No reports")}</h3><p>${t("admin.reportsAppearHere", "Reports will appear here")}</p></div>`;
   const history = state.admin.history.length ? state.admin.history.map(action => {
     const canUnban = action.target?.id && action.target.accountStatus !== "active";
@@ -2226,9 +2138,9 @@ function settingsContent() {
     return `<h2>${t("settings.language")}</h2><p class="muted">BoardCalls · ${t("settings.language")}</p><div class="setting-row"><div><h4>${t("settings.language")}</h4><p>${languageOptions.find(option => option.code === selectedLanguage)?.name || "English"}</p></div><select id="language-setting" aria-label="${t("settings.language")}">${languageOptions.map(option => `<option value="${option.code}" ${selectedLanguage === option.code ? "selected" : ""}>${escapeHTML(option.name)}</option>`).join("")}</select></div>`;
   }
   if (state.settingsTab === "Gameplay") return `<h2>${t("settings.gameplay")}</h2><p class="muted">${t("settings.gameplayDesc", "Control how the board behaves during live games.")}</p><div class="setting-row"><div><h4>${t("settings.premove", "Premove")}</h4><p>${t("settings.premoveDesc", "Queue a long sequence while your opponent is thinking. Each move executes only on your next legal turn and is revalidated by the server.")}</p></div><label class="toggle"><input id="premove-setting" type="checkbox" ${state.user.preferences?.premove !== false ? "checked" : ""}><span></span></label></div>`;
-  if (state.settingsTab === "Notifications") return `<h2>${t("settings.notifications", "Notifications")}</h2><p class="muted">${t("settings.notificationsDesc", "Choose what BoardCalls should tell you about.")}</p>${[[t("settings.notifFriendRequests","Friend requests"),t("settings.notifFriendRequestsDesc","When another player adds you"),true],[t("settings.notifGameInvites","Game invites"),t("settings.notifGameInvitesDesc","When friends invite you to play"),true],[t("settings.notifLessonReminders","Lesson reminders"),t("settings.notifLessonRemindersDesc","A friendly weekly learning reminder"),false],[t("settings.notifRatingUpdates","Rating updates"),t("settings.notifRatingUpdatesDesc","A summary after rated games"),true]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}`;
+  if (state.settingsTab === "Notifications") return `<h2>${t("settings.notifications", "Notifications")}</h2><p class="muted">${t("settings.notificationsDesc", "Choose what BoardCalls should tell you about.")}</p>${[[t("settings.notifFriendRequests","Friend requests"),t("settings.notifFriendRequestsDesc","When another player adds you"),"notifFriendRequests",state.user.preferences?.notifFriendRequests !== false],[t("settings.notifGameInvites","Game invites"),t("settings.notifGameInvitesDesc","When friends invite you to play"),"notifGameInvites",state.user.preferences?.notifGameInvites !== false],[t("settings.notifLessonReminders","Lesson reminders"),t("settings.notifLessonRemindersDesc","A friendly weekly learning reminder"),"notifLessonReminders",state.user.preferences?.notifLessonReminders === true],[t("settings.notifRatingUpdates","Rating updates"),t("settings.notifRatingUpdatesDesc","A summary after rated games"),"notifRatingUpdates",state.user.preferences?.notifRatingUpdates !== false]].map(([a,b,key,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" data-notif-pref="${key}" ${on?"checked":""}><span></span></label></div>`).join("")}`;
   if (state.settingsTab === "Audio & camera") return `<h2>${t("settings.audio", "Audio & camera")}</h2><p class="muted">${t("settings.audioCameraDesc", "Set defaults for games and Call Mode. Camera always starts off.")}</p><div class="setting-row"><div><h4>${t("settings.chessMoveSounds", "Chess move sounds")}</h4><p>${t("settings.chessMoveSoundsDesc", "Move, capture, check, checkmate, start, and end cues.")}</p></div><button class="btn btn-light btn-sm" data-action="toggle-sounds" aria-pressed="${state.soundsEnabled}">${state.soundsEnabled ? t("settings.turnOff","Turn off") : t("settings.turnOn","Turn on")}</button></div><div class="setting-row"><div><h4>${t("settings.microphone", "Microphone")}</h4><p>${t("settings.microphoneDesc", "Default system microphone")}</p></div><select style="width:210px;min-height:40px"><option>${t("settings.systemDefault","System default")}</option><option>${t("settings.externalMicrophone","External microphone")}</option></select></div><div class="setting-row"><div><h4>${t("settings.speaker", "Speaker")}</h4><p>${t("settings.speakerDesc", "Where call audio is played")}</p></div><select style="width:210px;min-height:40px"><option>${t("settings.systemDefault","System default")}</option><option>${t("settings.headphones","Headphones")}</option></select></div><div class="setting-row"><div><h4>${t("settings.joinMicOn", "Join with microphone on")}</h4><p>${t("settings.joinMicOnDesc", "You can mute at any point during a game.")}</p></div><label class="toggle"><input type="checkbox" checked><span></span></label></div><div class="setting-row"><div><h4>${t("settings.cameraOnByDefault", "Camera on by default")}</h4><p>${t("settings.cameraOnByDefaultDesc", "For your privacy, this setting is always off.")}</p></div><label class="toggle"><input type="checkbox"><span></span></label></div><button class="btn btn-light btn-sm" data-action="device-test">${icon("volume",14)} ${t("settings.testDevices","Test devices")}</button>`;
-  if (state.settingsTab === "Privacy") return `<h2>${t("settings.privacy", "Privacy")}</h2><p class="muted">${t("settings.privacyDesc", "Control who can contact you and view your activity.")}</p>${[[t("settings.privacyShowOnline","Show online status"),t("settings.privacyShowOnlineDesc","Friends can see when you're available"),true],[t("settings.privacyAllowFriendRequests","Allow friend requests"),t("settings.privacyAllowFriendRequestsDesc","Players can add you by username"),true],[t("settings.privacyShowMatchHistory","Show match history"),t("settings.privacyShowMatchHistoryDesc","Other players can see your recent games"),true],[t("settings.privacyMessagesNonFriends","Messages from non-friends"),t("settings.privacyMessagesNonFriendsDesc","Allow post-game messages from opponents"),false]].map(([a,b,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}<div class="setting-row"><div><h4>${t("settings.privacyPolicy","Privacy Policy")}</h4><p>${t("settings.privacyPolicyDesc","See how BoardCalls collects, uses, and protects your information.")}</p></div><a class="btn btn-light btn-sm" href="/privacy-policy" data-route="privacyPolicy">${t("settings.viewPolicy","View policy")}</a></div>`;
+  if (state.settingsTab === "Privacy") return `<h2>${t("settings.privacy", "Privacy")}</h2><p class="muted">${t("settings.privacyDesc", "Control who can contact you and view your activity.")}</p>${[[t("settings.privacyShowOnline","Show online status"),t("settings.privacyShowOnlineDesc","Friends can see when you're available"),"privacyShowOnline",true],[t("settings.privacyAllowFriendRequests","Allow friend requests"),t("settings.privacyAllowFriendRequestsDesc","Players can add you by username"),"privacyAllowFriendRequests",true],[t("settings.privacyShowMatchHistory","Show match history"),t("settings.privacyShowMatchHistoryDesc","Other players can see your recent games"),"privacyShowMatchHistory",true],[t("settings.privacyMessagesNonFriends","Messages from non-friends"),t("settings.privacyMessagesNonFriendsDesc","Allow post-game messages from opponents"),"privacyMessagesNonFriends",false]].map(([a,b,key,on])=>`<div class="setting-row"><div><h4>${a}</h4><p>${b}</p></div><label class="toggle"><input type="checkbox" ${on?"checked":""}><span></span></label></div>`).join("")}<div class="setting-row"><div><h4>${t("settings.privacyPolicy","Privacy Policy")}</h4><p>${t("settings.privacyPolicyDesc","See how BoardCalls collects, uses, and protects your information.")}</p></div><a class="btn btn-light btn-sm" href="/privacy-policy" data-route="privacyPolicy">${t("settings.viewPolicy","View policy")}</a></div>`;
   return `<h2>${t("settings.blocked", "Blocked users")}</h2><p class="muted">${t("settings.blockedUsersDesc", "Blocked players cannot message, call, invite, or add you.")}</p>${state.blockedUsers.length ? `<div class="stack">${state.blockedUsers.map(player => `<div class="friend-card">${profileAvatar(player.username,"",player.avatar)}<div class="grow">${profileName(player.username)}<div class="muted" style="font-size:11px">${t("settings.blockedStatus","Blocked")}</div></div><button class="btn btn-light btn-sm" data-action="unblock-user" data-user-id="${player.id}">${t("settings.unblock","Unblock")}</button></div>`).join("")}</div>` : `<div class="empty-state">${icon("shield",32)}<h3 style="margin:12px 0 4px;color:var(--ink)">${t("settings.blockedListEmpty","Your block list is empty")}</h3><p>${t("settings.blockedListEmptyDesc","You can block someone from their friend card or a friend request.")}</p></div>`}`;
 }
 
@@ -4162,10 +4074,6 @@ document.addEventListener("keydown", event => {
 });
 
 app.addEventListener("click", async event => {
-  if (Date.now() < drawingRuntime.suppressClickUntil && event.target.closest("[data-board-square]")) {
-    event.preventDefault();
-    return;
-  }
   if (Date.now() < dragRuntime.suppressClickUntil && event.target.closest("[data-square]")) {
     event.preventDefault();
     return;
@@ -4535,7 +4443,7 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "view-profile-search") {
-    const username = document.querySelector('#find-friend-form input[name="username"]')?.value.trim();
+    const username = (document.querySelector('#find-friend-form input[name="username"]')?.value || "").trim().toLowerCase();
     if (!validateUsername(username || "").valid) { toast(t("toast.enterValidUsername", "Enter a valid BoardCalls username")); return; }
     await loadPublicProfile(username);
     return;
@@ -4624,8 +4532,8 @@ app.addEventListener("click", async event => {
   }
   if (action === "edit-profile") { state.modal = "profile"; render(); }
   if (action === "save-profile") {
-    const name = document.querySelector("#profile-name")?.value || "";
-    if (!validateUsername(name).valid) { toast(t("toast.enterValidUsernameRespectful", "Please enter a valid, respectful username")); return; }
+    const name = (document.querySelector("#profile-name")?.value || "").trim().toLowerCase();
+    if (!validateUsername(name, state.user.role).valid) { toast(t("toast.enterValidUsernameRespectful", "Please enter a valid, respectful username")); return; }
     try {
       const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
       applyUser(result.user);
@@ -4853,8 +4761,8 @@ app.addEventListener("submit", async event => {
     return;
   }
   if (form.id === "username-form") {
-    const name = String(data.get("username") || "").trim();
-    if (!validateUsername(name).valid) { toast(t("toast.fixUsername", "Please fix the username before continuing")); return; }
+    const name = String(data.get("username") || "").trim().toLowerCase();
+    if (!validateUsername(name, state.user.role).valid) { toast(t("toast.fixUsername", "Please fix the username before continuing")); return; }
     try {
       const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
       applyUser(result.user);
@@ -4909,7 +4817,7 @@ app.addEventListener("submit", async event => {
     return;
   }
   if (form.id === "find-friend-form") {
-    const username = String(data.get("username") || "").trim();
+    const username = String(data.get("username") || "").trim().toLowerCase();
     if (!validateUsername(username).valid) { toast(t("toast.enterValidUsername", "Enter a valid BoardCalls username")); return; }
     try {
       applySocial(await apiRequest("/api/friends", { method: "POST", body: { username } }));
@@ -5082,6 +4990,19 @@ app.addEventListener("change", async event => {
   if (event.target.id === "move-sounds-setting") {
     updateSoundPreference(event.target.checked);
     toast(event.target.checked ? "Chess sounds on" : "Chess sounds off");
+  }
+  if (event.target.dataset.notifPref) {
+    const key = event.target.dataset.notifPref;
+    const previous = state.user.preferences?.[key];
+    try {
+      const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { [key]: event.target.checked } });
+      applyUser(result.user);
+      render();
+    } catch (error) {
+      event.target.checked = !event.target.checked;
+      toast(error.message);
+    }
+    return;
   }
   if (event.target.id === "profile-avatar-file") {
     try {

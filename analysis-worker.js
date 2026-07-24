@@ -19,6 +19,7 @@ const BOOK_LINES = [
 const CONFIG = {
   depth: 2,
   endgameDepth: 3,
+  quiescenceDepth: 4,
   thresholds: { excellent: .018, good: .055, inaccuracy: .12, mistake: .25 },
   uniqueMoveGap: .075
 };
@@ -57,12 +58,39 @@ function positionalEvaluation(game) {
   return Math.round(score * 100) / 100;
 }
 
+function quiescence(game, alpha, beta, ply) {
+  if (game.status !== "active") {
+    const score = positionalEvaluation(game);
+    return { score: Math.abs(score) >= MATE_SCORE ? score - Math.sign(score) * ply : score, pv: [] };
+  }
+  const stand = positionalEvaluation(game);
+  if (stand >= beta) return { score: beta, pv: [] };
+  alpha = Math.max(alpha, stand);
+  if (ply >= CONFIG.quiescenceDepth) return { score: alpha, pv: [] };
+  const captures = orderedMoves(game).filter(m => m.capture || m.promotion);
+  if (!captures.length) return { score: stand, pv: [] };
+  let bestScore = stand;
+  let bestPv = [];
+  for (const move of captures) {
+    const child = cloneGame(game);
+    if (!playMove(child, move)) continue;
+    const result = quiescence(child, alpha, beta, ply + 1);
+    if (result.score > bestScore) {
+      bestScore = result.score;
+      bestPv = [moveKey(move), ...result.pv];
+    }
+    alpha = Math.max(alpha, bestScore);
+    if (alpha >= beta) break;
+  }
+  return { score: bestScore, pv: bestPv };
+}
+
 function search(game, depth, alpha = -Infinity, beta = Infinity, ply = 0) {
   if (game.status !== "active") {
     const score = positionalEvaluation(game);
     return { score: Math.abs(score) >= MATE_SCORE ? score - Math.sign(score) * ply : score, pv: [] };
   }
-  if (depth <= 0) return { score: positionalEvaluation(game), pv: [] };
+  if (depth <= 0) return quiescence(game, alpha, beta, ply);
   const maximizing = game.turn === "w";
   let bestScore = maximizing ? -Infinity : Infinity;
   let bestPv = [];
@@ -194,8 +222,11 @@ function pvToNotation(game, pv) {
 function accuracyFor(records, color) {
   const moves = records.filter(move => move.color === color);
   if (!moves.length) return 100;
-  const averageImpact = moves.reduce((sum, move) => sum + Math.pow(move.winProbabilityLoss, 1.35), 0) / moves.length;
-  return Math.round(1000 * Math.max(0, Math.min(1, Math.exp(-3.4 * averageImpact)))) / 10;
+  const totalLoss = moves.reduce((sum, move) => sum + move.centipawnLoss, 0);
+  const acpl = totalLoss / moves.length;
+  return Math.round(Math.max(0, Math.min(100,
+    103.1668 * Math.exp(-0.0424711 * acpl) - 3.1668
+  )) * 10) / 10;
 }
 
 function phaseFor(game, plyIndex, book) {
@@ -238,15 +269,12 @@ function phaseMetrics(records, color, phase) {
 }
 
 export function estimatePerformanceRating({ currentRating = 400, opponentRating = 400, accuracy = 0, averageCentipawnLoss = 0, counts = {} }) {
-  const qualityBonus = (counts.Brilliant || 0) * 35 + (counts["Great Move"] || 0) * 20 + (counts["Best Move"] || 0) * 7;
-  const errorPenalty = (counts.Inaccuracy || 0) * 14 + (counts.Mistake || 0) * 45 + (counts.Blunder || 0) * 105 + (counts["Missed Win"] || 0) * 85;
-  const estimate = opponentRating
-    + (accuracy - 70) * 14
-    - Math.min(350, averageCentipawnLoss * 1.35)
-    + qualityBonus
-    - errorPenalty
-    + (currentRating - opponentRating) * .12;
-  return Math.round(Math.max(100, Math.min(3200, estimate)) / 10) * 10;
+  const effectiveScore = accuracy / 100;
+  const opponent = Number(opponentRating) || 400;
+  const base = effectiveScore >= 1 ? opponent + 400
+    : effectiveScore <= 0 ? opponent - 400
+    : opponent + -400 * Math.log10(1 / effectiveScore - 1);
+  return Math.round(Math.max(100, Math.min(3200, base)) / 10) * 10;
 }
 
 function performanceFor(records, ratings = {}) {
@@ -280,6 +308,10 @@ export function summaryFor(records, ratings = {}) {
   const bestMove = records.reduce((best, move) => !best || move.uniqueGap > best.uniqueGap ? move : best, null);
   const missed = records.filter(move => move.classification === "Missed Win").sort((a, b) => b.winProbabilityLoss - a.winProbabilityLoss)[0] || null;
   const performance = performanceFor(records, ratings);
+  const evalHistory = [{ ply: 0, score: records[0]?.evaluationBefore || scorePayload(0), color: "w" }];
+  for (const record of records) {
+    evalHistory.push({ ply: record.index + 1, score: record.evaluationAfter, color: record.color });
+  }
   return {
     accuracy: { w: accuracyFor(records, "w"), b: accuracyFor(records, "b") },
     counts: { w: counts("w"), b: counts("b") },
@@ -288,7 +320,8 @@ export function summaryFor(records, ratings = {}) {
     phases: { w: performance.w.phases, b: performance.b.phases },
     turningPointIndex: turningPoint?.index ?? null,
     bestMoveIndex: bestMove?.index ?? null,
-    missedOpportunityIndex: missed?.index ?? null
+    missedOpportunityIndex: missed?.index ?? null,
+    evalHistory
   };
 }
 
@@ -331,7 +364,9 @@ export async function analyzeGame(payload) {
       evaluationAfter: scorePayload(afterAnalysis.score),
       winProbabilityLoss: classified.loss,
       centipawnLoss: centipawnLoss(beforeAnalysis.score, afterAnalysis.score, source.color),
-      moveAccuracy: Math.round(1000 * Math.exp(-3.4 * Math.pow(classified.loss, 1.35))) / 10,
+      moveAccuracy: Math.round(Math.max(0, Math.min(100,
+        103.1668 * Math.exp(-0.0424711 * centipawnLoss(beforeAnalysis.score, afterAnalysis.score, source.color)) - 3.1668
+      )) * 10) / 10,
       classification: classified.classification,
       phase,
       uniqueGap: beforeAnalysis.uniqueGap,
@@ -343,7 +378,7 @@ export async function analyzeGame(payload) {
     if (typeof self !== "undefined") self.postMessage({ type: "progress", progress: Math.round(((index + 1) / payload.moves.length) * 100), partial: record });
     await new Promise(resolve => setTimeout(resolve, 0));
   }
-  return { version: 2, engine: "BoardCalls Search 2.0", depth: CONFIG.depth, records, summary: summaryFor(records, payload.ratings) };
+  return { version: 3, engine: "BoardCalls Engine 3.0", depth: CONFIG.depth, records, summary: summaryFor(records, payload.ratings) };
 }
 
 if (typeof self !== "undefined") self.addEventListener("message", async event => {

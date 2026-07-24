@@ -70,7 +70,11 @@ function userPreferences(user) {
     theme,
     boardTheme: normalizeBoardTheme(user.preferences?.boardTheme),
     language: LANGUAGES.has(user.preferences?.language) ? user.preferences.language : "en",
-    pieceAnimation: PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast"
+    pieceAnimation: PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast",
+    notifFriendRequests: user.preferences?.notifFriendRequests !== false,
+    notifGameInvites: user.preferences?.notifGameInvites !== false,
+    notifLessonReminders: user.preferences?.notifLessonReminders === true,
+    notifRatingUpdates: user.preferences?.notifRatingUpdates !== false
   };
 }
 
@@ -95,11 +99,12 @@ export function validatePassword(password) {
   if (password.length > 256) throw new AccountError(400, "Password is too long.", "PASSWORD_TOO_LONG");
 }
 
-export function validateUsername(username) {
-  const name = String(username || "").trim();
+export function validateUsername(username, role = null) {
+  const name = String(username || "").trim().toLowerCase();
   const letters = (name.match(/[a-z]/gi) || []).length;
   const blocked = BLOCKED_NAMES.some(word => name.toLowerCase().includes(word));
-  const valid = name.length >= 3 && name.length <= 20 && letters >= 3 && !/^\d+$/.test(name)
+  const isAdmin = role === "admin" || role === "owner";
+  const valid = (isAdmin ? name.length >= 1 : name.length >= 3) && name.length <= 20 && (isAdmin ? letters >= 1 : letters >= 3) && !/^\d+$/.test(name)
     && !/\._|_\./.test(name) && USERNAME_PATTERN.test(name) && !blocked;
   if (!valid) throw new AccountError(400, "Please enter a valid, respectful username.", "INVALID_USERNAME");
   return name;
@@ -472,7 +477,9 @@ export class AccountService {
   }
 
   async updateUsername(userId, input) {
-    const username = validateUsername(input);
+    const user = await this.store.read(database => database.users.find(candidate => candidate.id === userId));
+    if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+    const username = validateUsername(input, user.role);
     const now = this.now();
     return this.store.mutate(database => {
       if (database.users.some(user => user.id !== userId && user.username?.toLowerCase() === username.toLowerCase())) {
@@ -505,6 +512,10 @@ export class AccountService {
     if (Object.hasOwn(input, "boardTheme") && !BOARD_THEMES.has(input.boardTheme)) throw new AccountError(400, "Choose a valid chessboard theme.", "INVALID_BOARD_THEME");
     if (Object.hasOwn(input, "language") && !LANGUAGES.has(input.language)) throw new AccountError(400, "Choose a supported language.", "INVALID_LANGUAGE");
     if (Object.hasOwn(input, "pieceAnimation") && !PIECE_ANIMATIONS.has(input.pieceAnimation)) throw new AccountError(400, "Choose a valid piece animation.", "INVALID_PIECE_ANIMATION");
+    const NOTIF_KEYS = ["notifFriendRequests", "notifGameInvites", "notifLessonReminders", "notifRatingUpdates"];
+    for (const key of NOTIF_KEYS) {
+      if (Object.hasOwn(input, key) && typeof input[key] !== "boolean") throw new AccountError(400, `${key} must be on or off.`, "INVALID_NOTIFICATION_PREFERENCE");
+    }
     return this.store.mutate(database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
@@ -514,7 +525,11 @@ export class AccountService {
         ...(THEMES.has(input.theme) ? { theme: input.theme } : {}),
         ...(BOARD_THEMES.has(input.boardTheme) ? { boardTheme: input.boardTheme } : {}),
         ...(LANGUAGES.has(input.language) ? { language: input.language } : {}),
-        ...(PIECE_ANIMATIONS.has(input.pieceAnimation) ? { pieceAnimation: input.pieceAnimation } : {})
+        ...(PIECE_ANIMATIONS.has(input.pieceAnimation) ? { pieceAnimation: input.pieceAnimation } : {}),
+        ...(typeof input.notifFriendRequests === "boolean" ? { notifFriendRequests: input.notifFriendRequests } : {}),
+        ...(typeof input.notifGameInvites === "boolean" ? { notifGameInvites: input.notifGameInvites } : {}),
+        ...(typeof input.notifLessonReminders === "boolean" ? { notifLessonReminders: input.notifLessonReminders } : {}),
+        ...(typeof input.notifRatingUpdates === "boolean" ? { notifRatingUpdates: input.notifRatingUpdates } : {})
       };
       user.updatedAt = this.now();
       return { user: publicUser(user) };

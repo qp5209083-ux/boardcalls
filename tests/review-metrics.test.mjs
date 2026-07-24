@@ -40,7 +40,7 @@ test("background engine emits a real classification, phase, ACPL, and game ratin
       { color: "b", from: { row: 0, col: 1 }, to: { row: 2, col: 2 } }
     ]
   });
-  assert.equal(analysis.version, 2);
+  assert.equal(analysis.version, 3);
   assert.equal(analysis.records.length, 4);
   assert.ok(analysis.records.every(record => typeof record.classification === "string" && record.phase === "opening"));
   assert.ok(analysis.records.every(record => Number.isFinite(record.centipawnLoss)));
