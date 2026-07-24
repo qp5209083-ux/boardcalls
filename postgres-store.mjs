@@ -15,7 +15,8 @@ const MIGRATIONS = [
   { version: 4, name: "shared-rate-limits", file: "004_shared_rate_limits.sql" },
   { version: 5, name: "player-country-and-starting-rating", file: "005_player_country_and_starting_rating.sql" },
   { version: 6, name: "gender-and-player-preferences", file: "006_gender_and_player_preferences.sql" },
-  { version: 7, name: "board-theme-preference", file: "007_board_theme_preference.sql" }
+  { version: 7, name: "board-theme-preference", file: "007_board_theme_preference.sql" },
+  { version: 8, name: "lowercase-username-enforcement", file: "008_lowercase_username_enforcement.sql" }
 ];
 const DATA_LOCK_ID = 2_024_070_190;
 
@@ -52,7 +53,7 @@ const TABLES = [
     collection: "users", table: "boardcall_users", keyColumn: "id", key: record => record.id,
     columns: record => [
       column("id", record.id), column("email", String(record.email || "").trim().toLowerCase()),
-      column("password_hash", record.passwordHash), column("username", record.username || null),
+      column("password_hash", record.passwordHash),       column("username", String(record.username || "").trim().toLowerCase() || null),
       column("avatar", record.avatar || null), column("country_code", normalizeCountryCode(record.countryCode)),
       column("gender", ["male", "female"].includes(record.gender) ? record.gender : null),
       column("rating", storedRating(record.rating)),

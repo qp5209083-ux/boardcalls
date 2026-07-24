@@ -698,6 +698,12 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, { game: await accounts.getGame(user.id, savedGameRoute[1]) });
       }
 
+      const gameReviewRoute = /^\/api\/games\/([0-9a-f-]+)\/review$/.exec(url.pathname);
+      if (req.method === "GET" && gameReviewRoute) {
+        const user = await authenticated();
+        return sendJSON(res, 200, { game: await accounts.getGameForViewer(user.id, gameReviewRoute[1]) });
+      }
+
       if (req.method === "GET" && url.pathname === "/api/practice-games") {
         const user = await authenticated();
         return sendJSON(res, 200, await accounts.listPracticeGames(user.id, url.searchParams.get("limit")));
