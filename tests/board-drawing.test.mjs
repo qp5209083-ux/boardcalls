@@ -254,6 +254,76 @@ test("cannot create a 3+ bend annotation — max 1 waypoint enforced", () => {
   assert.equal(drawing.via.length, 1, "only first waypoint allowed");
 });
 
+test("L-shaped arrows are restricted to knight-move geometry only", async () => {
+  const { ChessAnnotationController } = await import("../board-drawing.js");
+
+  function simulateDrag(from, to, bendCol) {
+    const ctrl = new ChessAnnotationController({ orientation: "w" });
+    ctrl.pointerDown({ pointerId: 1, clientX: 0, clientY: 0, button: 2, pointerType: "mouse" }, from);
+    ctrl.pointerMove({ pointerId: 1, clientX: 0, clientY: 10 }, { row: from.row, col: bendCol });
+    ctrl.pointerMove({ pointerId: 1, clientX: 0, clientY: 20 }, { row: to.row, col: bendCol });
+    ctrl.pointerMove({ pointerId: 1, clientX: 10, clientY: 20 }, to);
+    const result = ctrl.pointerUp({ pointerId: 1, clientX: 10, clientY: 20 }, to);
+    ctrl.clear();
+    return result;
+  }
+
+  function simulateDragHorizontalFirst(from, to, bendRow) {
+    const ctrl = new ChessAnnotationController({ orientation: "w" });
+    ctrl.pointerDown({ pointerId: 1, clientX: 0, clientY: 0, button: 2, pointerType: "mouse" }, from);
+    ctrl.pointerMove({ pointerId: 1, clientX: 10, clientY: 0 }, { row: bendRow, col: from.col });
+    ctrl.pointerMove({ pointerId: 1, clientX: 20, clientY: 0 }, { row: bendRow, col: to.col });
+    ctrl.pointerMove({ pointerId: 1, clientX: 20, clientY: 10 }, to);
+    const result = ctrl.pointerUp({ pointerId: 1, clientX: 20, clientY: 10 }, to);
+    ctrl.clear();
+    return result;
+  }
+
+  const knightCases = [
+    { from: { row: 6, col: 4 }, to: { row: 4, col: 3 }, bendCol: 3, dir: "vert", name: "2 up 1 left" },
+    { from: { row: 6, col: 4 }, to: { row: 4, col: 5 }, bendCol: 5, dir: "vert", name: "2 up 1 right" },
+    { from: { row: 4, col: 4 }, to: { row: 6, col: 3 }, bendCol: 3, dir: "vert", name: "2 down 1 left" },
+    { from: { row: 4, col: 4 }, to: { row: 6, col: 5 }, bendCol: 5, dir: "vert", name: "2 down 1 right" },
+    { from: { row: 6, col: 4 }, to: { row: 5, col: 2 }, bendRow: 5, dir: "horiz", name: "1 up 2 left" },
+    { from: { row: 6, col: 4 }, to: { row: 5, col: 6 }, bendRow: 5, dir: "horiz", name: "1 up 2 right" },
+    { from: { row: 4, col: 4 }, to: { row: 5, col: 2 }, bendRow: 5, dir: "horiz", name: "1 down 2 left" },
+    { from: { row: 4, col: 4 }, to: { row: 5, col: 6 }, bendRow: 5, dir: "horiz", name: "1 down 2 right" },
+  ];
+
+  for (const { from, to, bendCol, bendRow, dir, name } of knightCases) {
+    const result = dir === "vert"
+      ? simulateDrag(from, to, bendCol)
+      : simulateDragHorizontalFirst(from, to, bendRow);
+    const arrow = result.find(d => d.type === "arrow" && d.from.row === from.row && d.from.col === from.col && d.to.row === to.row && d.to.col === to.col);
+    assert.ok(arrow, `knight move ${name} should produce an arrow`);
+    assert.equal(arrow.via.length, 1, `knight move ${name} should have exactly 1 waypoint`);
+  }
+});
+
+test("non-knight L-bends produce straight arrows (no waypoint)", async () => {
+  const { ChessAnnotationController } = await import("../board-drawing.js");
+
+  const nonKnightCases = [
+    { from: { row: 6, col: 4 }, to: { row: 3, col: 6 }, bendCol: 6, name: "3 up 2 right (queen)" },
+    { from: { row: 6, col: 4 }, to: { row: 4, col: 1 }, bendCol: 1, name: "2 up 3 left" },
+    { from: { row: 6, col: 4 }, to: { row: 2, col: 4 }, bendCol: 4, name: "4 up 0 right (rook)" },
+    { from: { row: 6, col: 4 }, to: { row: 6, col: 0 }, bendCol: 0, name: "0 up 4 left (rook)" },
+  ];
+
+  for (const { from, to, bendCol, name } of nonKnightCases) {
+    const ctrl = new ChessAnnotationController({ orientation: "w" });
+    ctrl.pointerDown({ pointerId: 1, clientX: 0, clientY: 0, button: 2, pointerType: "mouse" }, from);
+    ctrl.pointerMove({ pointerId: 1, clientX: 0, clientY: 10 }, { row: from.row, col: bendCol });
+    ctrl.pointerMove({ pointerId: 1, clientX: 0, clientY: 20 }, { row: to.row, col: bendCol });
+    ctrl.pointerMove({ pointerId: 1, clientX: 10, clientY: 20 }, to);
+    const result = ctrl.pointerUp({ pointerId: 1, clientX: 10, clientY: 20 }, to);
+    const arrow = result.find(d => d.type === "arrow" && d.from.row === from.row && d.from.col === from.col && d.to.row === to.row && d.to.col === to.col);
+    assert.ok(arrow, `non-knight bend ${name} should produce an arrow`);
+    assert.equal(arrow.via.length, 0, `non-knight bend ${name} must NOT have a waypoint (straight only)`);
+    ctrl.clear();
+  }
+});
+
 test("source code has no freehand, polyline, or pathMode patterns", async () => {
   const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
   assert.doesNotMatch(appSource, /pathMode|pathWaypoints|freehand|polyline|rawPath|mouseTrail|pointerTrail/i);

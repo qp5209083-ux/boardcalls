@@ -977,7 +977,7 @@ function resetPasswordView() {
 const blockedNames = ["admin", "moderator", "idiot", "nazi", "racist", "fuck", "shit"];
 
 function validateUsername(value, role = null) {
-  const name = value.trim();
+  const name = value.trim().toLowerCase();
   const letters = (name.match(/[a-z]/gi) || []).length;
   const adjacency = /\._|_\./.test(name);
   const allowed = /^[a-zA-Z0-9_\.]*$/.test(name);
@@ -4443,7 +4443,7 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "view-profile-search") {
-    const username = document.querySelector('#find-friend-form input[name="username"]')?.value.trim();
+    const username = (document.querySelector('#find-friend-form input[name="username"]')?.value || "").trim().toLowerCase();
     if (!validateUsername(username || "").valid) { toast(t("toast.enterValidUsername", "Enter a valid BoardCalls username")); return; }
     await loadPublicProfile(username);
     return;
@@ -4532,7 +4532,7 @@ app.addEventListener("click", async event => {
   }
   if (action === "edit-profile") { state.modal = "profile"; render(); }
   if (action === "save-profile") {
-    const name = document.querySelector("#profile-name")?.value || "";
+    const name = (document.querySelector("#profile-name")?.value || "").trim().toLowerCase();
     if (!validateUsername(name, state.user.role).valid) { toast(t("toast.enterValidUsernameRespectful", "Please enter a valid, respectful username")); return; }
     try {
       const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
@@ -4761,7 +4761,7 @@ app.addEventListener("submit", async event => {
     return;
   }
   if (form.id === "username-form") {
-    const name = String(data.get("username") || "").trim();
+    const name = String(data.get("username") || "").trim().toLowerCase();
     if (!validateUsername(name, state.user.role).valid) { toast(t("toast.fixUsername", "Please fix the username before continuing")); return; }
     try {
       const result = await apiRequest("/api/profile/username", { method: "PUT", body: { username: name } });
@@ -4817,7 +4817,7 @@ app.addEventListener("submit", async event => {
     return;
   }
   if (form.id === "find-friend-form") {
-    const username = String(data.get("username") || "").trim();
+    const username = String(data.get("username") || "").trim().toLowerCase();
     if (!validateUsername(username).valid) { toast(t("toast.enterValidUsername", "Enter a valid BoardCalls username")); return; }
     try {
       applySocial(await apiRequest("/api/friends", { method: "POST", body: { username } }));

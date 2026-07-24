@@ -162,9 +162,16 @@ function detectTurn(samples) {
   return { primaryAxis: Math.abs(v1x) >= Math.abs(v1y) ? "horizontal" : "vertical" };
 }
 
+function isKnightMove(start, end) {
+  const rowDelta = Math.abs(end.row - start.row);
+  const colDelta = Math.abs(end.col - start.col);
+  return (rowDelta === 1 && colDelta === 2) || (rowDelta === 2 && colDelta === 1);
+}
+
 function classifyArrowGesture(start, end, samples) {
   const turnInfo = detectTurn(samples);
   if (!turnInfo) return { from: start, to: end, via: [] };
+  if (!isKnightMove(start, end)) return { from: start, to: end, via: [] };
   let corner;
   if (turnInfo.primaryAxis === "horizontal") {
     corner = { row: start.row, col: end.col };

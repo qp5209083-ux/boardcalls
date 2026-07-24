@@ -100,7 +100,7 @@ export function validatePassword(password) {
 }
 
 export function validateUsername(username, role = null) {
-  const name = String(username || "").trim();
+  const name = String(username || "").trim().toLowerCase();
   const letters = (name.match(/[a-z]/gi) || []).length;
   const blocked = BLOCKED_NAMES.some(word => name.toLowerCase().includes(word));
   const isAdmin = role === "admin" || role === "owner";
@@ -477,7 +477,7 @@ export class AccountService {
   }
 
   async updateUsername(userId, input) {
-    const user = this.store.get(database => database.users.find(candidate => candidate.id === userId));
+    const user = await this.store.read(database => database.users.find(candidate => candidate.id === userId));
     if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
     const username = validateUsername(input, user.role);
     const now = this.now();
