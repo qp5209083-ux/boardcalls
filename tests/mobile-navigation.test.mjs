@@ -14,7 +14,7 @@ test("mobile navigation exposes Settings and all account destinations through th
   assert.match(appSource, /\["settings", "settings", t\("nav\.settings"/);
   assert.match(appSource, /\["mobile-chat", "message", t\("nav\.chat"/);
   assert.match(appSource, /\["notifications", "bell", t\("nav\.notifications"/);
-  assert.match(appSource, /\["admin", "shield", "Moderation"/);
+  assert.match(appSource, /\["admin", "shield", t\("shell\.moderation"/);
   assert.match(appSource, /class="btn btn-danger wide mobile-menu-logout" data-action="logout"/);
 });
 

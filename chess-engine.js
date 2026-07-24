@@ -23,7 +23,7 @@ export function cloneBoard(board) {
 
 export function createGame(minutes = 5) {
   const board = makeInitialBoard();
-  return {
+  const game = {
     board,
     turn: "w",
     castling: { w: { k: true, q: true }, b: { k: true, q: true } },
@@ -36,8 +36,11 @@ export function createGame(minutes = 5) {
     status: "active",
     winner: null,
     lastMove: null,
-    clocks: { w: minutes * 60, b: minutes * 60 }
+    clocks: { w: minutes * 60, b: minutes * 60 },
+    positionKeys: []
   };
+  game.positionKeys.push(positionKey(game));
+  return game;
 }
 
 export function toAlgebraic(row, col) {
@@ -268,7 +271,19 @@ function isInsufficient(board) {
   const nonKings = pieces.filter(p => p.type !== "k");
   if (nonKings.length === 0) return true;
   if (nonKings.length === 1 && ["b", "n"].includes(nonKings[0].type)) return true;
-  return nonKings.every(p => p.type === "b") && nonKings.length <= 2;
+  if (!nonKings.every(piece => piece.type === "b")) return false;
+  const squareColors = [];
+  for (let row = 0; row < 8; row++) for (let col = 0; col < 8; col++) {
+    if (board[row][col]?.type === "b") squareColors.push((row + col) % 2);
+  }
+  return squareColors.every(color => color === squareColors[0]);
+}
+
+export function positionKey(state) {
+  const pieces = state.board.map(row => row.map(piece => piece ? `${piece.color}${piece.type}` : "--").join("")).join("/");
+  const rights = `${state.castling.w.k ? "K" : ""}${state.castling.w.q ? "Q" : ""}${state.castling.b.k ? "k" : ""}${state.castling.b.q ? "q" : ""}` || "-";
+  const enPassant = state.enPassant ? toAlgebraic(state.enPassant.row, state.enPassant.col) : "-";
+  return `${pieces} ${state.turn} ${rights} ${enPassant}`;
 }
 
 function notationFor(state, move, movedPiece, captured) {
@@ -321,6 +336,8 @@ export function playMove(state, move) {
   if (state.turn === "b") state.fullmove += 1;
   state.turn = enemy(state.turn);
   state.lastMove = { from: legal.from, to: legal.to };
+  state.positionKeys ||= [];
+  state.positionKeys.push(positionKey(state));
 
   const replies = allLegalMoves(state, state.turn);
   const checked = isInCheck(state.board, state.turn);
@@ -332,7 +349,8 @@ export function playMove(state, move) {
     } else {
       state.status = "stalemate";
     }
-  } else if (state.halfmove >= 100 || isInsufficient(state.board)) {
+  } else if (state.halfmove >= 100 || isInsufficient(state.board)
+    || state.positionKeys.filter(key => key === state.positionKeys.at(-1)).length >= 3) {
     state.status = "draw";
   } else if (checked) notation += "+";
 

@@ -1,5 +1,3 @@
-@import url("data:text/css,");
-
 :root {
   --brand-logo-image: url("/assets/boardcalls-logo-light.jpg");
   --ink: #0c201a;
@@ -407,7 +405,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .turn-banner { min-height: 36px; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; }
 .turn-banner strong { color: var(--ink); }
 .chess-board { position: relative; width: 100%; aspect-ratio: 1; display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); grid-template-rows: repeat(8,minmax(0,1fr)); overflow: hidden; isolation: isolate; border: 7px solid var(--board-border); border-radius: 14px; background: var(--board-border); box-shadow: 0 22px 46px rgba(9,44,32,.2); user-select: none; touch-action: none; }
-.chess-board.draw-mode .square { cursor: crosshair; }
 .board-drawing-layer { position: absolute; z-index: 5; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .board-drawing { filter: drop-shadow(0 .03px .035px rgba(6,53,79,.2)); }
 .board-drawing.preview { opacity: .72; }
@@ -439,11 +436,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .coord.file { right: 3px; bottom: 2px; }
 .coord.rank { left: 3px; top: 2px; }
 .board-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin-top: 14px; }
-.draw-mode-toggle[aria-pressed="true"] { box-shadow: 0 8px 20px rgba(56,189,248,.24); }
-.clear-drawings[hidden] { display: none !important; }
-@media (max-width: 900px), (hover: none), (pointer: coarse) {
-  .desktop-drawing-control { display: none !important; }
-}
 .promotion-backdrop { position: absolute; z-index: 18; inset: 46px 0 51px; display: grid; place-items: center; padding: 18px; border-radius: 14px; background: rgba(5,27,20,.58); backdrop-filter: blur(4px); }
 .promotion-menu { width: min(100%, 410px); padding: 20px; display: grid; gap: 17px; border: 1px solid var(--line); border-radius: 19px; background: var(--surface); box-shadow: 0 24px 65px rgba(2,26,18,.32); }
 .promotion-menu h3 { margin: 3px 0 3px; font-size: 19px; }
@@ -759,6 +751,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .practice-hero { margin-bottom:20px; padding:clamp(24px,4vw,38px); display:flex; align-items:center; justify-content:space-between; gap:24px; border-radius:22px; color:white; background:linear-gradient(135deg,#0a382b,#087f58); box-shadow:var(--shadow); }
 .practice-hero h2 { margin:8px 0; color:white; font-size:clamp(25px,4vw,38px); }
 .practice-hero p { max-width:680px; margin:0; color:rgba(255,255,255,.78); }
+.offline-practice-note { margin-top:12px; display:inline-flex; align-items:center; gap:7px; padding:7px 10px; border:1px solid rgba(255,255,255,.24); border-radius:999px; background:rgba(0,0,0,.12); color:white; font-size:12px; font-weight:750; }
 .practice-shield { min-width:180px; padding:18px; display:grid; justify-items:center; gap:6px; border:1px solid rgba(255,255,255,.18); border-radius:18px; background:rgba(255,255,255,.08); text-align:center; }
 .practice-shield span { color:rgba(255,255,255,.65); font-size:10px; }
 .practice-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-bottom:20px; }
@@ -1111,26 +1104,26 @@ html[dir="rtl"] .eval-wrap { direction: ltr; }
   .play-mode-icon { grid-row: 1 / 3; margin: 0; width: 45px; height: 45px; }
   .time-grid { grid-template-columns: repeat(3,1fr); }
   .setup-card { padding: 20px; }
-  .game-content { width: 100%; padding: 8px 12px calc(18px + env(safe-area-inset-bottom, 0px)); overflow-x: clip; }
-  .game-layout { width: 100%; min-width: 0; gap: 8px; }
-  .game-info { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-  .player-card { min-width: 0; padding: 7px 6px; gap: 5px; overflow: hidden; }
-  .player-card .avatar { width: 30px; height: 30px; font-size: 11px; }
+  .game-content { width: 100%; padding: 4px 6px calc(14px + env(safe-area-inset-bottom, 0px)); overflow-x: clip; }
+  .game-layout { width: 100%; min-width: 0; gap: 4px; }
+  .game-info { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
+  .player-card { min-width: 0; padding: 5px 5px; gap: 4px; overflow: hidden; }
+  .player-card .avatar { width: 26px; height: 26px; font-size: 10px; }
   .player-meta { min-width: 0; overflow: hidden; }
-  .player-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
-  .player-meta small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 8.5px; }
-  .player-card .badge { min-height: 16px; padding-inline: 4px; margin-left: 2px !important; font-size: 7px; }
+  .player-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+  .player-meta small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 8px; }
+  .player-card .badge { min-height: 14px; padding-inline: 3px; margin-left: 2px !important; font-size: 7px; }
   .player-card .captured { display: none; }
-  .clock { min-width: 50px; padding: 7px 5px; font-size: 14px; }
-  .board-wrap { width: min(100%,520px); max-width: calc(100vw - 24px); margin-inline: auto; }
-  .chess-board { width: 100%; max-width: 100%; height: auto; aspect-ratio: 1 / 1; border-width: 4px; border-radius: 8px; }
+  .clock { min-width: 44px; padding: 5px 4px; font-size: 13px; }
+  .board-wrap { width: min(100%,580px); max-width: calc(100vw - 12px); margin-inline: auto; }
+  .chess-board { width: 100%; max-width: 100%; height: auto; aspect-ratio: 1 / 1; border-width: 3px; border-radius: 8px; }
   .piece { font-size: clamp(27px, 10vw, 52px); }
-  .turn-banner { min-height: 31px; margin-bottom: 5px; padding-inline: 2px; gap: 6px; font-size: 10px; }
+  .turn-banner { min-height: 26px; margin-bottom: 3px; padding-inline: 2px; gap: 4px; font-size: 10px; }
   .turn-banner > span:first-child { min-width: 0; }
   .turn-banner strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .game-live-states { flex: 0 0 auto; white-space: nowrap; }
-  .board-actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(76px,1fr)); gap: 6px; margin-top: 10px; }
-  .board-actions .btn { min-width: 0; min-height: 40px; padding-inline: 8px; font-size: 10px; }
+  .board-actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(70px,1fr)); gap: 4px; margin-top: 6px; }
+  .board-actions .btn { min-width: 0; min-height: 36px; padding-inline: 6px; font-size: 10px; }
   .board-actions .btn-icon { width: auto; }
   .game-panel { width: 100%; min-height: 280px; height: min(46dvh,390px); max-height: 390px; margin-top: 4px; }
   .game-live-states { gap: 4px; }
@@ -1211,3 +1204,73 @@ html[dir="rtl"] .eval-wrap { direction: ltr; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Capacitor native app: force mobile layout regardless of viewport reporting */
+html.capacitor-native .sidebar { display: none !important; }
+html.capacitor-native .app-shell { padding-left: 0 !important; padding-bottom: 80px; }
+html.capacitor-native .mobile-nav {
+  position: fixed; z-index: 40;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  height: 64px; padding: 6px 7px;
+  border: 1px solid var(--line); border-radius: 18px;
+  display: grid; grid-template-columns: repeat(5,1fr);
+  background: rgba(255,255,255,.94); backdrop-filter: blur(18px);
+  box-shadow: 0 12px 30px rgba(7,38,28,.18);
+}
+html.capacitor-native .mobile-nav button { border: 0; border-radius: 12px; display: grid; place-items: center; gap: 1px; background: transparent; color: #7d8c87; font-size: 8px; font-weight: 750; position: relative; min-width: 0; min-height: 48px; touch-action: manipulation; }
+html.capacitor-native .mobile-nav button.active { color: var(--green-2); background: var(--green-3); }
+html.capacitor-native .mobile-nav-badge { position: absolute; top: 3px; right: calc(50% - 18px); min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border: 2px solid white; border-radius: 99px; color: white; background: #df4f49; font-size: 8px; }
+html.capacitor-native .app-shell.is-game-view .mobile-nav { display: none !important; }
+
+html.capacitor-native .auth-page {
+  grid-template-columns: 1fr !important;
+}
+html.capacitor-native .auth-visual { display: none !important; }
+html.capacitor-native .hero-board, html.capacitor-native .hero-copy { display: none !important; }
+html.capacitor-native .auth-card { width: min(100%, 450px); }
+
+html.capacitor-native .home-grid { grid-template-columns: 1fr !important; }
+html.capacitor-native .home-hero::before, html.capacitor-native .mini-board { display: none !important; }
+html.capacitor-native .play-modes { grid-template-columns: 1fr 1fr; }
+
+html.capacitor-native .setup-layout { grid-template-columns: 1fr !important; }
+html.capacitor-native .setup-summary { position: static !important; }
+
+html.capacitor-native .game-layout { display: flex !important; flex-direction: column !important; width: 100%; gap: 4px; }
+html.capacitor-native .game-info { grid-template-columns: 1fr 1fr !important; }
+html.capacitor-native .board-wrap { width: min(100%, 580px) !important; max-width: calc(100vw - 12px) !important; }
+html.capacitor-native .chess-board { border-width: 3px !important; border-radius: 8px; }
+html.capacitor-native .game-panel { width: 100%; height: min(46dvh, 390px); }
+html.capacitor-native .mobile-call-stage { display: grid !important; width: min(100%, 520px); }
+html.capacitor-native .game-info .status-col, html.capacitor-native .game-info .captures-col { display: none; }
+
+html.capacitor-native .review-layout { grid-template-columns: 1fr !important; }
+html.capacitor-native .review-board { width: min(100%, 650px); margin: 0 auto; }
+
+html.capacitor-native .page-grid { grid-template-columns: 1fr !important; }
+html.capacitor-native .settings-layout { grid-template-columns: 1fr !important; }
+html.capacitor-native .settings-menu { display: flex; gap: 4px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
+html.capacitor-native .settings-menu button { width: auto; min-height: 44px; flex: 0 0 auto; white-space: nowrap; }
+html.capacitor-native .public-profile-layout { grid-template-columns: 1fr !important; }
+html.capacitor-native .chat-workspace { grid-template-columns: 1fr !important; min-height: 0; }
+html.capacitor-native .admin-layout { grid-template-columns: 1fr !important; }
+html.capacitor-native .practice-grid { grid-template-columns: 1fr !important; }
+html.capacitor-native .course-grid { grid-template-columns: 1fr !important; }
+
+html.capacitor-native .content { padding: 20px 14px 34px; }
+html.capacitor-native .player-card { padding: 7px 9px; gap: 6px; }
+html.capacitor-native .player-info { gap: 4px; }
+html.capacitor-native .player-name { font-size: 12px; }
+html.capacitor-native .player-rating { font-size: 10px; }
+html.capacitor-native .turn-banner { font-size: 9px; padding: 2px 7px; }
+html.capacitor-native .clock { font-size: 14px; padding: 3px 7px; }
+html.capacitor-native .board-actions { gap: 5px; padding: 2px 0; }
+html.capacitor-native .board-actions .btn { padding: 4px 8px; font-size: 11px; min-height: 28px; }
+html.capacitor-native .profile-stats { grid-template-columns: 1fr 1fr !important; }
+html.capacitor-native .rule-list { grid-template-columns: 1fr !important; }
+
+:root[data-theme="dark"] html.capacitor-native .mobile-nav { border-color: var(--line); background: rgba(16,37,30,.97); }
+:root[data-theme-variant="midnight"] html.capacitor-native .mobile-nav,
+:root[data-theme="dark"][data-theme-variant="midnight"] html.capacitor-native .mobile-nav { background: rgba(10,10,14,.97); }

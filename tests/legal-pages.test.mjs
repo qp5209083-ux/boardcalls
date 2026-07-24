@@ -50,8 +50,8 @@ test("signup agreement links and policy content stay connected", async () => {
   assert.match(appSource, /href="\/privacy-policy" data-route="privacyPolicy">Privacy Policy<\/a>/);
   assert.match(appSource, /You must agree to the Terms of Play and Privacy Policy to continue\./);
   assert.doesNotMatch(appSource, /name="terms"[^>]*required/);
-  assert.match(appSource, /Last updated: July 19, 2026/);
-  assert.match(appSource, /How BoardCalls collects, uses, and protects your information\./);
+  assert.match(appSource, /legal\.lastUpdated.*July 19, 2026/);
+  assert.match(appSource, /legal\.privacySubtitle/);
   assert.match(appSource, /privacy@boardcalls\.com/);
   assert.doesNotMatch(appSource, /Green Gambit/i);
 });

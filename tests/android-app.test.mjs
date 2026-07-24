@@ -99,7 +99,7 @@ test("Android project is a locked-down branded Capacitor app", async () => {
   assert.match(runtime, /App\.addListener\("appUrlOpen"/);
   assert.match(browserApp, /credentials: apiOrigin \? "include"/);
   assert.match(browserApp, /url\.protocol = url\.protocol === "https:" \? "wss:" : "ws:"/);
-  assert.match(browserApp, /You.re offline\. Check your internet connection\./);
+  assert.match(browserApp, /toast\.youreOffline/);
   assert.ok(parsedPackage.scripts["android:sync"]);
   assert.ok(parsedPackage.scripts["android:apk"]);
   assert.ok(parsedPackage.scripts["android:aab"]);

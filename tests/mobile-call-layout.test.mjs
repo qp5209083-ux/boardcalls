@@ -89,7 +89,7 @@ test("Call Mode includes mobile playback recovery and glare-safe cross-device ne
   assert.match(app, /remoteAudio\.muted = state\.call\.deafened/);
   assert.match(app, /remoteAudio\.volume = state\.call\.deafened \? 0 : 1/);
   assert.match(app, /Microphone access is required for voice chat\./);
-  assert.match(app, /Camera access was denied\. Audio call will continue\./);
+  assert.match(app, /toast\.cameraDenied/);
   assert.match(app, /state\.call\.remoteCameraSignaled = Boolean\(message\.camera\)/);
   assert.match(app, /state\.call\.remoteCamera = state\.call\.remoteCameraSignaled && Boolean\(liveRemoteCameraTrack\(\)\)/);
   assert.match(app, /state\.call\.remoteCamera = enabled && state\.call\.remoteCameraSignaled/);
