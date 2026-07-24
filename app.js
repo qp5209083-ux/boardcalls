@@ -1174,7 +1174,7 @@ function playerRow(color, isOpponent = false) {
   const caps = capturedPieces(game.history)[color];
   return `<div class="card player-card" data-player-color="${color}">
     ${isOpponent && state.setup.type !== "practice" ? profileAvatar(data.username, "dark", data.avatar) : avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
-    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? '<span class="badge" style="margin-left:4px">${t("game.youBadge", "You")}</span>' : ""}</strong><small>${data.rating} · ${color === "w" ? t("game.white","White") : t("game.black","Black")}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? `<span class="badge" style="margin-left:4px">${t("game.youBadge", "You")}</span>` : ""}</strong><small>${data.rating} · ${color === "w" ? t("game.white","White") : t("game.black","Black")}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
     <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${state.setup.type === "practice" && state.practice.noTimer ? "∞" : formatClock(visibleClock(color))}</time>
   </div>`;
 }
@@ -1393,7 +1393,7 @@ function moveHistoryHTML() {
 
 function chatHTML() {
   return `<div class="panel-body" id="message-list">${state.messages.map(message => `<div class="message-row ${message.mine ? "mine" : ""}">${message.mine ? avatar(state.user.username, "chat-avatar", state.user.avatar) : profileAvatar(opponent().username, "chat-avatar", opponent().avatar)}<div class="message ${message.mine ? "mine" : ""}"><div class="message-bubble">${escapeHTML(message.text)}</div><div class="message-time">${message.time}</div></div></div>`).join("")}</div>
-  <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder=t("game.chatPlaceholder","Write a respectful message…") aria-label=t("game.chatMessageAria","Chat message")><button class="btn btn-primary" aria-label="${t("game.send2", "Send")}">${icon("send",16)}</button></form>`;
+  <form class="chat-compose" id="chat-form"><input name="message" maxlength="180" autocomplete="off" placeholder="${t("game.chatPlaceholder","Write a respectful message…")}" aria-label="${t("game.chatMessageAria","Chat message")}"><button class="btn btn-primary" aria-label="${t("game.send2", "Send")}">${icon("send",16)}</button></form>`;
 }
 
 function cameraControlLabel() {
@@ -1477,7 +1477,7 @@ function connectionIndicatorHTML() {
 }
 
 function gamePanelHTML() {
-  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} ${t("game.moves")}</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} t("game.coachHintsNote","Coach hints are enabled. Review highlights appear after the game.")</div>` : ""}</div></section>`;
+  if (state.setup.type === "practice") return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab active">${icon("clock",14)} ${t("game.moves")}</button></div><div class="panel-body">${moveHistoryHTML()}${state.practice.setup.coachHints ? `<div class="privacy-note">${icon("sparkles",16)} ${t("game.coachHintsNote","Coach hints are enabled. Review highlights appear after the game.")}</div>` : ""}</div></section>`;
   const commLabel = state.setup.mode === "call" ? "Call" : "Chat";
   return `<section class="card game-panel"><div class="panel-tabs"><button class="panel-tab ${state.gamePanel === "moves" ? "active" : ""}" data-game-panel="moves">${icon("clock",14)} ${t("game.moves")}</button><button class="panel-tab ${state.gamePanel === "comm" ? "active" : ""}" data-game-panel="comm">${icon(state.setup.mode === "call" ? "phone" : "message",14)} ${commLabel}</button></div>
     ${state.gamePanel === "moves" ? `<div class="panel-body">${moveHistoryHTML()}</div>` : (state.setup.mode === "call" ? callHTML() : chatHTML())}
@@ -1505,7 +1505,7 @@ function gameView() {
   return shell(`<div class="game-layout">
     <aside class="game-info">
       ${playerRow(otherColor, true)}
-      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">${t("game.match","Match")}</strong><span class="badge">${state.setup.type === "online" ? t("game.rated","Rated") : state.setup.type === "practice" ? t("nav.practice","Practice") : t("game.private","Private")}</span></div><div class="summary-line"><span>${t("game.mode","Mode")}</span><strong>${state.setup.type === "practice" ? `${escapeHTML(state.practice.bot?.level || "Bot")} ${t("game.training"," training")}` : state.setup.mode === "call" ? t("game.voiceVideo","Voice + optional video") : t("game.textChat","Text chat")}</strong></div><div class="summary-line"><span>${t("game.color","Color")}</span><strong>${t("game.you",t("game.you","You"))} ${state.playerColor === "w" ? t("game.white","White") : t("game.black","Black")}</strong></div>${state.setup.type === "practice" ? `<div class="summary-line"><span>${t("game.ratingImpact","Rating impact")}</span><strong>${t("game.none","None")}</strong></div>` : `<button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} ${t("game.safetyTools","Safety tools")}</button>`}</div>
+      <div class="card card-pad captured-card"><div class="row between"><strong style="font-size:12px">${t("game.match","Match")}</strong><span class="badge">${state.setup.type === "online" ? t("game.rated","Rated") : state.setup.type === "practice" ? t("nav.practice","Practice") : t("game.private","Private")}</span></div><div class="summary-line"><span>${t("game.mode","Mode")}</span><strong>${state.setup.type === "practice" ? `${escapeHTML(state.practice.bot?.level || "Bot")} ${t("game.training"," training")}` : state.setup.mode === "call" ? t("game.voiceVideo","Voice + optional video") : t("game.textChat","Text chat")}</strong></div><div class="summary-line"><span>${t("game.color","Color")}</span><strong>${t("game.you","You")} ${state.playerColor === "w" ? t("game.white","White") : t("game.black","Black")}</strong></div>${state.setup.type === "practice" ? `<div class="summary-line"><span>${t("game.ratingImpact","Rating impact")}</span><strong>${t("game.none","None")}</strong></div>` : `<button class="btn btn-ghost wide btn-sm" data-action="report">${icon("shield",15)} ${t("game.safetyTools","Safety tools")}</button>`}</div>
       <div class="game-status">${gameStatusText()}</div>
       ${playerRow(state.playerColor, false)}
     </aside>
