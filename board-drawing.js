@@ -27,23 +27,20 @@ export function boardDisplayPoint(square, orientation = "w") {
 
 export function createBoardDrawing(from, to = from, color = BOARD_DRAWING_COLOR, via = []) {
   if (!validSquare(from) || !validSquare(to)) throw new TypeError("Valid drawing squares are required.");
-  for (const wp of via) { if (!validSquare(wp)) throw new TypeError("Valid waypoint squares are required."); }
+  const limitedVia = via.slice(0, 1);
+  for (const wp of limitedVia) { if (!validSquare(wp)) throw new TypeError("Valid waypoint squares are required."); }
   const start = { row: from.row, col: from.col };
   const end = { row: to.row, col: to.col };
-  const waypoints = via.map(v => ({ row: v.row, col: v.col }));
+  const waypoints = limitedVia.map(v => ({ row: v.row, col: v.col }));
   const isCircle = start.row === end.row && start.col === end.col && waypoints.length === 0;
   return { type: isCircle ? "circle" : "arrow", from: start, to: end, via: waypoints, color: normalizedColor(color) };
 }
 
-function sameDrawing(left, right) {
-  if (left.type !== right.type || left.color !== right.color) return false;
-  if (left.from.row !== right.from.row || left.from.col !== right.from.col) return false;
-  if (left.to.row !== right.to.row || left.to.col !== right.to.col) return false;
-  const lv = left.via || [];
-  const rv = right.via || [];
-  if (lv.length !== rv.length) return false;
-  for (let i = 0; i < lv.length; i++) { if (lv[i].row !== rv[i].row || lv[i].col !== rv[i].col) return false; }
-  return true;
+function annotationKey(annotation) {
+  if (annotation.type === "circle") return `circle:${annotation.from.row},${annotation.from.col}:${annotation.color}`;
+  const via = annotation.via?.[0];
+  const viaKey = via ? `:${via.row},${via.col}` : "";
+  return `arrow:${annotation.from.row},${annotation.from.col}:${annotation.to.row},${annotation.to.col}${viaKey}:${annotation.color}`;
 }
 
 function arrowMarkerId(color) {
@@ -52,43 +49,18 @@ function arrowMarkerId(color) {
 
 export function toggleBoardDrawing(drawings, from, to = from, color = BOARD_DRAWING_COLOR, via = []) {
   const next = createBoardDrawing(from, to, color, via);
-  const index = drawings.findIndex(drawing => sameDrawing(drawing, next));
+  const key = annotationKey(next);
+  const index = drawings.findIndex(drawing => annotationKey(drawing) === key);
   if (index >= 0) return drawings.filter((_, drawingIndex) => drawingIndex !== index);
   return [...drawings, next];
 }
 
 function buildArrowPath(points) {
   if (points.length < 2) return "";
-  if (points.length === 2) {
-    return `M${points[0].x.toFixed(3)} ${points[0].y.toFixed(3)} L${points[1].x.toFixed(3)} ${points[1].y.toFixed(3)}`;
+  let d = `M${points[0].x.toFixed(3)} ${points[0].y.toFixed(3)}`;
+  for (let i = 1; i < points.length; i++) {
+    d += ` L${points[i].x.toFixed(3)} ${points[i].y.toFixed(3)}`;
   }
-  const mx0 = (points[0].x + points[1].x) / 2;
-  const my0 = (points[0].y + points[1].y) / 2;
-  let d = `M${points[0].x.toFixed(3)} ${points[0].y.toFixed(3)} L${mx0.toFixed(3)} ${my0.toFixed(3)}`;
-  for (let i = 1; i < points.length - 1; i++) {
-    const prev = points[i - 1];
-    const corner = points[i];
-    const next = points[i + 1];
-    const d1x = corner.x - (prev.x + corner.x) / 2;
-    const d1y = corner.y - (prev.y + corner.y) / 2;
-    const d2x = next.x - corner.x;
-    const d2y = next.y - corner.y;
-    const len1 = Math.hypot(d1x, d1y) || 1;
-    const len2 = Math.hypot(d2x, d2y) || 1;
-    const r = Math.min(0.25, len1 * 0.45, len2 * 0.45);
-    const endArcX = corner.x + (d2x / len2) * r;
-    const endArcY = corner.y + (d2y / len2) * r;
-    d += ` Q${corner.x.toFixed(3)} ${corner.y.toFixed(3)} ${endArcX.toFixed(3)} ${endArcY.toFixed(3)}`;
-    const midX = (corner.x + next.x) / 2;
-    const midY = (corner.y + next.y) / 2;
-    d += ` L${midX.toFixed(3)} ${midY.toFixed(3)}`;
-  }
-  const last = points[points.length - 1];
-  const prev = points[points.length - 2];
-  const d2x = last.x - prev.x;
-  const d2y = last.y - prev.y;
-  const len2 = Math.hypot(d2x, d2y) || 1;
-  d += ` L${last.x.toFixed(3)} ${last.y.toFixed(3)}`;
   return d;
 }
 
@@ -148,7 +120,6 @@ export function boardDrawingOverlayHTML(drawings = [], orientation = "w", previe
   let visible = [...drawings];
   if (preview) {
     if (preview.via?.length) {
-      const allPts = [preview.from, ...preview.via, preview.to];
       visible = [...visible, createBoardDrawing(preview.from, preview.to, preview.color || BOARD_DRAWING_COLOR, preview.via)];
     } else {
       visible = [...visible, createBoardDrawing(preview.from, preview.to, preview.color || BOARD_DRAWING_COLOR)];
@@ -159,4 +130,123 @@ export function boardDrawingOverlayHTML(drawings = [], orientation = "w", previe
     <defs>${colors.map(color => `<marker id="${arrowMarkerId(color)}" markerWidth=".58" markerHeight=".58" refX=".5" refY=".29" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L.58 .29 L0 .58 Z" fill="${color}"/></marker>`).join("")}</defs>
     <g opacity="${BOARD_DRAWING_OPACITY}">${visible.map((drawing, index) => drawingMarkup(drawing, orientation, Boolean(preview) && index === visible.length - 1)).join("")}</g>
   </svg>`;
+}
+
+function pointLineDistance(point, lineStart, lineEnd) {
+  const numerator = Math.abs((lineEnd.y - lineStart.y) * point.x - (lineEnd.x - lineStart.x) * point.y + lineEnd.x * lineStart.y - lineEnd.y * lineStart.x);
+  const denominator = Math.hypot(lineEnd.y - lineStart.y, lineEnd.x - lineStart.x);
+  return denominator === 0 ? 0 : numerator / denominator;
+}
+
+function detectTurn(samples) {
+  if (samples.length < 4) return null;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  let maxDeviationIndex = -1;
+  let maxDeviation = 0;
+  for (let i = 1; i < samples.length - 1; i++) {
+    const d = pointLineDistance(samples[i], first, last);
+    if (d > maxDeviation) { maxDeviation = d; maxDeviationIndex = i; }
+  }
+  if (maxDeviationIndex < 0) return null;
+  const bend = samples[maxDeviationIndex];
+  const v1x = bend.x - first.x;
+  const v1y = bend.y - first.y;
+  const v2x = last.x - bend.x;
+  const v2y = last.y - bend.y;
+  const len1 = Math.hypot(v1x, v1y);
+  const len2 = Math.hypot(v2x, v2y);
+  if (len1 < 10 || len2 < 10) return null;
+  const cosine = (v1x * v2x + v1y * v2y) / (len1 * len2);
+  if (Math.abs(cosine) > 0.55) return null;
+  return { primaryAxis: Math.abs(v1x) >= Math.abs(v1y) ? "horizontal" : "vertical" };
+}
+
+function classifyArrowGesture(start, end, samples) {
+  const turnInfo = detectTurn(samples);
+  if (!turnInfo) return { from: start, to: end, via: [] };
+  let corner;
+  if (turnInfo.primaryAxis === "horizontal") {
+    corner = { row: start.row, col: end.col };
+  } else {
+    corner = { row: end.row, col: start.col };
+  }
+  if (!validSquare(corner) || (corner.row === start.row && corner.col === start.col) || (corner.row === end.row && corner.col === end.col)) {
+    return { from: start, to: end, via: [] };
+  }
+  return { from: start, to: end, via: [corner] };
+}
+
+export class ChessAnnotationController {
+  constructor(options = {}) {
+    this.orientation = options.orientation ?? "w";
+    this.annotations = [];
+    this.active = null;
+    this.dragThresholdPx = options.dragThresholdPx ?? 8;
+  }
+
+  pointerDown(event, square) {
+    if (!square) return;
+    this.active = {
+      pointerId: event.pointerId,
+      startSquare: square,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      samples: [{ x: event.clientX, y: event.clientY, square }]
+    };
+  }
+
+  pointerMove(event, square) {
+    if (!this.active || event.pointerId !== this.active.pointerId) return null;
+    this.active.samples.push({ x: event.clientX, y: event.clientY, square });
+    const dx = event.clientX - this.active.startClientX;
+    const dy = event.clientY - this.active.startClientY;
+    if (Math.hypot(dx, dy) < this.dragThresholdPx) return null;
+    if (!square || (square.row === this.active.startSquare.row && square.col === this.active.startSquare.col)) return null;
+    const gesture = classifyArrowGesture(this.active.startSquare, square, this.active.samples);
+    return { from: this.active.startSquare, to: square, color: BOARD_DRAWING_COLOR, via: gesture.via || [] };
+  }
+
+  pointerUp(event, square) {
+    if (!this.active || event.pointerId !== this.active.pointerId) return null;
+    const active = this.active;
+    this.active = null;
+    const endSquare = square ?? active.startSquare;
+    const dx = event.clientX - active.startClientX;
+    const dy = event.clientY - active.startClientY;
+    const distance = Math.hypot(dx, dy);
+    let from = active.startSquare;
+    let to = endSquare;
+    let via = [];
+    if (distance >= this.dragThresholdPx && (to.row !== from.row || to.col !== from.col)) {
+      const gesture = classifyArrowGesture(from, to, active.samples);
+      via = gesture.via || [];
+      from = gesture.from;
+      to = gesture.to;
+    }
+    this.annotations = toggleBoardDrawing(this.annotations, from, to, BOARD_DRAWING_COLOR, via);
+    return this.annotations;
+  }
+
+  pointerCancel() {
+    this.active = null;
+    return null;
+  }
+
+  clear() {
+    this.annotations = [];
+    this.active = null;
+  }
+
+  setAnnotations(drawings) {
+    this.annotations = [...drawings];
+  }
+
+  setOrientation(orientation) {
+    this.orientation = orientation;
+  }
+
+  hasActiveGesture() {
+    return this.active !== null;
+  }
 }
