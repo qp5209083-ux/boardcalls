@@ -1583,7 +1583,7 @@ function startReviewAnalysis(force = false) {
   if (!force) {
     try {
       const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
-      if (cached?.signature === signature && cached.analysis?.version === 2) {
+      if (cached?.signature === signature && cached.analysis?.version === 3) {
         state.reviewAnalysis = cached.analysis;
         state.reviewProgress = 100;
         state.reviewStatus = "complete";
@@ -2057,7 +2057,7 @@ function publicProfileActions(profile) {
 
 function publicProfileGames(games = []) {
   if (!games.length) return `<div class="empty-state">${icon("barChart",30)}<h3>${t("profile.noPublicMatches", "No public matches")}</h3><p>${t("profile.completedGamesAppear", "Completed matches appear here")}</p></div>`;
-  return games.map(game => `<div class="match-row">${profileAvatar(game.opponent.username,"",game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username, "", game.opponent.role)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.rated ? "Rated" : "Casual"} · ${game.moveCount} moves · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? t("profile.won", "Won") : game.result === "loss" ? t("profile.lost", "Lost") : t("profile.draw", "Draw")}</span></div>`).join("");
+  return games.map(game => `<div class="match-row">${profileAvatar(game.opponent.username,"",game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username, "", game.opponent.role)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.rated ? "Rated" : "Casual"} · ${game.moveCount} moves · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? t("profile.won", "Won") : game.result === "loss" ? t("profile.lost", "Lost") : t("profile.draw", "Draw")}</span>${game.id ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="Review Game">${icon("barChart",15)}</button>` : ""}</div>`).join("");
 }
 
 function publicProfileView() {
@@ -3378,6 +3378,10 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   state.matchmaking = false;
   state.matchmakingStep = 0;
   state.moveSubmitting = false;
+  if (state.pendingPremoveRetry && state.premoves.length && state.game.turn === state.playerColor && state.game.status === "active") {
+    state.pendingPremoveRetry = false;
+    void attemptPremove();
+  }
 
   if (open) {
     if (!sameMatch) {
@@ -3943,6 +3947,7 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   } catch {
     state.game = previousGame;
     state.moveSubmitting = false;
+    if (state.pendingPremoveRetry && state.premoves.length) void attemptPremove();
     toast(t("toast.moveVerificationUnavailable", "Move verification is temporarily unavailable"));
     renderGameLiveUpdate();
     return;
@@ -3950,11 +3955,13 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   if (!verified) {
     state.game = previousGame;
     state.moveSubmitting = false;
+    if (state.pendingPremoveRetry && state.premoves.length) void attemptPremove();
     toast(t("toast.serverRejectedMove", "The server rejected that move"));
     renderGameLiveUpdate();
     return;
   }
   state.moveSubmitting = false;
+  if (state.pendingPremoveRetry && state.premoves.length) void attemptPremove();
   checkGameComplete();
 }
 
@@ -3965,7 +3972,9 @@ async function attemptPremove() {
     renderGameLiveUpdate();
     return;
   }
-  if (state.game.turn !== state.playerColor || state.moveSubmitting) return;
+  if (state.game.turn !== state.playerColor) return;
+  if (state.moveSubmitting) { state.pendingPremoveRetry = true; return; }
+  state.pendingPremoveRetry = false;
   const queued = state.premoves[0];
   const legal = legalMovesFor(state.game, queued.from.row, queued.from.col).find(move =>
     move.to.row === queued.to.row && move.to.col === queued.to.col && (move.promotion || null) === (queued.promotion || null)
@@ -4004,7 +4013,14 @@ function updateReviewIndex(value) {
 
 async function openSavedGame(gameId) {
   try {
-    const { game: saved } = await apiRequest(`/api/games/${gameId}`);
+    let saved;
+    try {
+      ({ game: saved } = await apiRequest(`/api/games/${gameId}`));
+    } catch (participantError) {
+      if (participantError?.code === "GAME_NOT_FOUND") {
+        ({ game: saved } = await apiRequest(`/api/games/${gameId}/review`));
+      } else throw participantError;
+    }
     const replay = createGame(saved.minutes);
     for (const move of saved.moves || []) {
       if (!playMove(replay, move)) throw new Error("This saved game contains an invalid move.");
@@ -4014,9 +4030,9 @@ async function openSavedGame(gameId) {
     replay.clocks = saved.clocks || replay.clocks;
     state.game = replay;
     state.gameId = saved.id;
-    state.playerColor = saved.playerColor;
-    state.boardOrientation = saved.playerColor;
-    state.opponent = saved.opponent;
+    state.playerColor = saved.playerColor || (saved.whitePlayer?.id === state.user.id ? "w" : saved.blackPlayer?.id === state.user.id ? "b" : "w");
+    state.boardOrientation = state.playerColor;
+    state.opponent = saved.opponent || { username: "Opponent", avatar: null };
     state.setup = { ...state.setup, type: "online", minutes: saved.minutes, mode: saved.mode, rated: saved.rated !== false };
     state.reviewTrial = null;
     state.reviewAnalysis = null;
