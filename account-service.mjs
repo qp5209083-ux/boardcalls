@@ -99,11 +99,12 @@ export function validatePassword(password) {
   if (password.length > 256) throw new AccountError(400, "Password is too long.", "PASSWORD_TOO_LONG");
 }
 
-export function validateUsername(username) {
+export function validateUsername(username, role = null) {
   const name = String(username || "").trim();
   const letters = (name.match(/[a-z]/gi) || []).length;
   const blocked = BLOCKED_NAMES.some(word => name.toLowerCase().includes(word));
-  const valid = name.length >= 3 && name.length <= 20 && letters >= 3 && !/^\d+$/.test(name)
+  const isAdmin = role === "admin" || role === "owner";
+  const valid = (isAdmin ? name.length >= 1 : name.length >= 3) && name.length <= 20 && (isAdmin ? letters >= 1 : letters >= 3) && !/^\d+$/.test(name)
     && !/\._|_\./.test(name) && USERNAME_PATTERN.test(name) && !blocked;
   if (!valid) throw new AccountError(400, "Please enter a valid, respectful username.", "INVALID_USERNAME");
   return name;
@@ -476,7 +477,9 @@ export class AccountService {
   }
 
   async updateUsername(userId, input) {
-    const username = validateUsername(input);
+    const user = this.store.get(database => database.users.find(candidate => candidate.id === userId));
+    if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+    const username = validateUsername(input, user.role);
     const now = this.now();
     return this.store.mutate(database => {
       if (database.users.some(user => user.id !== userId && user.username?.toLowerCase() === username.toLowerCase())) {
