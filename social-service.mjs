@@ -57,6 +57,7 @@ function publicGame(record, userId, database) {
   const savedOpponent = record.players[opponentColor];
   const currentOpponent = database.users.find(user => user.id === savedOpponent.id);
   return {
+    id: record.id,
     playerColor: color,
     opponent: {
       username: currentOpponent?.username || savedOpponent.username || "Former player",

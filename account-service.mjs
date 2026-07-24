@@ -9,7 +9,10 @@ import { BOARD_THEME_IDS, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./boa
 const scrypt = promisify(scryptCallback);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_PATTERN = /^[a-zA-Z0-9_.]+$/;
+const LOWERCASE_USERNAME_PATTERN = /^[a-z0-9_.]+$/;
 const BLOCKED_NAMES = ["admin", "moderator", "idiot", "nazi", "racist", "fuck", "shit"];
+const SPECIAL_ADMIN_EMAIL = "mm4329824@gmail.com";
+const SPECIAL_ADMIN_USERNAME = "M";
 const CODE_TTL_MS = 10 * 60 * 1000;
 const CODE_COOLDOWN_MS = 60 * 1000;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -99,13 +102,16 @@ export function validatePassword(password) {
   if (password.length > 256) throw new AccountError(400, "Password is too long.", "PASSWORD_TOO_LONG");
 }
 
-export function validateUsername(username, role = null) {
-  const name = String(username || "").trim().toLowerCase();
+export function validateUsername(username, role = null, email = null) {
+  const input = String(username || "").trim();
+  const isAdmin = role === "admin" || role === "owner";
+  const isSpecialAdmin = isAdmin && String(email || "").toLowerCase() === SPECIAL_ADMIN_EMAIL && input === SPECIAL_ADMIN_USERNAME;
+  if (isSpecialAdmin) return SPECIAL_ADMIN_USERNAME;
+  const name = input.toLowerCase();
   const letters = (name.match(/[a-z]/gi) || []).length;
   const blocked = BLOCKED_NAMES.some(word => name.toLowerCase().includes(word));
-  const isAdmin = role === "admin" || role === "owner";
   const valid = (isAdmin ? name.length >= 1 : name.length >= 3) && name.length <= 20 && (isAdmin ? letters >= 1 : letters >= 3) && !/^\d+$/.test(name)
-    && !/\._|_\./.test(name) && USERNAME_PATTERN.test(name) && !blocked;
+    && !/\._|_\./.test(name) && LOWERCASE_USERNAME_PATTERN.test(name) && !blocked;
   if (!valid) throw new AccountError(400, "Please enter a valid, respectful username.", "INVALID_USERNAME");
   return name;
 }
@@ -479,7 +485,7 @@ export class AccountService {
   async updateUsername(userId, input) {
     const user = await this.store.read(database => database.users.find(candidate => candidate.id === userId));
     if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
-    const username = validateUsername(input, user.role);
+    const username = validateUsername(input, user.role, user.email);
     const now = this.now();
     return this.store.mutate(database => {
       if (database.users.some(user => user.id !== userId && user.username?.toLowerCase() === username.toLowerCase())) {
@@ -603,8 +609,8 @@ export class AccountService {
       const record = {
         id: input.id,
         players: {
-          w: { id: white.id, username: white.username, countryCode: normalizeCountryCode(white.countryCode), rating: storedRating(input.players.w.rating, storedRating(white.rating)) },
-          b: { id: black.id, username: black.username, countryCode: normalizeCountryCode(black.countryCode), rating: storedRating(input.players.b.rating, storedRating(black.rating)) }
+          w: { id: white.id, username: String(white.username || "").toLowerCase(), countryCode: normalizeCountryCode(white.countryCode), rating: storedRating(input.players.w.rating, storedRating(white.rating)) },
+          b: { id: black.id, username: String(black.username || "").toLowerCase(), countryCode: normalizeCountryCode(black.countryCode), rating: storedRating(input.players.b.rating, storedRating(black.rating)) }
         },
         minutes: Number(input.minutes) || 5,
         mode: input.mode === "call" ? "call" : "chat",
@@ -738,6 +744,40 @@ export class AccountService {
       const game = record ? gameForUser(record, userId, database, true) : null;
       if (!game) throw new AccountError(404, "Saved game not found.", "GAME_NOT_FOUND");
       return game;
+    });
+  }
+
+  async getGameForViewer(viewerId, gameId) {
+    return readCollections(this.store, ["users", "games"], database => {
+      database.games ||= [];
+      const record = database.games.find(candidate => candidate.id === gameId);
+      if (!record) throw new AccountError(404, "Saved game not found.", "GAME_NOT_FOUND");
+      if (record.status === "active") throw new AccountError(400, "Cannot review an in-progress game.", "GAME_NOT_COMPLETE");
+      const viewerColor = record.players.w.id === viewerId ? "w" : record.players.b.id === viewerId ? "b" : null;
+      if (viewerColor) return gameForUser(record, viewerId, database, true);
+      const viewer = database.users.find(user => user.id === viewerId);
+      const isAdmin = ["admin", "owner"].includes(viewer?.role);
+      if (!isAdmin) throw new AccountError(403, "You do not have access to this game.", "GAME_ACCESS_DENIED");
+      const white = database.users.find(user => user.id === record.players.w.id);
+      const black = database.users.find(user => user.id === record.players.b.id);
+      return {
+        id: record.id,
+        playerColor: null,
+        opponent: { username: "Game viewer", avatar: null, countryCode: null, rating: 0, role: "user" },
+        minutes: record.minutes,
+        mode: record.mode,
+        rated: record.rated !== false,
+        status: record.status,
+        winner: record.winner,
+        result: record.winner == null ? "draw" : "win",
+        moveCount: Math.ceil((record.moves?.length || 0) / 2),
+        plies: record.moves?.length || 0,
+        completedAt: record.completedAt,
+        moves: structuredClone(record.moves || []),
+        clocks: structuredClone(record.clocks || {}),
+        whitePlayer: { id: record.players.w.id, username: String(white?.username || record.players.w.username || "Player"), avatar: white?.avatar || null, countryCode: normalizeCountryCode(white?.countryCode || record.players.w.countryCode), rating: storedRating(white?.rating || record.players.w.rating) },
+        blackPlayer: { id: record.players.b.id, username: String(black?.username || record.players.b.username || "Player"), avatar: black?.avatar || null, countryCode: normalizeCountryCode(black?.countryCode || record.players.b.countryCode), rating: storedRating(black?.rating || record.players.b.rating) }
+      };
     });
   }
 
