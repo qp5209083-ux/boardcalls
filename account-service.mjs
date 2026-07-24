@@ -70,7 +70,11 @@ function userPreferences(user) {
     theme,
     boardTheme: normalizeBoardTheme(user.preferences?.boardTheme),
     language: LANGUAGES.has(user.preferences?.language) ? user.preferences.language : "en",
-    pieceAnimation: PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast"
+    pieceAnimation: PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast",
+    notifFriendRequests: user.preferences?.notifFriendRequests !== false,
+    notifGameInvites: user.preferences?.notifGameInvites !== false,
+    notifLessonReminders: user.preferences?.notifLessonReminders === true,
+    notifRatingUpdates: user.preferences?.notifRatingUpdates !== false
   };
 }
 
@@ -505,6 +509,10 @@ export class AccountService {
     if (Object.hasOwn(input, "boardTheme") && !BOARD_THEMES.has(input.boardTheme)) throw new AccountError(400, "Choose a valid chessboard theme.", "INVALID_BOARD_THEME");
     if (Object.hasOwn(input, "language") && !LANGUAGES.has(input.language)) throw new AccountError(400, "Choose a supported language.", "INVALID_LANGUAGE");
     if (Object.hasOwn(input, "pieceAnimation") && !PIECE_ANIMATIONS.has(input.pieceAnimation)) throw new AccountError(400, "Choose a valid piece animation.", "INVALID_PIECE_ANIMATION");
+    const NOTIF_KEYS = ["notifFriendRequests", "notifGameInvites", "notifLessonReminders", "notifRatingUpdates"];
+    for (const key of NOTIF_KEYS) {
+      if (Object.hasOwn(input, key) && typeof input[key] !== "boolean") throw new AccountError(400, `${key} must be on or off.`, "INVALID_NOTIFICATION_PREFERENCE");
+    }
     return this.store.mutate(database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
@@ -514,7 +522,11 @@ export class AccountService {
         ...(THEMES.has(input.theme) ? { theme: input.theme } : {}),
         ...(BOARD_THEMES.has(input.boardTheme) ? { boardTheme: input.boardTheme } : {}),
         ...(LANGUAGES.has(input.language) ? { language: input.language } : {}),
-        ...(PIECE_ANIMATIONS.has(input.pieceAnimation) ? { pieceAnimation: input.pieceAnimation } : {})
+        ...(PIECE_ANIMATIONS.has(input.pieceAnimation) ? { pieceAnimation: input.pieceAnimation } : {}),
+        ...(typeof input.notifFriendRequests === "boolean" ? { notifFriendRequests: input.notifFriendRequests } : {}),
+        ...(typeof input.notifGameInvites === "boolean" ? { notifGameInvites: input.notifGameInvites } : {}),
+        ...(typeof input.notifLessonReminders === "boolean" ? { notifLessonReminders: input.notifLessonReminders } : {}),
+        ...(typeof input.notifRatingUpdates === "boolean" ? { notifRatingUpdates: input.notifRatingUpdates } : {})
       };
       user.updatedAt = this.now();
       return { user: publicUser(user) };

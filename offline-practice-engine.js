@@ -5,8 +5,8 @@ export const BOT_LEVEL_CONFIG = Object.freeze({
   casual: Object.freeze({ targetElo: 800, engineElo: 1800, skillLevel: 8, multiPv: 10, nodes: 28000, minDelay: 220, targetLossCp: 110, spreadCp: 80, blunderChance: 0.18, bookDepth: 8 }),
   club: Object.freeze({ targetElo: 1200, engineElo: 2000, skillLevel: 11, multiPv: 7, nodes: 42000, minDelay: 260, targetLossCp: 60, spreadCp: 45, blunderChance: 0.08, bookDepth: 6 }),
   sharp: Object.freeze({ targetElo: 1600, engineElo: 2200, skillLevel: 14, multiPv: 5, nodes: 62000, minDelay: 320, targetLossCp: 28, spreadCp: 22, blunderChance: 0.03, bookDepth: 3 }),
-  master: Object.freeze({ targetElo: 2000, engineElo: 2500, skillLevel: 17, multiPv: 3, nodes: 82000, minDelay: 420, targetLossCp: 10, spreadCp: 10, blunderChance: 0.008, bookDepth: 1 }),
-  engine: Object.freeze({ targetElo: 2400, engineElo: 2800, skillLevel: 20, multiPv: 2, nodes: 100000, minDelay: 520, targetLossCp: 2, spreadCp: 4, blunderChance: 0.001, bookDepth: 0 })
+  master: Object.freeze({ targetElo: 2000, engineElo: 2500, skillLevel: 17, multiPv: 3, nodes: 82000, minDelay: 420, targetLossCp: 14, spreadCp: 15, blunderChance: 0.008, bookDepth: 1 }),
+  engine: Object.freeze({ targetElo: 2400, engineElo: 2800, skillLevel: 20, multiPv: 2, nodes: 100000, minDelay: 520, targetLossCp: 5, spreadCp: 10, blunderChance: 0.001, bookDepth: 0 })
 });
 
 const OPENING_BOOK = new Map([
@@ -73,11 +73,16 @@ export function selectCandidate(candidates, level, random = randomUnit) {
   if (playable.length < 2) return playable[0] || null;
   const bestScore = Math.max(...playable.map(candidate => candidate.score));
   const ranked = playable.map(candidate => ({ ...candidate, loss: Math.max(0, bestScore - candidate.score) }));
-  const target = random() < config.blunderChance
+  const isBlunder = random() < config.blunderChance;
+  const target = isBlunder
     ? config.targetLossCp + config.spreadCp * (1.2 + random() * 1.8)
     : Math.max(0, config.targetLossCp + (random() - .5) * config.spreadCp);
-  const bandwidth = Math.max(15, config.spreadCp * .65);
-  const weights = ranked.map(candidate => Math.exp(-Math.abs(candidate.loss - target) / bandwidth));
+  const bandwidth = Math.max(10, config.spreadCp * .8);
+  const decayExponent = 1.2 + (config.skillLevel / 20) * 0.8;
+  const weights = ranked.map(candidate => {
+    const deviation = Math.abs(candidate.loss - target) / bandwidth;
+    return Math.exp(-Math.pow(deviation, decayExponent));
+  });
   let cursor = random() * weights.reduce((sum, weight) => sum + weight, 0);
   for (let index = 0; index < ranked.length; index++) {
     cursor -= weights[index];
