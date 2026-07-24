@@ -19,7 +19,6 @@ test("board orientation never changes the CSS color assigned to either pawn", as
   const boardRenderer = app.slice(start, end);
   const state = {
     boardOrientation: "w",
-    boardDrawMode: false,
     boardDrawings: [],
     game: null,
     legal: [],

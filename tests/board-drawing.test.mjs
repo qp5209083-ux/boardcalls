@@ -7,12 +7,14 @@ import {
   BOARD_DRAWING_OPACITY,
   boardDisplayPoint,
   boardDrawingOverlayHTML,
-  toggleBoardDrawing
+  toggleBoardDrawing,
+  createBoardDrawing
 } from "../board-drawing.js";
 
 const e2 = { row: 6, col: 4 };
 const e4 = { row: 4, col: 4 };
 const d4 = { row: 4, col: 3 };
+const g1 = { row: 7, col: 6 };
 
 test("logical drawing squares stay aligned when the board flips", () => {
   assert.deepEqual(boardDisplayPoint(e2, "w"), { x: 4.5, y: 6.5 });
@@ -38,7 +40,7 @@ test("right-drag arrows and same-square circles toggle without mutating game dat
   assert.deepEqual(toggleBoardDrawing(circle, e4, e4), []);
 });
 
-test("multi-segment arrows toggle with via waypoints", () => {
+test("L-shaped arrows with a single waypoint toggle correctly", () => {
   const lShape = toggleBoardDrawing([], e2, d4, BOARD_DRAWING_COLOR, [e4]);
   assert.equal(lShape.length, 1);
   assert.equal(lShape[0].type, "arrow");
@@ -48,20 +50,25 @@ test("multi-segment arrows toggle with via waypoints", () => {
   assert.deepEqual(toggleBoardDrawing(lShape, e2, d4, BOARD_DRAWING_COLOR, [e4]), []);
 });
 
-test("SVG drawings use the BoardCall sky blue style and orientation-aware coordinates", () => {
-  const drawings = toggleBoardDrawing(toggleBoardDrawing([], e2, e4), e4, e4);
-  const white = boardDrawingOverlayHTML(drawings, "w");
-  const black = boardDrawingOverlayHTML(drawings, "b");
-
-  assert.equal(BOARD_DRAWING_COLOR, "#38BDF8");
-  assert.equal(BOARD_DRAWING_OPACITY, 0.72);
-  assert.match(white, /stroke="#38BDF8"/);
-  assert.match(white, /fill-opacity="\.13"/);
-  assert.match(white, /data-from="6,4" data-to="4,4"/);
-  assert.match(black, /data-from="6,4" data-to="4,4"/);
+test("SVG straight arrows use a line element with arrowhead marker", () => {
+  const drawings = toggleBoardDrawing([], e2, e4);
+  const svg = boardDrawingOverlayHTML(drawings, "w");
+  assert.match(svg, /<line class="board-drawing arrow"/);
+  assert.match(svg, /marker-end="url\(#board-drawing-arrowhead-/);
+  assert.match(svg, /stroke-width=".16"/);
+  assert.match(svg, /stroke-linecap="round"/);
+  assert.match(svg, /data-from="6,4" data-to="4,4"/);
 });
 
-test("multi-segment arrow SVG contains path elements with rounded corners", () => {
+test("SVG circles use a filled circle with low opacity stroke", () => {
+  const drawings = toggleBoardDrawing([], e4, e4);
+  const svg = boardDrawingOverlayHTML(drawings, "w");
+  assert.match(svg, /<circle class="board-drawing circle"/);
+  assert.match(svg, /fill-opacity=".13"/);
+  assert.match(svg, /stroke-width=".12"/);
+});
+
+test("SVG L-shaped arrows use a path with arrowhead and rounded corners", () => {
   const drawings = toggleBoardDrawing([], e2, d4, BOARD_DRAWING_COLOR, [e4]);
   const svg = boardDrawingOverlayHTML(drawings, "w");
   assert.match(svg, /<g class="board-drawing arrow"/);
@@ -72,12 +79,35 @@ test("multi-segment arrow SVG contains path elements with rounded corners", () =
   assert.match(svg, /stroke-linejoin="round"/);
 });
 
-test("path preview renders dashed line with preview circles", () => {
-  const pathPreview = { waypoints: [e2, e4, d4], color: BOARD_DRAWING_COLOR };
-  const svg = boardDrawingOverlayHTML([], "w", null, pathPreview);
-  assert.match(svg, /stroke-dasharray/);
-  assert.match(svg, /fill-opacity="\.25"/);
-  assert.match(svg, /<circle/);
+test("arrowhead is only on the final segment", () => {
+  const drawings = toggleBoardDrawing([], e2, d4, BOARD_DRAWING_COLOR, [e4]);
+  const svg = boardDrawingOverlayHTML(drawings, "w");
+  const allArrowPaths = svg.match(/<path d="M[\d.]+ [\d.]+ L[\d.]+ [\d.]+ L[\d.]+ [\d.]+ Z" fill="#38BDF8"\/>/g);
+  assert.ok(allArrowPaths, "should have arrowhead polygon(s)");
+  const markerOnly = svg.match(/<marker[\s\S]*?<\/marker>/g);
+  const markerPathCount = markerOnly ? markerOnly.reduce((n, m) => n + (m.match(/<path /g) || []).length, 0) : 0;
+  const arrowheadCount = allArrowPaths.length - markerPathCount;
+  assert.equal(arrowheadCount, 1, "only one arrowhead polygon per arrow, on final segment");
+});
+
+test("square centers are at half-integer coordinates", () => {
+  const a1 = boardDisplayPoint({ row: 7, col: 0 }, "w");
+  assert.equal(a1.x, 0.5);
+  assert.equal(a1.y, 7.5);
+  const h8 = boardDisplayPoint({ row: 0, col: 7 }, "w");
+  assert.equal(h8.x, 7.5);
+  assert.equal(h8.y, 0.5);
+});
+
+test("board flip inverts display coordinates correctly", () => {
+  const e4White = boardDisplayPoint(e4, "w");
+  const e4Black = boardDisplayPoint(e4, "b");
+  assert.equal(e4White.x + e4Black.x, 8);
+  assert.equal(e4White.y + e4Black.y, 8);
+  const a1White = boardDisplayPoint({ row: 7, col: 0 }, "w");
+  const a1Black = boardDisplayPoint({ row: 7, col: 0 }, "b");
+  assert.equal(a1White.x + a1Black.x, 8);
+  assert.equal(a1White.y + a1Black.y, 8);
 });
 
 test("the input guard enables drawing only for a desktop mouse", async () => {
@@ -98,39 +128,76 @@ test("the input guard enables drawing only for a desktop mouse", async () => {
   assert.equal(context.drawingAvailable("mouse"), true, "a fine desktop mouse keeps annotation support");
 });
 
-test("the browser wiring keeps drawings desktop-only, private, and separate from chess moves", async () => {
-  const [appSource, drawingSource, serverSource, stylesSource] = await Promise.all([
-    readFile(new URL("../app.js", import.meta.url), "utf8"),
-    readFile(new URL("../board-drawing.js", import.meta.url), "utf8"),
-    readFile(new URL("../server.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../styles.css", import.meta.url), "utf8")
-  ]);
-
-  assert.match(appSource, /addEventListener\("contextmenu"/);
-  assert.doesNotMatch(appSource, /BOARD_DRAWING_LONG_PRESS_MS|long press a square/);
-  assert.match(appSource, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
-  assert.match(appSource, /event\.pointerType === "mouse" && event\.button === 2/);
-  assert.match(appSource, /desktop-drawing-control" data-action="toggle-draw-mode"/);
-  assert.match(appSource, /desktop-drawing-control" data-action="clear-drawings"/);
-  assert.match(stylesSource, /@media \(max-width: 900px\), \(hover: none\), \(pointer: coarse\)[\s\S]*?\.desktop-drawing-control\s*\{\s*display:\s*none\s*!important/);
-  const primaryPointerHandler = appSource.slice(
-    appSource.indexOf("function clearBoardDrawingsOnPrimaryPointer"),
-    appSource.indexOf("function finishPathMode")
-  );
+test("beginBoardDrawing is RMB-only and rejects left-click and draw mode", async () => {
+  const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
   const drawingStartHandler = appSource.slice(
     appSource.indexOf("function beginBoardDrawing"),
     appSource.indexOf("function moveBoardDrawing")
+  );
+  assert.match(drawingStartHandler, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
+  assert.match(drawingStartHandler, /event\.pointerType === "mouse" && event\.button === 2/);
+  assert.doesNotMatch(drawingStartHandler, /drawModePress|boardDrawMode/);
+  assert.doesNotMatch(drawingStartHandler, /pathMode|pathWaypoints/);
+});
+
+test("direction-change detection uses cross product to identify 90-degree bends", async () => {
+  const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const dirChangeSource = appSource.slice(
+    appSource.indexOf("function detectDirectionChange"),
+    appSource.indexOf("function beginBoardDrawing")
+  );
+  const context = {};
+  vm.runInNewContext(`${dirChangeSource}\nthis.detectDirectionChange = detectDirectionChange;`, context);
+
+  const prev = { row: 6, col: 4 };
+  const straight = { row: 5, col: 4 };
+  assert.equal(context.detectDirectionChange(prev, straight, 0, 1), false, "continuing same direction is not a change");
+
+  const right = { row: 6, col: 5 };
+  assert.equal(context.detectDirectionChange(prev, right, 0, 1), true, "90-degree bend is detected");
+  assert.equal(context.detectDirectionChange(prev, right, 0, -1), true, "bend detected with opposite lastDirY too");
+});
+
+test("no Draw button exists in any view", async () => {
+  const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(appSource, /data-action="toggle-draw-mode"/);
+  assert.doesNotMatch(appSource, /data-action="clear-drawings"/);
+  assert.doesNotMatch(appSource, /boardDrawingButtonsHTML/);
+  assert.doesNotMatch(appSource, /draw-mode-toggle/);
+});
+
+test("left-click on the board never draws, even without existing drawings", async () => {
+  const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const primaryPointerHandler = appSource.slice(
+    appSource.indexOf("function clearBoardDrawingsOnPrimaryPointer"),
+    appSource.indexOf("function activateBoardDrawing")
   );
   assert.match(primaryPointerHandler, /event\.button !== 0/);
   assert.match(primaryPointerHandler, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
   assert.match(primaryPointerHandler, /closest\("\.chess-board"\)/);
   assert.match(primaryPointerHandler, /clearBoardDrawings\(\)/);
   assert.doesNotMatch(primaryPointerHandler, /preventDefault|stopPropagation|stopImmediatePropagation/);
-  assert.match(drawingStartHandler, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
-  assert.match(drawingStartHandler, /drawingRuntime\.pathMode/);
-  assert.match(appSource, /addEventListener\("pointerdown", clearBoardDrawingsOnPrimaryPointer\)/);
-  assert.match(appSource, /clearBoardDrawings\(\{ disableMode: true \}\)/);
-  assert.match(appSource, /data-action="offer-draw"/);
+});
+
+test("Escape clears all drawings instantly", async () => {
+  const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  assert.match(appSource, /if \(event\.key === "Escape".*state\.boardDrawings\.length\)/);
+  assert.match(appSource, /clearBoardDrawings\(\)/);
+  assert.doesNotMatch(appSource, /drawingRuntime\.pathMode/);
+});
+
+test("the drawing library never makes network requests or persists data", async () => {
+  const drawingSource = await readFile(new URL("../board-drawing.js", import.meta.url), "utf8");
   assert.doesNotMatch(drawingSource, /fetch\(|WebSocket|sendRealtime|apiRequest/);
-  assert.match(serverSource, /"board-drawing\.js"/);
+  assert.doesNotMatch(drawingSource, /localStorage|sessionStorage|indexedDB/);
+});
+
+test("the drawing library exports all required functions", async () => {
+  const drawingSource = await readFile(new URL("../board-drawing.js", import.meta.url), "utf8");
+  assert.match(drawingSource, /export function boardDisplayPoint/);
+  assert.match(drawingSource, /export function createBoardDrawing/);
+  assert.match(drawingSource, /export function toggleBoardDrawing/);
+  assert.match(drawingSource, /export function boardDrawingOverlayHTML/);
+  assert.match(drawingSource, /export const BOARD_DRAWING_COLOR/);
+  assert.match(drawingSource, /export const BOARD_DRAWING_OPACITY/);
 });

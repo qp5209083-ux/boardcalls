@@ -405,7 +405,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .turn-banner { min-height: 36px; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; }
 .turn-banner strong { color: var(--ink); }
 .chess-board { position: relative; width: 100%; aspect-ratio: 1; display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); grid-template-rows: repeat(8,minmax(0,1fr)); overflow: hidden; isolation: isolate; border: 7px solid var(--board-border); border-radius: 14px; background: var(--board-border); box-shadow: 0 22px 46px rgba(9,44,32,.2); user-select: none; touch-action: none; }
-.chess-board.draw-mode .square { cursor: crosshair; }
 .board-drawing-layer { position: absolute; z-index: 5; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .board-drawing { filter: drop-shadow(0 .03px .035px rgba(6,53,79,.2)); }
 .board-drawing.preview { opacity: .72; }
@@ -437,11 +436,6 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .coord.file { right: 3px; bottom: 2px; }
 .coord.rank { left: 3px; top: 2px; }
 .board-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; margin-top: 14px; }
-.draw-mode-toggle[aria-pressed="true"] { box-shadow: 0 8px 20px rgba(56,189,248,.24); }
-.clear-drawings[hidden] { display: none !important; }
-@media (max-width: 900px), (hover: none), (pointer: coarse) {
-  .desktop-drawing-control { display: none !important; }
-}
 .promotion-backdrop { position: absolute; z-index: 18; inset: 46px 0 51px; display: grid; place-items: center; padding: 18px; border-radius: 14px; background: rgba(5,27,20,.58); backdrop-filter: blur(4px); }
 .promotion-menu { width: min(100%, 410px); padding: 20px; display: grid; gap: 17px; border: 1px solid var(--line); border-radius: 19px; background: var(--surface); box-shadow: 0 24px 65px rgba(2,26,18,.32); }
 .promotion-menu h3 { margin: 3px 0 3px; font-size: 19px; }

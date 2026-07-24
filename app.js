@@ -61,7 +61,6 @@ const state = {
   premoveSelection: null,
   premoveLegal: [],
   boardDrawings: [],
-  boardDrawMode: false,
   moveSubmitting: false,
   gameId: null,
   opponent: null,
@@ -234,9 +233,11 @@ const drawingRuntime = {
   lastX: 0,
   lastY: 0,
   suppressClickUntil: 0,
-  pathMode: false,
-  pathWaypoints: [],
-  pathColor: BOARD_DRAWING_COLOR
+  squares: [],
+  waypoints: [],
+  lastDirX: 0,
+  lastDirY: 0,
+  lastSquare: null
 };
 
 const iconPaths = {
@@ -749,7 +750,7 @@ function updateSoundPreference(enabled) {
 
 function setView(view) {
   if (["game", "review"].includes(state.view) && view !== state.view) {
-    clearBoardDrawings({ disableMode: true });
+    clearBoardDrawings();
   }
   if (state.view === "game" && view !== "game") {
     cleanupCall({ notify: true });
@@ -1178,11 +1179,6 @@ function playerRow(color, isOpponent = false) {
   </div>`;
 }
 
-function boardDrawingButtonsHTML() {
-  const count = state.boardDrawings.length;
-  return `<button class="btn ${state.boardDrawMode ? "btn-primary" : "btn-light"} btn-sm draw-mode-toggle desktop-drawing-control" data-action="toggle-draw-mode" aria-pressed="${state.boardDrawMode}" title=t("game.drawArrowsTitle","Draw arrows and circles")>${icon("edit",14)} ${t("game.drawArrows", "Draw")}</button><button class="btn btn-light btn-sm clear-drawings desktop-drawing-control" data-action="clear-drawings" ${count ? "" : "hidden"}>${count ? t("game.clearDrawingsCount", "Clear drawings ({count})", { count }) : t("game.clearDrawings2", "Clear drawings")}</button>`;
-}
-
 function boardHTML(board, {
   interactive = true,
   orientation = state.boardOrientation,
@@ -1218,7 +1214,7 @@ function boardHTML(board, {
       ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""} ${state.game?.turn !== state.playerColor ? "premove-dot" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"} ${last && markedMove?.to.row === row && markedMove?.to.col === col ? "just-moved" : ""}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}${premoveTo ? `<span class="premove-number">${premoveToIndex + 1}</span>` : ""}${marker}
     </button>`;
   }));
-  return `<div class="chess-board ${state.boardDrawMode ? "draw-mode" : ""}">${html}${boardDrawingOverlayHTML(state.boardDrawings, orientation)}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
+  return `<div class="chess-board">${html}${boardDrawingOverlayHTML(state.boardDrawings, orientation)}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
 }
 
 function drawingSquareFromElement(element) {
@@ -1242,25 +1238,8 @@ function desktopBoardDrawingAvailable(pointerType = "") {
 function renderBoardDrawingLayer(preview = null) {
   const current = document.querySelector(".board-drawing-layer");
   if (!current) return;
-  const pathPreview = drawingRuntime.pathMode && drawingRuntime.pathWaypoints.length >= 2
-    ? { waypoints: drawingRuntime.pathWaypoints, color: drawingRuntime.pathColor }
-    : null;
-  const replacement = elementFromHTML(boardDrawingOverlayHTML(state.boardDrawings, state.boardOrientation, preview, pathPreview), ".board-drawing-layer");
+  const replacement = elementFromHTML(boardDrawingOverlayHTML(state.boardDrawings, state.boardOrientation, preview), ".board-drawing-layer");
   if (replacement) current.replaceWith(replacement);
-}
-
-function syncBoardDrawingControls() {
-  const count = state.boardDrawings.length;
-  document.querySelectorAll('[data-action="clear-drawings"]').forEach(button => {
-    button.hidden = count === 0;
-    button.textContent = count ? t("game.clearDrawingsCount", "Clear drawings ({count})", { count }) : t("game.clearDrawings2", "Clear drawings");
-  });
-  document.querySelectorAll('[data-action="toggle-draw-mode"]').forEach(button => {
-    button.setAttribute("aria-pressed", String(state.boardDrawMode));
-    button.classList.toggle("btn-primary", state.boardDrawMode);
-    button.classList.toggle("btn-light", !state.boardDrawMode);
-  });
-  document.querySelector(".chess-board")?.classList.toggle("draw-mode", state.boardDrawMode);
 }
 
 function resetDrawingGesture({ refresh = true } = {}) {
@@ -1274,51 +1253,50 @@ function resetDrawingGesture({ refresh = true } = {}) {
   drawingRuntime.to = null;
   drawingRuntime.board = null;
   drawingRuntime.active = false;
-  drawingRuntime.cancelled = false;
-  drawingRuntime.pathMode = false;
-  drawingRuntime.pathWaypoints = [];
+  drawingRuntime.squares = [];
+  drawingRuntime.waypoints = [];
+  drawingRuntime.lastDirX = 0;
+  drawingRuntime.lastDirY = 0;
+  drawingRuntime.lastSquare = null;
   if (refresh) renderBoardDrawingLayer();
 }
 
-function clearBoardDrawings({ disableMode = false, refresh = true } = {}) {
+function clearBoardDrawings({ refresh = true } = {}) {
   state.boardDrawings = [];
-  if (disableMode) state.boardDrawMode = false;
   resetDrawingGesture({ refresh: false });
-  if (refresh) {
-    renderBoardDrawingLayer();
-    syncBoardDrawingControls();
-  }
+  if (refresh) renderBoardDrawingLayer();
 }
 
 function clearBoardDrawingsOnPrimaryPointer(event) {
   if (!["game", "review"].includes(state.view) || !state.game) return;
   if (!desktopBoardDrawingAvailable(event.pointerType)) return;
-  if (drawingRuntime.pathMode && event.button === 0) { finishPathMode(); return; }
   if (!state.boardDrawings.length) return;
-  if (state.boardDrawMode || event.button !== 0 || !event.target.closest(".chess-board")) return;
+  if (event.button !== 0 || !event.target.closest(".chess-board")) return;
   clearBoardDrawings();
-}
-
-function finishPathMode() {
-  if (!drawingRuntime.pathMode || drawingRuntime.pathWaypoints.length < 2) { drawingRuntime.pathMode = false; drawingRuntime.pathWaypoints = []; renderBoardDrawingLayer(); return; }
-  const wp = drawingRuntime.pathWaypoints;
-  const from = wp[0];
-  const to = wp[wp.length - 1];
-  const via = wp.slice(1, -1);
-  state.boardDrawings = toggleBoardDrawing(state.boardDrawings, from, to, drawingRuntime.pathColor, via);
-  drawingRuntime.pathMode = false;
-  drawingRuntime.pathWaypoints = [];
-  drawingRuntime.suppressClickUntil = Date.now();
-  renderBoardDrawingLayer();
-  syncBoardDrawingControls();
+  toast(t("toast.drawingsCleared", "Drawings cleared"));
 }
 
 function activateBoardDrawing() {
-  if (drawingRuntime.pointerId === null || drawingRuntime.cancelled) return;
+  if (drawingRuntime.pointerId === null) return;
   drawingRuntime.active = true;
-  drawingRuntime.to = drawingSquareAtPoint(drawingRuntime.lastX, drawingRuntime.lastY) || drawingRuntime.from;
+  drawingRuntime.squares = [drawingRuntime.from];
+  drawingRuntime.waypoints = [];
+  drawingRuntime.lastDirX = 0;
+  drawingRuntime.lastDirY = 0;
+  drawingRuntime.lastSquare = drawingRuntime.from;
+  drawingRuntime.to = drawingRuntime.from;
   drawingRuntime.board?.classList.add("drawing-active");
-  renderBoardDrawingLayer({ from: drawingRuntime.from, to: drawingRuntime.to, color: BOARD_DRAWING_COLOR });
+  renderBoardDrawingLayer({ from: drawingRuntime.from, to: drawingRuntime.from, color: BOARD_DRAWING_COLOR });
+}
+
+function detectDirectionChange(prevSquare, newSquare, lastDirX, lastDirY) {
+  if (!prevSquare || !newSquare || (lastDirX === 0 && lastDirY === 0)) return false;
+  const dx = newSquare.col - prevSquare.col;
+  const dy = newSquare.row - prevSquare.row;
+  if (dx === 0 && dy === 0) return false;
+  const cross = lastDirX * dy - lastDirY * dx;
+  const dot = lastDirX * dx + lastDirY * dy;
+  return Math.abs(cross) > Math.abs(dot) * 0.5;
 }
 
 function beginBoardDrawing(event) {
@@ -1327,24 +1305,7 @@ function beginBoardDrawing(event) {
   const from = drawingSquareFromElement(event.target);
   if (!from) return;
   const rightMouse = event.pointerType === "mouse" && event.button === 2;
-  const drawModePress = state.boardDrawMode && event.button === 0;
-  if (!rightMouse && !drawModePress) return;
-  if (drawingRuntime.pathMode && rightMouse) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    drawingRuntime.suppressClickUntil = Date.now();
-    const lastWp = drawingRuntime.pathWaypoints[drawingRuntime.pathWaypoints.length - 1];
-    if (lastWp && lastWp.row === from.row && lastWp.col === from.col) {
-      if (drawingRuntime.pathWaypoints.length >= 2) finishPathMode();
-      else { drawingRuntime.pathMode = false; drawingRuntime.pathWaypoints = []; renderBoardDrawingLayer(); }
-      return;
-    }
-    if (drawingRuntime.pathWaypoints.some(wp => wp.row === from.row && wp.col === from.col)) return;
-    drawingRuntime.pathWaypoints.push(from);
-    renderBoardDrawingLayer();
-    return;
-  }
-  if (drawingRuntime.pathMode && !rightMouse) { finishPathMode(); return; }
+  if (!rightMouse) return;
   if (drawingRuntime.pointerId !== null) return;
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -1358,7 +1319,6 @@ function beginBoardDrawing(event) {
   drawingRuntime.lastX = event.clientX;
   drawingRuntime.lastY = event.clientY;
   drawingRuntime.active = false;
-  drawingRuntime.cancelled = false;
   drawingRuntime.suppressClickUntil = Date.now();
   try { drawingRuntime.board?.setPointerCapture?.(event.pointerId); } catch {}
   activateBoardDrawing();
@@ -1372,9 +1332,25 @@ function moveBoardDrawing(event) {
   drawingRuntime.lastY = event.clientY;
   if (!drawingRuntime.active) return;
   const target = drawingSquareAtPoint(event.clientX, event.clientY);
-  if (!target || (drawingRuntime.to?.row === target.row && drawingRuntime.to?.col === target.col)) return;
-  drawingRuntime.to = target;
-  renderBoardDrawingLayer({ from: drawingRuntime.from, to: target, color: BOARD_DRAWING_COLOR });
+  if (!target || (drawingRuntime.lastSquare?.row === target.row && drawingRuntime.lastSquare?.col === target.col)) return;
+  const squares = drawingRuntime.squares;
+  const lastSquare = drawingRuntime.lastSquare;
+  if (lastSquare && (lastSquare.row !== target.row || lastSquare.col !== target.col)) {
+    if (detectDirectionChange(lastSquare, target, drawingRuntime.lastDirX, drawingRuntime.lastDirY)) {
+      drawingRuntime.waypoints.push({ row: lastSquare.row, col: lastSquare.col });
+    }
+    drawingRuntime.lastDirX = target.col - lastSquare.col;
+    drawingRuntime.lastDirY = target.row - lastSquare.row;
+    drawingRuntime.lastSquare = target;
+    squares.push({ row: target.row, col: target.col });
+    drawingRuntime.to = target;
+    renderBoardDrawingLayer({
+      from: drawingRuntime.from,
+      to: target,
+      color: BOARD_DRAWING_COLOR,
+      via: drawingRuntime.waypoints
+    });
+  }
 }
 
 function finishBoardDrawing(event) {
@@ -1384,11 +1360,11 @@ function finishBoardDrawing(event) {
   const active = drawingRuntime.active;
   const from = drawingRuntime.from;
   const to = drawingSquareAtPoint(event.clientX, event.clientY) || drawingRuntime.to || from;
+  const via = drawingRuntime.waypoints;
   drawingRuntime.suppressClickUntil = Date.now();
   resetDrawingGesture({ refresh: false });
-  if (active && from && to) state.boardDrawings = toggleBoardDrawing(state.boardDrawings, from, to, BOARD_DRAWING_COLOR);
+  if (active && from && to) state.boardDrawings = toggleBoardDrawing(state.boardDrawings, from, to, BOARD_DRAWING_COLOR, via);
   renderBoardDrawingLayer();
-  syncBoardDrawingControls();
 }
 
 function cancelBoardDrawing(event) {
@@ -1534,7 +1510,7 @@ function gameView() {
       ${playerRow(state.playerColor, false)}
     </aside>
     ${mobileCallStageHTML()}
-    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>${t("game.undo","Undo")}</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? t("game.drawOffered","Draw offered") : `½ ${t("game.offerDraw")}`}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">${t("game.clearPremoves2", "Clear premoves ({count})", { count: state.premoves.length })}</button>` : ""}${boardDrawingButtonsHTML()}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} ${t("game.resign")}</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="${t("game.flipBoard","Flip board")}">${icon("rotate",15)}</button></div></section>
+    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>${t("game.undo","Undo")}</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? t("game.drawOffered","Draw offered") : `½ ${t("game.offerDraw")}`}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">${t("game.clearPremoves2", "Clear premoves ({count})", { count: state.premoves.length })}</button>` : ""}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} ${t("game.resign")}</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="${t("game.flipBoard","Flip board")}">${icon("rotate",15)}</button></div></section>
     ${gamePanelHTML()}${state.setup.type !== "practice" && state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay playsinline webkit-playsinline></audio>' : ""}
   </div>`);
 }
@@ -1577,7 +1553,6 @@ function renderGameLiveUpdate() {
     draw.disabled = state.drawOfferPending;
     draw.textContent = state.drawOfferPending ? t("game.drawOffered","Draw offered") : `½ ${t("game.offerDraw")}`;
   }
-  syncBoardDrawingControls();
   syncCallMediaElements();
 }
 
@@ -1918,7 +1893,7 @@ function reviewTimeline(records) {
 
 function analysisProgressView(board, index) {
   const failed = state.reviewStatus === "error";
-  return shell(`<div class="review-layout"><section class="review-board"><div class="review-position-head"><div><span class="eyebrow">${t("review.position", "Position")}</span><strong>${t("review.moveOf", "Move {i} of {total}", { i: index, total: state.game.history.length })}</strong></div><span class="review-board-tools">${boardDrawingButtonsHTML()}<button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} ${t("review.flipBoard", "Flip board")}</button></span></div><div class="eval-wrap"><div class="eval-side"><span>${t("review.black", "Black")}</span><div class="eval-bar"><div class="eval-white" style="height:50%"></div></div><span>${t("review.white", "White")}</span></div>${boardHTML(board,{ interactive:false, review:true, orientation:state.boardOrientation })}</div></section><aside class="stack"><section class="card analysis-progress-card"><div class="analysis-orb">${failed ? icon("x",24) : icon("sparkles",24)}</div><div><div class="eyebrow">${t("review.boardCallsEngine", "BoardCalls engine")}</div><h2>${failed ? t("review.analysisInterrupted", "Analysis interrupted") : `${t("review.analyzingGame", "Analyzing game…")} ${state.reviewProgress}%`}</h2><p>${failed ? t("review.savedGameIntact", "Game saved, analysis may resume later.") : t("review.evaluatingEvery", "Evaluating every move…")}</p></div><div class="analysis-progress"><span style="width:${state.reviewProgress}%"></span></div>${failed ? `<button class="btn btn-primary wide" data-action="retry-analysis">${t("review.retryAnalysis", "Retry analysis")}</button>` : `<small>${t("review.canLeaveScreen", "You can safely leave this screen.")}</small>`}</section></aside></div>`);
+  return shell(`<div class="review-layout"><section class="review-board"><div class="review-position-head"><div><span class="eyebrow">${t("review.position", "Position")}</span><strong>${t("review.moveOf", "Move {i} of {total}", { i: index, total: state.game.history.length })}</strong></div><span class="review-board-tools"><button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} ${t("review.flipBoard", "Flip board")}</button></span></div><div class="eval-wrap"><div class="eval-side"><span>${t("review.black", "Black")}</span><div class="eval-bar"><div class="eval-white" style="height:50%"></div></div><span>${t("review.white", "White")}</span></div>${boardHTML(board,{ interactive:false, review:true, orientation:state.boardOrientation })}</div></section><aside class="stack"><section class="card analysis-progress-card"><div class="analysis-orb">${failed ? icon("x",24) : icon("sparkles",24)}</div><div><div class="eyebrow">${t("review.boardCallsEngine", "BoardCalls engine")}</div><h2>${failed ? t("review.analysisInterrupted", "Analysis interrupted") : `${t("review.analyzingGame", "Analyzing game…")} ${state.reviewProgress}%`}</h2><p>${failed ? t("review.savedGameIntact", "Game saved, analysis may resume later.") : t("review.evaluatingEvery", "Evaluating every move…")}</p></div><div class="analysis-progress"><span style="width:${state.reviewProgress}%"></span></div>${failed ? `<button class="btn btn-primary wide" data-action="retry-analysis">${t("review.retryAnalysis", "Retry analysis")}</button>` : `<small>${t("review.canLeaveScreen", "You can safely leave this screen.")}</small>`}</section></aside></div>`);
 }
 
 function reviewSummaryTable(analysis) {
@@ -1983,7 +1958,7 @@ function reviewView() {
   }) : "";
   return shell(`<div class="review-layout">
     <section class="review-board">
-      <div class="review-position-head"><div><span class="eyebrow">${t("review.position", "Position")}</span><strong>${trial ? t("review.tryAgainBefore", "Try again before the game ends") : index ? t("review.moveOf", "Move {i} of {total}", { i: index, total: state.game.history.length }) : t("review.startingPosition", "Starting position")}</strong></div><span class="review-board-tools">${boardDrawingButtonsHTML()}<button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} ${t("review.flipBoard", "Flip board")}</button></span></div>
+      <div class="review-position-head"><div><span class="eyebrow">${t("review.position", "Position")}</span><strong>${trial ? t("review.tryAgainBefore", "Try again before the game ends") : index ? t("review.moveOf", "Move {i} of {total}", { i: index, total: state.game.history.length }) : t("review.startingPosition", "Starting position")}</strong></div><span class="review-board-tools"><button class="btn btn-light btn-sm" data-action="review-flip">${icon("rotate",14)} ${t("review.flipBoard", "Flip board")}</button></span></div>
       ${trial ? `<div class="review-trial-banner"><div><strong>${t("review.findBetterMove", "Find a better move")}</strong><p>${trial.complete ? trial.feedback : t("review.selectPieceThen", "Select a piece then click a square to move it")}</p></div><div class="trial-actions">${trial.complete ? `<button class="btn btn-light btn-sm" data-action="reset-review-trial">${t("review.reset", "Reset")}</button>` : ""}${trial.targetRecord.suggestion ? `<button class="btn btn-dark btn-sm" data-action="show-review-answer">${t("review.showSuggestion", "Show suggestion")}</button>` : ""}<button class="btn btn-ghost btn-sm" data-action="exit-review-trial">${t("review.exit", "Exit")}</button></div></div>` : ""}
       <div class="eval-wrap"><div class="eval-side"><span>${t("review.black", "Black")}</span><div class="eval-bar"><span class="eval-score top">${evaluation.score < 0 ? evaluation.text : ""}</span><div class="eval-white" style="height:${whiteShare}%"></div><span class="eval-score bottom">${evaluation.score >= 0 ? evaluation.text : ""}</span></div><span>${t("review.white", "White")}</span></div>${trial ? trialBoard : boardHTML(reviewBoard,{ interactive:false, review:true, orientation:state.boardOrientation, highlightMove:reviewHighlight, reviewMarker })}</div>
       <div class="review-controls"><button class="btn btn-light" data-action="review-start" aria-label="First move" ${index === 0 || trial ? "disabled" : ""}>${icon("skipBack",16)}</button><button class="btn btn-light" data-action="review-prev" aria-label="Previous move" ${index === 0 || trial ? "disabled" : ""}>${icon("chevronLeft",18)}</button><input class="move-slider" aria-label="Move in game" type="range" min="0" max="${state.game.history.length}" value="${index}" id="review-slider" ${trial ? "disabled" : ""}><button class="btn btn-light" data-action="review-next" aria-label="Next move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("chevronRight",18)}</button><button class="btn btn-light" data-action="review-end" aria-label="Last move" ${index === state.game.history.length || trial ? "disabled" : ""}>${icon("skipForward",16)}</button></div>${reviewTimeline(analysis.records)}
@@ -3457,7 +3432,7 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   const previousHistoryLength = sameMatch ? state.game?.history?.length || 0 : 0;
   const previousRevision = sameMatch ? state.matchRevision : -1;
   const hadIncomingDrawOffer = state.incomingDrawOffer;
-  if (!sameMatch) clearBoardDrawings({ disableMode: true, refresh: false });
+  if (!sameMatch) clearBoardDrawings({ refresh: false });
   else if ((match.game?.history?.length || 0) !== previousHistoryLength) clearBoardDrawings({ refresh: false });
   if (!sameMatch) {
     state.matchRatingStart = safeRating(state.user.rating);
@@ -3610,7 +3585,7 @@ async function cancelMatchmaking() {
 function checkGameComplete() {
   if (state.game?.status !== "active" && state.view === "game") {
     clearPremove();
-    clearBoardDrawings({ disableMode: true });
+    clearBoardDrawings();
     if (state.setup.type === "practice") void savePracticeGame();
     if (state.endSoundForGame !== state.gameId) {
       state.endSoundForGame = state.gameId;
@@ -3705,7 +3680,7 @@ function startPracticeGame() {
   state.practice.savedId = null;
   state.practice.localOnly = Boolean(nativeConfig.isNative && (state.offlineOnly || state.networkOnline === false || !state.user.id));
   state.gameId = globalThis.crypto?.randomUUID?.() || `practice-${Date.now()}`;
-  state.selected = null; state.legal = []; state.promotion = null; clearPremove(); clearBoardDrawings({ disableMode: true, refresh: false });
+  state.selected = null; state.legal = []; state.promotion = null; clearPremove(); clearBoardDrawings({ refresh: false });
   state.messages = [];
   state.gamePanel = "moves";
   state.resultVisible = false;
@@ -4137,7 +4112,7 @@ async function openSavedGame(gameId) {
     state.reviewStatus = "idle";
     state.reviewMode = "played";
     state.reviewIndex = replay.history.length;
-    clearBoardDrawings({ disableMode: true, refresh: false });
+    clearBoardDrawings({ refresh: false });
     setView("review");
   } catch (error) {
     toast(error.message || t("toast.gameCouldNotBeOpened", "That saved game could not be opened."));
@@ -4156,7 +4131,7 @@ async function openPracticeReview(gameId) {
     state.opponent = { username: saved.bot?.name || "BoardCalls Bot", avatar: null, rating: Number(String(saved.bot?.elo || 1200).replace("+","")) || 1200 };
     state.setup = { ...state.setup, type: "practice", mode: "chat", minutes: saved.minutes || 60 };
     state.reviewTrial = null; state.reviewAnalysis = null; state.reviewProgress = 0; state.reviewStatus = "idle"; state.reviewMode = "played"; state.reviewIndex = replay.history.length;
-    clearBoardDrawings({ disableMode: true, refresh: false });
+    clearBoardDrawings({ refresh: false });
     setView("review");
   } catch (error) { toast(error.message || t("toast.practiceCouldNotBeOpened", "That practice game could not be opened.")); }
 }
@@ -4174,9 +4149,9 @@ document.addEventListener("pointerup", finishPieceDrag);
 document.addEventListener("pointercancel", cancelBoardDrawing);
 document.addEventListener("pointercancel", clearPieceDrag);
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && ["game", "review"].includes(state.view) && (state.boardDrawings.length || drawingRuntime.pathMode)) {
-    if (drawingRuntime.pathMode) { drawingRuntime.pathMode = false; drawingRuntime.pathWaypoints = []; renderBoardDrawingLayer(); }
-    else { clearBoardDrawings(); toast(t("toast.drawingsCleared", "Drawings cleared")); }
+  if (event.key === "Escape" && ["game", "review"].includes(state.view) && state.boardDrawings.length) {
+    clearBoardDrawings();
+    toast(t("toast.drawingsCleared", "Drawings cleared"));
     return;
   }
   if (event.key === "Escape" && state.view === "game" && state.premoves.length) {
@@ -4330,21 +4305,6 @@ app.addEventListener("click", async event => {
     if (["practice", "settings", "admin"].includes(target)) setView(target);
     return;
   }
-  if (action === "toggle-draw-mode") {
-    if (!desktopBoardDrawingAvailable()) {
-      clearBoardDrawings({ disableMode: true });
-      return;
-    }
-    if (state.boardDrawMode) clearBoardDrawings({ disableMode: true });
-    else {
-      state.boardDrawMode = true;
-      resetDrawingGesture();
-      syncBoardDrawingControls();
-    }
-    toast(state.boardDrawMode ? t("toast.drawModeOn", "Draw mode on — click and drag") : t("toast.drawModeOff", "Draw mode off"));
-    return;
-  }
-  if (action === "clear-drawings") { clearBoardDrawings(); toast(t("toast.drawingsCleared", "Drawings cleared")); return; }
   if (action === "cancel-premove") { clearPremove(); renderGameLiveUpdate(); toast(t("toast.premovesCleared", "Premoves cleared")); return; }
   if (action === "choose-practice-bot") {
     state.practice.bot = practiceBots.find(bot => bot.id === actionEl.dataset.botId) || practiceBots[2];
@@ -5161,13 +5121,13 @@ setInterval(() => {
 document.addEventListener("pointerdown", () => { audioContext(); }, { once: true, passive: true });
 
 window.addEventListener("resize", () => {
-  if (!desktopBoardDrawingAvailable() && (state.boardDrawMode || state.boardDrawings.length || drawingRuntime.pathMode)) {
-    clearBoardDrawings({ disableMode: true });
+  if (!desktopBoardDrawingAvailable() && state.boardDrawings.length) {
+    clearBoardDrawings();
   }
 }, { passive: true });
 
 window.addEventListener("pagehide", () => {
-  clearBoardDrawings({ disableMode: true, refresh: false });
+  clearBoardDrawings({ refresh: false });
   cleanupCall({ notify: true, rerender: false });
   disconnectRealtime({ reconnect: false });
   disconnectSocialRealtime();
