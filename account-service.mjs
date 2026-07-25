@@ -56,7 +56,8 @@ export function createEmptyDatabase() {
     users: [], pending: [], sessions: [], resets: [], passwordChanges: [],
     friendships: [], friendRequests: [], blocks: [], notifications: [], challenges: [],
     conversations: [], directMessages: [], messageReads: [],
-    games: [], practiceGames: [], reports: [], bans: [], moderationActions: []
+    games: [], practiceGames: [], reports: [], bans: [], moderationActions: [],
+    identityProviders: [], oauthPending: []
   };
 }
 
@@ -1032,9 +1033,36 @@ export class AccountService {
   }
 
   async getLinkedProviders(userId) {
-    const database = await this.store.read();
+    const database = await this.store.read(db => db);
     const providers = (database.identityProviders || []).filter(p => p.userId === userId);
     return providers.map(p => ({ provider: p.provider, email: p.email, createdAt: p.createdAt }));
+  }
+
+  async findUserByProvider(provider, providerUserId) {
+    const database = await this.store.read(db => db);
+    const link = (database.identityProviders || []).find(
+      p => p.provider === provider && p.providerUserId === providerUserId
+    );
+    if (!link) return null;
+    return database.users.find(u => u.id === link.userId) || null;
+  }
+
+  async findUserByEmail(email) {
+    if (!email) return null;
+    const normalized = normalizeEmail(email);
+    const database = await this.store.read(db => db);
+    return database.users.find(u => u.email === normalized) || null;
+  }
+
+  async createSession(userId, remember) {
+    const now = this.now();
+    return this.store.mutate(database => {
+      const user = database.users.find(u => u.id === userId);
+      if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+      const session = createSessionRecord(userId, Boolean(remember), now);
+      database.sessions.push(session.record);
+      return session;
+    });
   }
 
   async unlinkProvider(userId, provider) {
@@ -1062,6 +1090,115 @@ export class AccountService {
     validatePassword(password);
     const verified = await this.verifyPasswordChange({ userId, code });
     return this.completePasswordChange({ userId, rawToken, proof: verified.proof, password });
+  }
+
+  async storePendingOauth({ provider, providerUserId, email }) {
+    const now = this.now();
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = hashToken(token);
+    const expiresAt = now + 15 * 60 * 1000;
+    const record = {
+      id: randomUUID(), provider, providerUserId, email: email || null,
+      tokenHash, createdAt: now, expiresAt
+    };
+    await this.store.mutate(database => {
+      database.oauthPending = database.oauthPending || [];
+      database.oauthPending = database.oauthPending.filter(p => p.expiresAt > now);
+      database.oauthPending.push(record);
+    });
+    return { token, expiresAt };
+  }
+
+  async getPendingOauth(token) {
+    const now = this.now();
+    const tokenHash = hashToken(token);
+    const database = await this.store.read(db => db);
+    const pending = (database.oauthPending || []).find(p => p.tokenHash === tokenHash);
+    if (!pending) throw new AccountError(404, "Onboarding session not found or expired.", "ONBOARDING_NOT_FOUND");
+    if (pending.expiresAt < now) throw new AccountError(410, "Onboarding session expired. Please sign in with Google again.", "ONBOARDING_EXPIRED");
+    return { provider: pending.provider, providerUserId: pending.providerUserId, email: pending.email };
+  }
+
+  async deletePendingOauth(token) {
+    const tokenHash = hashToken(token);
+    await this.store.mutate(database => {
+      database.oauthPending = (database.oauthPending || []).filter(p => p.tokenHash !== tokenHash);
+    });
+  }
+
+  async completeOauthSignup({ token, username, gender, remember = false }) {
+    const now = this.now();
+    const tokenHash = hashToken(token);
+
+    return this.store.mutate(database => {
+      const pending = (database.oauthPending || []).find(p => p.tokenHash === tokenHash);
+      if (!pending) throw new AccountError(404, "Onboarding session not found. Please sign in with Google again.", "ONBOARDING_NOT_FOUND");
+      if (pending.expiresAt < now) throw new AccountError(410, "Onboarding session expired. Please sign in with Google again.", "ONBOARDING_EXPIRED");
+
+      const normalizedEmail = pending.email || `${pending.provider}_${pending.providerUserId}@boardcalls.internal`;
+
+      if (normalizedEmail && database.users.some(u => u.email === normalizedEmail)) {
+        database.oauthPending = (database.oauthPending || []).filter(p => p.tokenHash !== tokenHash);
+        throw new AccountError(409, "An account with this email already exists. Please log in and link your Google account.", "ACCOUNT_EXISTS");
+      }
+
+      const name = String(username || "").trim().toLowerCase();
+      const valid = validateUsername(name, null, normalizedEmail);
+      const allowed = /^[a-zA-Z0-9_.]+$/.test(name);
+      const letters = (name.match(/[a-z]/gi) || []).length;
+      const adjacency = /\._|_\./.test(name);
+      const { BLOCKED_NAMES } = { BLOCKED_NAMES: ["admin", "moderator", "idiot", "nazi", "racist", "fuck", "shit"] };
+      const offensive = BLOCKED_NAMES.some(word => name.toLowerCase().includes(word));
+      if (typeof name !== "string" || name.length < 3 || name.length > 20
+        || letters < 3 || /^\d+$/.test(name) || adjacency || !allowed || offensive) {
+        database.oauthPending = (database.oauthPending || []).filter(p => p.tokenHash !== tokenHash);
+        throw new AccountError(400, "Invalid username. Please check the rules and try again.", "INVALID_USERNAME");
+      }
+      if (database.users.some(u => u.username?.toLowerCase() === name)) {
+        throw new AccountError(409, "This username is already taken. Please choose another.", "USERNAME_TAKEN");
+      }
+
+      const selectedGender = String(gender || "").toLowerCase();
+      if (!["male", "female"].includes(selectedGender)) {
+        throw new AccountError(400, "Choose Male or Female.", "INVALID_GENDER");
+      }
+
+      const user = {
+        id: randomUUID(), email: normalizedEmail, passwordHash: null,
+        username: name, avatar: null, countryCode: null, gender: selectedGender,
+        rating: STARTING_RATING, wins: 0, losses: 0, role: "user",
+        accountStatus: "active",
+        preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, language: "en", pieceAnimation: "fast" },
+        createdAt: now, updatedAt: now
+      };
+      database.users.push(user);
+
+      const linkRecord = {
+        id: randomUUID(), userId: user.id, provider: pending.provider,
+        providerUserId: pending.providerUserId, email: pending.email || null,
+        createdAt: now, updatedAt: now
+      };
+      database.identityProviders = database.identityProviders || [];
+      database.identityProviders.push(linkRecord);
+
+      const session = createSessionRecord(user.id, Boolean(remember), now);
+      database.sessions.push(session.record);
+
+      const pendingIndex = database.pending.findIndex(p => p.email === normalizedEmail);
+      if (pendingIndex >= 0) database.pending.splice(pendingIndex, 1);
+
+      database.oauthPending = (database.oauthPending || []).filter(p => p.tokenHash !== tokenHash);
+
+      return { user: publicUser(user), session };
+    });
+  }
+
+  async checkUsername(username) {
+    const name = String(username || "").trim().toLowerCase();
+    if (!name) return { available: false, error: "Enter a username." };
+    const database = await this.store.read(db => db);
+    const taken = database.users.some(u => u.username?.toLowerCase() === name);
+    return { available: !taken, error: taken ? "Username already taken." : null };
   }
 }
 

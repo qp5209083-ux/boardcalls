@@ -475,9 +475,24 @@ export async function createBoardCallServer(options = {}) {
         const verify = verifyGoogleIdToken(credential, clientId);
         const keys = await getGoogleJwks();
         const identity = verify(keys);
-        const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email, remember: Boolean(remember) });
-        const nativeSession = nativeAppOrigins.has(requestOrigin);
-        return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+
+        const existingUser = await accounts.findUserByProvider("google", identity.sub);
+        if (existingUser) {
+          const session = await accounts.createSession(existingUser.id, Boolean(remember));
+          const nativeSession = nativeAppOrigins.has(requestOrigin);
+          return sendJSON(res, 200, { user: await moderation.sessionState(existingUser), ...(nativeSession ? { sessionToken: session.token } : {}) }, { "Set-Cookie": sessionCookie(session.token, { maxAge: session.maxAge, secure: secureCookie }) });
+        }
+
+        if (identity.email) {
+          const emailUser = await accounts.findUserByEmail(identity.email);
+          if (emailUser) {
+            const pending = await accounts.storePendingOauth({ provider: "google", providerUserId: identity.sub, email: identity.email });
+            return sendJSON(res, 200, { needsAccountLinking: true, onboardingToken: pending.token, email: identity.email, expiresAt: pending.expiresAt });
+          }
+        }
+
+        const pending = await accounts.storePendingOauth({ provider: "google", providerUserId: identity.sub, email: identity.email });
+        return sendJSON(res, 200, { needsOnboarding: true, onboardingToken: pending.token, expiresAt: pending.expiresAt });
       }
 
       if (req.method === "GET" && url.pathname === "/api/auth/oauth/providers") {
@@ -552,18 +567,49 @@ export async function createBoardCallServer(options = {}) {
           return sendText(res, 400, "Google authentication failed. Please try again.");
         }
 
-        try {
-          const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email });
-          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+        const existingUser = await accounts.findUserByProvider("google", identity.sub);
+        if (existingUser) {
+          const session = await accounts.createSession(existingUser.id, false);
+          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(session.token, { maxAge: session.maxAge, secure: secureCookie }) });
           return res.end();
-        } catch (err) {
-          if (err instanceof AccountError) {
-            logAuthEvent({ event: "google-oauth.login-failed", code: String(err.code || "OAUTH_LOGIN_FAILED") });
-            return sendText(res, err.status || 400, err.message);
-          }
-          logAuthEvent({ event: "google-oauth.login-error", code: String(err?.code || "OAUTH_LOGIN_UNEXPECTED") });
-          return sendText(res, 500, "Unable to complete sign in. Please try again or use another method.");
         }
+
+        if (identity.email) {
+          const emailUser = await accounts.findUserByEmail(identity.email);
+          if (emailUser) {
+        const pending = await accounts.storePendingOauth({ provider: "google", providerUserId: identity.sub, email: identity.email });
+        const emailParam = identity.email ? `&email=${encodeURIComponent(identity.email)}` : "";
+        res.writeHead(302, { Location: `${appOrigin}/oauth/link?token=${pending.token}${emailParam}` });
+        return res.end();
+      }
+    }
+
+    const pending = await accounts.storePendingOauth({ provider: "google", providerUserId: identity.sub, email: identity.email });
+    const emailParam = identity.email ? `&email=${encodeURIComponent(identity.email)}` : "";
+    res.writeHead(302, { Location: `${appOrigin}/oauth/onboard?token=${pending.token}${emailParam}` });
+        return res.end();
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/oauth/complete") {
+        requireAccountStorage("google-auth");
+        const { token, username, gender, remember } = await readJSON(req);
+        if (!token || !username) throw new AccountError(400, "Missing required fields.", "INVALID_REQUEST");
+        const result = await accounts.completeOauthSignup({ token, username, gender, remember: Boolean(remember) });
+        const nativeSession = nativeAppOrigins.has(requestOrigin);
+        return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/oauth/cancel") {
+        requireAccountStorage("google-auth");
+        const { token } = await readJSON(req);
+        if (!token) throw new AccountError(400, "Missing token.", "INVALID_REQUEST");
+        await accounts.deletePendingOauth(token);
+        return sendJSON(res, 200, { success: true });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/check-username") {
+        const username = url.searchParams.get("username");
+        return sendJSON(res, 200, await accounts.checkUsername(username));
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {

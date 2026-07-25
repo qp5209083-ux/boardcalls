@@ -220,7 +220,7 @@ test("getLinkedProviders returns linked providers for a user", async t => {
   assert.equal(providers[0].email, "linked@example.com");
 });
 
-test("unlinkProvider removes a linked provider", async t => {
+test("unlinkProvider removes a linked provider when user has a password", async t => {
   const app = await createTestService();
   t.after(() => app.close());
 
@@ -228,6 +228,11 @@ test("unlinkProvider removes a linked provider", async t => {
     provider: "google",
     providerUserId: "unlink-test-user",
     email: "unlink@example.com"
+  });
+
+  await app.store.mutate(database => {
+    const user = database.users.find(u => u.id === result.user.id);
+    user.passwordHash = "scrypt-v1$fake$hash";
   });
 
   const unlink = await app.accounts.unlinkProvider(result.user.id, "google");
@@ -362,4 +367,140 @@ test("oauthLogin username generation from email local part", async t => {
   const db3 = await app.store.read(db => db);
   const u3 = db3.users.find(u => u.id === r3.user.id);
   assert.equal(u3.username, null, "Username should be null when no email");
+});
+
+test("storePendingOauth creates a pending record and completeOauthSignup creates the user", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "onboard-new", email: "onboard-new@example.com" });
+  assert.ok(pending.token, "Should return a token");
+  assert.ok(pending.expiresAt > Date.now(), "Should have future expiry");
+
+  const result = await app.accounts.completeOauthSignup({ token: pending.token, username: "onboarduser", gender: "female" });
+  assert.ok(result.user);
+  assert.equal(result.user.email, "onboard-new@example.com");
+  assert.equal(result.user.username, "onboarduser");
+  assert.equal(result.user.gender, "female");
+
+  const database = await app.store.read(db => db);
+  const user = database.users.find(u => u.id === result.user.id);
+  assert.ok(user);
+  assert.equal(user.passwordHash, null);
+  const link = database.identityProviders.find(p => p.userId === result.user.id);
+  assert.ok(link);
+  assert.equal(link.provider, "google");
+  assert.equal(link.providerUserId, "onboard-new");
+  const sessions = database.sessions.filter(s => s.userId === result.user.id);
+  assert.equal(sessions.length, 1);
+  assert.ok(sessions[0].tokenHash);
+});
+
+test("findUserByProvider finds existing Google user after onboarding", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "find-provider-user", email: "find-provider@example.com" });
+  await app.accounts.completeOauthSignup({ token: pending.token, username: "findprovider", gender: "male" });
+
+  const user = await app.accounts.findUserByProvider("google", "find-provider-user");
+  assert.ok(user);
+  assert.equal(user.email, "find-provider@example.com");
+
+  const noUser = await app.accounts.findUserByProvider("google", "nonexistent");
+  assert.equal(noUser, null);
+});
+
+test("findUserByEmail finds existing user", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  await app.accounts.signup({ email: "find-email@example.com", password: "test-pass-1234", gender: "male" });
+  const user = await app.accounts.findUserByEmail("Find-Email@Example.com");
+  assert.ok(user);
+  assert.equal(user.email, "find-email@example.com");
+  const noUser = await app.accounts.findUserByEmail("notfound@example.com");
+  assert.equal(noUser, null);
+});
+
+test("completeOauthSignup rejects taken username", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const signupResult = await app.accounts.signup({ email: "existing@example.com", password: "test-pass-1234", gender: "female" });
+  await app.accounts.updateUsername(signupResult.user.id, "existing");
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "taken-username", email: "taken@example.com" });
+
+  await assert.rejects(
+    () => app.accounts.completeOauthSignup({ token: pending.token, username: "existing", gender: "male" }),
+    err => err.code === "USERNAME_TAKEN"
+  );
+});
+
+test("completeOauthSignup rejects invalid username", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "invalid-user", email: "invalid@example.com" });
+
+  await assert.rejects(
+    () => app.accounts.completeOauthSignup({ token: pending.token, username: "ab", gender: "male" }),
+    err => err.code === "INVALID_USERNAME"
+  );
+});
+
+test("completeOauthSignup rejects missing gender", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "no-gender-user", email: "nogender@example.com" });
+
+  await assert.rejects(
+    () => app.accounts.completeOauthSignup({ token: pending.token, username: "nogenderuser", gender: "" }),
+    err => err.code === "INVALID_GENDER"
+  );
+});
+
+test("getPendingOauth rejects expired onboarding session", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "expired-user", email: "expired@example.com" });
+
+  app.advance(20 * 60 * 1000);
+
+  await assert.rejects(
+    () => app.accounts.getPendingOauth(pending.token),
+    err => err.code === "ONBOARDING_EXPIRED"
+  );
+});
+
+test("deletePendingOauth removes pending record", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "delete-test", email: "delete@example.com" });
+  await app.accounts.deletePendingOauth(pending.token);
+
+  await assert.rejects(
+    () => app.accounts.getPendingOauth(pending.token),
+    err => err.code === "ONBOARDING_NOT_FOUND"
+  );
+});
+
+test("checkUsername returns availability", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const signupResult = await app.accounts.signup({ email: "check-user@example.com", password: "test-pass-1234", gender: "male" });
+  await app.accounts.updateUsername(signupResult.user.id, "takenuser");
+
+  const taken = await app.accounts.checkUsername("takenuser");
+  assert.equal(taken.available, false);
+
+  const free = await app.accounts.checkUsername("available-user");
+  assert.equal(free.available, true);
+
+  const empty = await app.accounts.checkUsername("");
+  assert.equal(empty.available, false);
 });
