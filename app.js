@@ -29,6 +29,7 @@ const applicationStartedAt = Date.now();
 const nativeConfig = window.__BOARDCALL_NATIVE_CONFIG__ || {};
 const apiOrigin = typeof nativeConfig.apiOrigin === "string" ? nativeConfig.apiOrigin.replace(/\/$/, "") : "";
 const publicOrigin = typeof nativeConfig.publicOrigin === "string" ? nativeConfig.publicOrigin.replace(/\/$/, "") : window.location.origin;
+function getApiBaseUrl() { if (apiOrigin) return apiOrigin; if (nativeConfig.isNative) return "https://boardcalls.com"; return ""; }
 const STARTING_RATING = 400;
 const THEME_MODES = new Set(["system", "light", "dark", "midnight"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
@@ -451,10 +452,11 @@ async function apiRequest(path, { method = "GET", body, timeoutMs = 20_000 } = {
   const headers = body === undefined ? {} : { "Content-Type": "application/json" };
   const storedToken = nativeConfig.isNative ? readSessionToken() : "";
   if (storedToken) headers["X-BoardCalls-Token"] = storedToken;
+  const baseUrl = getApiBaseUrl();
   try {
-    response = await fetch(apiOrigin ? new URL(path, `${apiOrigin}/`).href : path, {
+    response = await fetch(baseUrl ? new URL(path, `${baseUrl}/`).href : path, {
       method,
-      credentials: apiOrigin ? "include" : "same-origin",
+      credentials: baseUrl ? "include" : "same-origin",
       headers: Object.keys(headers).length ? headers : undefined,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal
@@ -2283,13 +2285,13 @@ function stopMatchPolling() {
 }
 
 function realtimeURL(matchId) {
-  const url = new URL(`/api/realtime?matchId=${encodeURIComponent(matchId)}`, apiOrigin || window.location.origin);
+  const url = new URL(`/api/realtime?matchId=${encodeURIComponent(matchId)}`, getApiBaseUrl() || window.location.origin);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.href;
 }
 
 function socialRealtimeURL() {
-  const url = new URL("/api/social-realtime", apiOrigin || window.location.origin);
+  const url = new URL("/api/social-realtime", getApiBaseUrl() || window.location.origin);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.href;
 }
@@ -5105,6 +5107,9 @@ function updateNetworkStatus(connected) {
   if (state.view === "loadError") {
     render();
     if (state.networkOnline && wasOnline === false) void initializeApp();
+  } else if (state.offlineOnly && state.networkOnline && wasOnline === false) {
+    toast(t("toast.backOnline", "Back online. Refreshing session…"));
+    void initializeApp();
   } else if (!state.networkOnline && wasOnline !== false) {
     toast(t("toast.youreOffline", "You're offline"));
   }
@@ -5190,30 +5195,55 @@ async function initializeApp() {
   const initialAppView = appRoutes[window.location.pathname];
   const initialProfileUsername = profileUsernameFromPath();
   if (window.location.pathname === "/classes") window.history.replaceState({ view: "practice" }, "", "/practice");
+
+  state.practiceHistory = readLocalPracticeGames();
+  if (initialProfileUsername) {
+    state.view = "publicProfile";
+  } else if (initialPublicView) {
+    state.view = initialPublicView;
+  } else if (initialAppView) {
+    state.view = initialAppView;
+  } else if (nativeConfig.isNative) {
+    state.offlineOnly = true;
+    state.view = "practice";
+  } else {
+    state.view = "welcome";
+  }
+  render();
+  window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+
+  let networkConnected = true;
   if (nativeConfig.isNative && window.__BOARDCALL_NATIVE_NETWORK_READY__) {
     const network = await Promise.race([
       window.__BOARDCALL_NATIVE_NETWORK_READY__,
       new Promise(resolve => setTimeout(() => resolve(null), 700))
     ]);
-    if (network?.connected === false) {
+    networkConnected = network?.connected !== false;
+    if (!networkConnected) {
       state.networkOnline = false;
       state.offlineOnly = true;
       state.practiceHistory = readLocalPracticeGames();
-      state.view = initialPublicView || "practice";
+      state.view = initialPublicView || (nativeConfig.isNative ? "practice" : "loadError");
       render();
+      window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "offline-ready", durationMs: Date.now() - applicationStartedAt } }));
       console.info("BoardCalls Android started in offline Practice mode.");
       return;
     }
   }
+
   let result;
   const sessionStartedAt = Date.now();
   try {
-    result = await apiRequest("/api/auth/session", { timeoutMs: 12_000 });
+    result = await apiRequest("/api/auth/session", { timeoutMs: 10_000 });
     console.info("BoardCalls performance.", { event: "initial-session", durationMs: Date.now() - sessionStartedAt });
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "api-connected", durationMs: Date.now() - applicationStartedAt } }));
   } catch (error) {
-    console.warn("BoardCalls initialization failed.", { code: error?.code || "INITIAL_SESSION_FAILED", durationMs: Date.now() - sessionStartedAt });
+    const durationMs = Date.now() - sessionStartedAt;
+    console.warn("BoardCalls initialization failed.", { code: error?.code || "INITIAL_SESSION_FAILED", durationMs });
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "api-failed", code: error?.code || "INITIAL_SESSION_FAILED", durationMs: Date.now() - applicationStartedAt } }));
     if (nativeConfig.isNative) {
       state.offlineOnly = true;
+      state.networkOnline = false;
       state.practiceHistory = readLocalPracticeGames();
       state.view = initialPublicView || "practice";
       render();
@@ -5224,6 +5254,7 @@ async function initializeApp() {
     return;
   }
   state.offlineOnly = false;
+  state.networkOnline = true;
   if (typeof result.config?.privacyContactEmail === "string" && result.config.privacyContactEmail) {
     state.privacyContactEmail = result.config.privacyContactEmail;
   }
@@ -5232,14 +5263,15 @@ async function initializeApp() {
   if (result.authenticated && result.user) {
     applyUser(result.user);
     state.view = state.user.accountStatus === "active" ? (result.user.username ? (initialAppView || "home") : "username") : "suspended";
-  } else state.view = "welcome";
+  } else {
+    state.view = initialPublicView || "welcome";
+  }
   if (initialProfileUsername) {
     const profileLoad = loadPublicProfile(initialProfileUsername, { navigate: false });
     console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
     await profileLoad;
     return;
   }
-  if (initialPublicView) state.view = initialPublicView;
   render();
   void refreshOnlineCount();
   console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });

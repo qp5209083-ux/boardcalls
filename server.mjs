@@ -169,7 +169,7 @@ export async function createBoardCallServer(options = {}) {
   const environment = options.environment || process.env;
   const nativeAppOrigins = new Set(environmentOrigins(
     environment.NATIVE_APP_ORIGINS,
-    ["https://app.boardcalls.com"]
+    ["https://app.boardcalls.com", "https://localhost"]
   ));
   const androidAppLinkCertificates = String(environment.ANDROID_APP_LINK_SHA256_CERTS || "")
     .split(",")
