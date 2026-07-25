@@ -1005,9 +1005,11 @@ export class AccountService {
         }
       }
 
+      const localPart = (normalizedEmail || "").split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
+      const generatedUsername = localPart.length > 2 ? localPart : null;
       const newUser = {
         id: randomUUID(), email: normalizedEmail || `${provider}_${providerUserId}@boardcalls.internal`,
-        passwordHash: null, username: null, avatar: null, countryCode: null,
+        passwordHash: null, username: generatedUsername, avatar: null, countryCode: null,
         gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user",
         accountStatus: "active", preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, language: "en", pieceAnimation: "fast" },
         createdAt: now, updatedAt: now
