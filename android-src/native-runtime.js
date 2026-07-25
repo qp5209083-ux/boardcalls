@@ -2,9 +2,9 @@ import { App } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { Keyboard, KeyboardResize } from "@capacitor/keyboard";
 import { Network } from "@capacitor/network";
-import { PushNotifications } from "@capacitor/push-notifications";
 import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar, Style } from "@capacitor/status-bar";
+import { Browser } from "@capacitor/browser";
 
 const apiOrigin = __BOARDCALL_API_ORIGIN__;
 const publicOrigin = __BOARDCALL_PUBLIC_ORIGIN__;
@@ -27,12 +27,13 @@ window.__BOARDCALL_NATIVE_NETWORK_READY__ = Network.getStatus().then(status => {
   return status;
 }).catch(() => null);
 
+// Deep link handling
 function boardCallPath(input) {
   try {
     const url = new URL(input);
     if (!["boardcalls.com", "www.boardcalls.com"].includes(url.hostname)) return null;
-    if (["/", "/practice", "/privacy-policy", "/terms-of-play"].includes(url.pathname)
-      || /^\/(u|profile)\//.test(url.pathname)) {
+    const allowed = ["/", "/practice", "/privacy-policy", "/terms-of-play"];
+    if (allowed.includes(url.pathname) || /^\/(u|profile)\//.test(url.pathname)) {
       return `${url.pathname}${url.search}${url.hash}`;
     }
   } catch {}
@@ -40,10 +41,22 @@ function boardCallPath(input) {
 }
 
 function publishDeepLink(url) {
-  const path = boardCallPath(url);
-  if (!path) return;
-  window.__BOARDCALL_PENDING_NATIVE_PATH__ = path;
-  window.dispatchEvent(new CustomEvent("boardcall:native-deep-link", { detail: { path } }));
+  try {
+    const parsed = new URL(url);
+    // Handle OAuth callback deep link
+    if (parsed.protocol === "boardcalls:" && parsed.hostname === "auth" && parsed.pathname === "/callback") {
+      const token = parsed.searchParams.get("token");
+      if (token) {
+        window.__BOARDCALL_NATIVE_OAUTH_TOKEN__ = token;
+        window.dispatchEvent(new CustomEvent("boardcall:native-oauth-callback", { detail: { token } }));
+        return;
+      }
+    }
+    const path = boardCallPath(url);
+    if (!path) return;
+    window.__BOARDCALL_PENDING_NATIVE_PATH__ = path;
+    window.dispatchEvent(new CustomEvent("boardcall:native-deep-link", { detail: { path } }));
+  } catch {}
 }
 
 function publishNetwork(status) {
@@ -51,6 +64,20 @@ function publishNetwork(status) {
   window.dispatchEvent(new CustomEvent("boardcall:native-network", { detail: status }));
 }
 
+// Open OAuth links in system browser instead of WebView
+document.addEventListener("click", (event) => {
+  const oauthLink = event.target.closest('a[href*="/api/auth/oauth/google/start"]');
+  if (!oauthLink) return;
+  event.preventDefault();
+  const href = oauthLink.getAttribute("href") || "/api/auth/oauth/google/start";
+  const url = new URL(href, window.location.origin);
+  if (!url.searchParams.has("platform")) url.searchParams.set("platform", "android");
+  Browser.open({ url: url.toString() }).catch(() => {
+    window.open(url.toString(), "_system");
+  });
+}, true);
+
+// Status bar syncing
 function syncSystemBars(resolvedTheme) {
   const resolved = resolvedTheme === "midnight" ? "midnight" : resolvedTheme === "dark" ? "dark" : "light";
   const dark = resolved !== "light";
@@ -60,6 +87,8 @@ function syncSystemBars(resolvedTheme) {
 
 syncSystemBars(document.documentElement.dataset.themeVariant);
 window.addEventListener("boardcall:theme", event => syncSystemBars(event.detail?.resolved));
+
+// Capacitor plugin setup
 void Keyboard.setResizeMode({ mode: KeyboardResize.Native }).catch(() => {});
 void Network.addListener("networkStatusChange", publishNetwork);
 void App.addListener("appStateChange", ({ isActive }) => {
@@ -74,38 +103,15 @@ void App.addListener("backButton", async ({ canGoBack }) => {
   else await App.minimizeApp();
 });
 
-window.BoardCallNativePush = Object.freeze({
-  async requestPermission() {
-    const permission = await PushNotifications.requestPermissions();
-    return permission.receive === "granted";
-  },
-  async register() {
-    await PushNotifications.register();
-  },
-  addRegistrationListener(listener) {
-    return PushNotifications.addListener("registration", listener);
-  },
-  addNotificationListener(listener) {
-    return PushNotifications.addListener("pushNotificationReceived", listener);
-  }
-});
-
+// Splash screen hiding
 let splashHideStarted = false;
 const hideSplash = async () => {
   if (splashHideStarted) return;
   splashHideStarted = true;
-  try {
-    await SplashScreen.hide({ fadeOutDuration: 200 });
-  } catch {
-    splashHideStarted = false;
-  }
+  try { await SplashScreen.hide({ fadeOutDuration: 200 }); } catch { splashHideStarted = false; }
 };
-
-// Do not depend on a single WebView lifecycle event: cached Android launches can
-// complete before this module attaches its load listener. Capacitor's native
-// auto-hide is the final safety net if JavaScript cannot run at all.
 void hideSplash();
 document.addEventListener("DOMContentLoaded", hideSplash, { once: true });
 window.addEventListener("load", hideSplash, { once: true });
 window.addEventListener("pageshow", hideSplash, { once: true });
-window.setTimeout(hideSplash, 1200);
+window.setTimeout(hideSplash, 1500);

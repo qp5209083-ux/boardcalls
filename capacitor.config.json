@@ -1,22 +1,8 @@
 {
-  "appId": "com.boardcall.app",
+  "appId": "com.boardcalls.app",
   "appName": "BoardCalls",
   "webDir": "android-web",
-  "backgroundColor": "#f7faf8",
-  "loggingBehavior": "none",
-  "android": {
-    "backgroundColor": "#f7faf8",
-    "captureInput": true,
-    "loggingBehavior": "none",
-    "minWebViewVersion": 60,
-    "webContentsDebuggingEnabled": false
-  },
-  "server": {
-    "hostname": "app.boardcalls.com",
-    "androidScheme": "https",
-    "cleartext": false,
-    "errorPath": "offline.html"
-  },
+  "backgroundColor": "#030806",
   "plugins": {
     "App": {
       "disableBackButtonHandler": true
@@ -27,20 +13,26 @@
     },
     "SplashScreen": {
       "launchAutoHide": true,
-      "launchShowDuration": 1500,
-      "backgroundColor": "#f7faf8",
+      "launchShowDuration": 1800,
+      "backgroundColor": "#030806",
       "androidScaleType": "CENTER_INSIDE",
-      "showSpinner": false,
-      "spinnerColor": "#078b5c"
+      "showSpinner": false
     },
     "StatusBar": {
       "style": "DARK",
-      "backgroundColor": "#f7faf8",
+      "backgroundColor": "#030806",
       "overlaysWebView": false
-    },
-    "SystemBars": {
-      "insetsHandling": "css",
-      "style": "DARK"
     }
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false,
+    "backgroundColor": "#030806"
+  },
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false,
+    "errorPath": "offline.html"
   }
 }
