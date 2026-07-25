@@ -100,14 +100,20 @@ function apiError(res, error) {
       ...(error.details || {})
     });
   }
-  const pgCode = String(error?.code || error?.cause?.code || "");
-  const pgTable = String(error?.table ?? error?.cause?.table ?? "");
-  const pgColumn = String(error?.column ?? error?.cause?.column ?? "");
-  const pgConstraint = String(error?.constraint ?? error?.cause?.constraint ?? "");
+  const pg = error?.pg || error;
+  const pgCode = String(pg?.code || error?.cause?.code || "");
+  const pgTable = String(pg?.table ?? error?.cause?.table ?? "");
+  const pgColumn = String(pg?.column ?? error?.cause?.column ?? "");
+  const pgConstraint = String(pg?.constraint ?? error?.cause?.constraint ?? "");
+  const pgRoutine = String(pg?.routine ?? error?.cause?.routine ?? "");
+  const pgSchema = String(pg?.schema ?? error?.cause?.schema ?? "");
   const logEntry = { code: pgCode || "SERVER_ERROR" };
   if (pgTable) logEntry.table = pgTable;
   if (pgColumn) logEntry.column = pgColumn;
   if (pgConstraint) logEntry.constraint = pgConstraint;
+  if (pgRoutine) logEntry.routine = pgRoutine;
+  if (pgSchema) logEntry.schema = pgSchema;
+  logEntry.message = String(error?.message || "").slice(0, 200);
   console.error("BoardCalls request failed.", logEntry);
   return sendJSON(res, 500, { error: "BoardCalls server error", code: "SERVER_ERROR" });
 }

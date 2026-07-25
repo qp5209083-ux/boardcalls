@@ -280,3 +280,77 @@ test("oauthLogin throws on missing providerUserId", async t => {
     error => error.code === "INVALID_CREDENTIALS"
   );
 });
+
+test("oauthLogin stores valid session records in the database (regression: session.record vs session wrapper)", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const result = await app.accounts.oauthLogin({
+    provider: "google",
+    providerUserId: "session-regression-user",
+    email: "session-regression@example.com"
+  });
+
+  const database = await app.store.read(db => db);
+  const userSessions = database.sessions.filter(s => s.userId === result.user.id);
+  assert.equal(userSessions.length, 1, "Exactly one session should exist for this user");
+
+  const sessionRecord = userSessions[0];
+  assert.ok(sessionRecord.id, "Session record must have an id");
+  assert.equal(typeof sessionRecord.id, "string");
+  assert.ok(sessionRecord.id.length > 0, "Session id must not be empty");
+  assert.equal(sessionRecord.userId, result.user.id, "Session must reference the correct user");
+  assert.ok(sessionRecord.tokenHash, "Session record must have a tokenHash");
+  assert.equal(typeof sessionRecord.tokenHash, "string");
+  assert.ok(sessionRecord.tokenHash.length > 0, "Session tokenHash must not be empty");
+  assert.equal(typeof sessionRecord.createdAt, "number", "Session must have numeric createdAt");
+  assert.equal(typeof sessionRecord.lastSeenAt, "number", "Session must have numeric lastSeenAt");
+  assert.equal(typeof sessionRecord.expiresAt, "number", "Session must have numeric expiresAt");
+  assert.ok(sessionRecord.expiresAt > sessionRecord.createdAt, "Session expiresAt must be after createdAt");
+
+  assert.ok(!("record" in sessionRecord), "Session must NOT be a wrapper object with a 'record' property");
+  assert.ok(!("token" in sessionRecord), "Session must NOT be a wrapper object with a 'token' property");
+  assert.ok(!("maxAge" in sessionRecord), "Session must NOT be a wrapper object with a 'maxAge' property");
+});
+
+test("oauthLogin session records are valid for all code paths: new user, existing email link, returning provider", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const newUser = await app.accounts.oauthLogin({
+    provider: "google",
+    providerUserId: "path-new-user",
+    email: "path-new@example.com"
+  });
+  const db1 = await app.store.read(db => db);
+  const s1 = db1.sessions.filter(s => s.userId === newUser.user.id);
+  assert.equal(s1.length, 1, "New user: one session");
+  assert.ok(s1[0].id && s1[0].userId && s1[0].tokenHash, "New user: session has valid fields");
+
+  await app.accounts.signup({
+    email: "path-existing@example.com",
+    password: "correct-horse-battery-staple",
+    gender: "female"
+  });
+  const linkResult = await app.accounts.oauthLogin({
+    provider: "google",
+    providerUserId: "path-link-user",
+    email: "path-existing@example.com"
+  });
+  const db2 = await app.store.read(db => db);
+  const s2 = db2.sessions.filter(s => s.userId === linkResult.user.id);
+  assert.ok(s2.length >= 1, "Link path: at least one session");
+  assert.ok(s2.every(s => s.id && s.userId && s.tokenHash), "Link path: all sessions have valid fields");
+
+  const returning = await app.accounts.oauthLogin({
+    provider: "google",
+    providerUserId: "path-new-user",
+    email: "path-new@example.com"
+  });
+  const db3 = await app.store.read(db => db);
+  const s3 = db3.sessions.filter(s => s.userId === returning.user.id);
+  assert.equal(s3.length, 2, "Returning: two sessions total");
+  for (const s of s3) {
+    assert.ok(s.id && s.userId && s.tokenHash, "Returning: each session has valid fields");
+  }
+});
