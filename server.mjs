@@ -100,7 +100,15 @@ function apiError(res, error) {
       ...(error.details || {})
     });
   }
-  console.error("BoardCalls request failed.", { code: String(error?.code || "SERVER_ERROR") });
+  const pgCode = String(error?.code || error?.cause?.code || "");
+  const pgTable = String(error?.table ?? error?.cause?.table ?? "");
+  const pgColumn = String(error?.column ?? error?.cause?.column ?? "");
+  const pgConstraint = String(error?.constraint ?? error?.cause?.constraint ?? "");
+  const logEntry = { code: pgCode || "SERVER_ERROR" };
+  if (pgTable) logEntry.table = pgTable;
+  if (pgColumn) logEntry.column = pgColumn;
+  if (pgConstraint) logEntry.constraint = pgConstraint;
+  console.error("BoardCalls request failed.", logEntry);
   return sendJSON(res, 500, { error: "BoardCalls server error", code: "SERVER_ERROR" });
 }
 

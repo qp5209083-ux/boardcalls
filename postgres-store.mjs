@@ -720,7 +720,17 @@ export class PostgresStore {
         return result;
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
-        if (!["40001", "40P01"].includes(String(error?.code)) || attempt === 3) throw error;
+        if (!["40001", "40P01"].includes(String(error?.code)) || attempt === 3) {
+          const logError = { event: "database.transaction-failure", code: String(error?.code || "DATABASE_ERROR"), attempt };
+          const pgTable = String(error?.table ?? "");
+          const pgColumn = String(error?.column ?? "");
+          const pgConstraint = String(error?.constraint ?? "");
+          if (pgTable) logError.table = pgTable;
+          if (pgColumn) logError.column = pgColumn;
+          if (pgConstraint) logError.constraint = pgConstraint;
+          this.logDatabaseEvent(logError);
+          throw error;
+        }
         await new Promise(resolve => setTimeout(resolve, attempt * 15));
       } finally {
         client.release();
