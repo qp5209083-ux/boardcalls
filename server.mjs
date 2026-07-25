@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,9 +11,7 @@ import {
   clearSessionCookie,
   sessionCookie,
   verifyGoogleIdToken,
-  verifyAppleIdToken,
-  getGoogleJwks,
-  getAppleJwks
+  getGoogleJwks
 } from "./account-service.mjs";
 import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
@@ -76,16 +74,6 @@ async function readJSON(req, limit = 250_000) {
   }
 }
 
-async function readBody(req, limit = 50000) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new AccountError(413, "Request body is too large.", "BODY_TOO_LARGE");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
 function sendJSON(res, status, payload, headers = {}) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
   res.end(JSON.stringify(payload));
@@ -453,7 +441,7 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, {
           authenticated: Boolean(user),
           user,
-          config: { privacyContactEmail, countries, googleClientId: process.env.GOOGLE_CLIENT_ID || null, appleClientId: process.env.APPLE_CLIENT_ID || null }
+          config: { privacyContactEmail, countries, googleClientId: process.env.GOOGLE_CLIENT_ID || null }
         });
       }
 
@@ -477,22 +465,6 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
       }
 
-      if (req.method === "POST" && url.pathname === "/api/auth/oauth/apple") {
-        requireAccountStorage("apple-auth");
-        await takeRateLimit("auth:login", 12, 15 * 60 * 1000);
-        const { idToken, remember } = await readJSON(req);
-        if (!idToken) throw new AccountError(400, "Missing Apple ID token.", "INVALID_CREDENTIALS");
-        const appleClientId = process.env.APPLE_CLIENT_ID;
-        if (!appleClientId) throw new AccountError(503, "Apple authentication is not configured.", "OAUTH_NOT_CONFIGURED");
-        const verify = verifyAppleIdToken(idToken, appleClientId);
-        const keys = await getAppleJwks();
-        const identity = verify(keys);
-        const email = identity.email && !identity.email.endsWith("@privaterelay.appleid.com") ? identity.email : null;
-        const result = await accounts.oauthLogin({ provider: "apple", providerUserId: identity.sub, email, remember: Boolean(remember) });
-        const nativeSession = nativeAppOrigins.has(requestOrigin);
-        return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
-      }
-
       if (req.method === "GET" && url.pathname === "/api/auth/oauth/providers") {
         const user = await authenticated(req);
         if (!user) return sendJSON(res, 401, { error: "Authentication required.", code: "UNAUTHORIZED" });
@@ -503,7 +475,7 @@ export async function createBoardCallServer(options = {}) {
         const user = await authenticated(req);
         if (!user) return sendJSON(res, 401, { error: "Authentication required.", code: "UNAUTHORIZED" });
         const { provider } = await readJSON(req);
-        if (!["google", "apple"].includes(provider)) throw new AccountError(400, "Invalid provider.", "INVALID_PROVIDER");
+        if (!["google"].includes(provider)) throw new AccountError(400, "Invalid provider.", "INVALID_PROVIDER");
         return sendJSON(res, 200, await accounts.unlinkProvider(user.id, provider));
       }
 
@@ -553,50 +525,6 @@ export async function createBoardCallServer(options = {}) {
         const identity = verify(keys);
         try {
           const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email });
-          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
-          return res.end();
-        } catch (error) {
-          if (error instanceof AccountError) return sendText(res, error.status, error.message);
-          throw error;
-        }
-      }
-
-      if (req.method === "GET" && url.pathname === "/api/auth/oauth/apple/start") {
-        const clientId = process.env.APPLE_CLIENT_ID;
-        if (!clientId) return sendText(res, 503, "Apple Sign In is not configured. Set APPLE_CLIENT_ID to your Apple Services ID.");
-        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
-        const redirectUri = `${appOrigin}/api/auth/oauth/apple/callback`;
-        const state = randomUUID();
-        const nonce = randomUUID();
-        const authUrl = new URL("https://appleid.apple.com/auth/authorize");
-        authUrl.searchParams.set("client_id", clientId);
-        authUrl.searchParams.set("redirect_uri", redirectUri);
-        authUrl.searchParams.set("response_type", "code id_token");
-        authUrl.searchParams.set("scope", "name email");
-        authUrl.searchParams.set("state", state);
-        authUrl.searchParams.set("nonce", nonce);
-        authUrl.searchParams.set("response_mode", "form_post");
-        const cookieParts = [`apple_oauth_state=${encodeURIComponent(state)}`, `apple_oauth_nonce=${encodeURIComponent(nonce)}`, `Path=/`, `HttpOnly`, `SameSite=Lax`, `Max-Age=600`];
-        if (secureCookie) cookieParts.push("Secure");
-        res.writeHead(302, { Location: authUrl.toString(), "Set-Cookie": cookieParts.join("; ") });
-        return res.end();
-      }
-
-      if (req.method === "POST" && url.pathname === "/api/auth/oauth/apple/callback") {
-        requireAccountStorage("apple-auth");
-        const body = new URLSearchParams(await readBody(req));
-        const idToken = body.get("id_token");
-        const code = body.get("code");
-        if (!idToken) return sendText(res, 400, "Missing Apple ID token.");
-        const appleClientId = process.env.APPLE_CLIENT_ID;
-        if (!appleClientId) throw new AccountError(503, "Apple authentication is not configured.", "OAUTH_NOT_CONFIGURED");
-        const verify = verifyAppleIdToken(idToken, appleClientId);
-        const keys = await getAppleJwks();
-        const identity = verify(keys);
-        const email = identity.email && !identity.email.endsWith("@privaterelay.appleid.com") ? identity.email : null;
-        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
-        try {
-          const result = await accounts.oauthLogin({ provider: "apple", providerUserId: identity.sub, email });
           res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
           return res.end();
         } catch (error) {

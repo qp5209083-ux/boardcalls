@@ -139,9 +139,7 @@ async function passwordMatches(password, encoded) {
 }
 
 const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
-const APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys";
 const GOOGLE_ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
-const APPLE_ISSUER = "https://appleid.apple.com";
 
 let googleJwksCache = null;
 export async function getGoogleJwks() {
@@ -150,15 +148,6 @@ export async function getGoogleJwks() {
   if (!response.ok) throw new AccountError(502, "Could not verify Google identity.", "IDP_UNAVAILABLE");
   googleJwksCache = (await response.json()).keys || [];
   return googleJwksCache;
-}
-
-let appleJwksCache = null;
-export async function getAppleJwks() {
-  if (appleJwksCache) return appleJwksCache;
-  const response = await fetch(APPLE_JWKS_URL);
-  if (!response.ok) throw new AccountError(502, "Could not verify Apple identity.", "IDP_UNAVAILABLE");
-  appleJwksCache = (await response.json()).keys || [];
-  return appleJwksCache;
 }
 
 function parseJwtPayload(token) {
@@ -194,20 +183,6 @@ export function verifyGoogleIdToken(idToken, clientId) {
     if (!key) throw new AccountError(502, "Could not verify token signature.", "IDP_UNAVAILABLE");
     verifyJwtSignature(parsed, key);
     return { sub: payload.sub, email: payload.email, name: payload.name || null };
-  };
-}
-
-export function verifyAppleIdToken(idToken, clientId) {
-  const parsed = parseJwtPayload(idToken);
-  const { payload, header } = parsed;
-  if (payload.aud !== clientId) throw new AccountError(401, "Token audience mismatch.", "INVALID_CREDENTIALS");
-  if (payload.iss !== APPLE_ISSUER) throw new AccountError(401, "Invalid token issuer.", "INVALID_CREDENTIALS");
-  if (!payload.sub) throw new AccountError(401, "Incomplete identity token.", "INVALID_CREDENTIALS");
-  return function verify(keys) {
-    const key = keys.find(k => k.kid === header.kid);
-    if (!key) throw new AccountError(502, "Could not verify token signature.", "IDP_UNAVAILABLE");
-    verifyJwtSignature(parsed, key);
-    return { sub: payload.sub, email: payload.email || null, name: payload.name || null };
   };
 }
 
@@ -998,7 +973,7 @@ export class AccountService {
 
   async oauthLogin({ provider, providerUserId, email, remember = false }) {
     const now = this.now();
-    const allowed = ["google", "apple"];
+    const allowed = ["google"];
     if (!allowed.includes(provider)) throw new AccountError(400, "Unsupported authentication provider.", "INVALID_PROVIDER");
     if (!providerUserId) throw new AccountError(400, "Provider identity is required.", "INVALID_CREDENTIALS");
     const normalizedEmail = email ? normalizeEmail(email) : null;
