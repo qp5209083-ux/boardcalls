@@ -116,9 +116,13 @@ const state = {
   },
   settingsTab: "Account",
   usernameDraft: "",
+  usernameAvailable: null,
+  usernameError: "",
   authError: "",
   authInfo: "",
   authBusy: false,
+  oauthToken: "",
+  oauthEmail: "",
   passwordResetEmail: "",
   passwordResetStep: "code",
   passwordResetProof: "",
@@ -2254,9 +2258,11 @@ function render() {
     loadError: loadErrorView, welcome: welcomeView, signup: signupView, login: loginView,
     forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
     home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
-    friends: friendsView, practice: practiceView, profile: profileView, publicProfile: publicProfileView, settings: settingsView,
+    friends: friendsView, practice: practiceView, profile: profileView,
+    publicProfile: publicProfileView, settings: settingsView,
     suspended: suspensionView, admin: adminView,
-    privacyPolicy: privacyPolicyView, termsOfPlay: termsOfPlayView
+    privacyPolicy: privacyPolicyView, termsOfPlay: termsOfPlayView,
+    oauthOnboard: oauthOnboardView, oauthLink: oauthLinkView
   };
   const pageTitles = { privacyPolicy: "Privacy Policy — BoardCalls", termsOfPlay: "Terms of Play — BoardCalls" };
   document.title = state.view === "publicProfile" && state.publicProfile?.username
@@ -3225,7 +3231,46 @@ async function startLocalCamera({ recovering = false } = {}) {
           if (callRuntime.cameraDesired && generation === callRuntime.cameraGeneration) {
             callRuntime.cameraStarting = null;
             void startLocalCamera({ recovering: true });
-          }
+}
+
+function oauthOnboardView() {
+  const busy = state.authBusy ? ` disabled` : "";
+  const error = state.authError ? `<div class="form-message error">${escapeHTML(state.authError)}</div>` : "";
+  const info = state.authInfo ? `<div class="form-message success">${escapeHTML(state.authInfo)}</div>` : "";
+  const email = escapeHTML(state.oauthEmail || "");
+  const feedback = error || info;
+  const usernameValue = escapeHTML(state.usernameDraft || "");
+  const usernameOk = state.usernameAvailable === true;
+  const usernameBad = state.usernameAvailable === false;
+  const availMsg = usernameOk ? `<span class="field-hint success">Username available</span>` : usernameBad ? `<span class="field-hint error">${escapeHTML(state.usernameError || "Username not available")}</span>` : "";
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <form class="auth-card stack" id="oauth-onboard-form">
+      ${feedback}
+      <div><div class="eyebrow">Complete your profile</div><h2>Almost there!</h2><p class="lead">Finish setting up your account to start playing.</p></div>
+      ${email ? `<div class="field"><label>Email</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input type="email" value="${email}" disabled></div></div>` : ""}
+      <div class="field"><label for="oauth-username">Username</label><div class="input-wrap"><span class="field-icon">${icon("user",18)}</span><input id="oauth-username" name="username" type="text" autocomplete="username" placeholder="Choose a username" maxlength="20" value="${usernameValue}" required${busy}></div>${availMsg}</div>
+      <fieldset class="gender-choice"><legend>Gender</legend><label><input type="radio" name="gender" value="male" required><span>Male</span></label><label><input type="radio" name="gender" value="female" required><span>Female</span></label></fieldset>
+      <button class="btn btn-primary wide" type="submit"${busy}>${state.authBusy ? "Creating account..." : `Complete sign up ${icon("arrow",18)}`}</button>
+      <button class="btn btn-light wide" type="button" id="oauth-cancel"${busy ? " disabled" : ""}>Cancel</button>
+      <input type="hidden" id="oauth-token" value="${escapeHTML(state.oauthToken || "")}">
+    </form>
+  </section></main>`;
+}
+
+function oauthLinkView() {
+  const busy = state.authBusy ? ` disabled` : "";
+  const error = state.authError ? `<div class="form-message error">${escapeHTML(state.authError)}</div>` : "";
+  const email = escapeHTML(state.oauthEmail || "");
+  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+    <form class="auth-card stack" id="oauth-link-form">
+      ${error}
+      <div><div class="eyebrow">Link Google account</div><h2>Account found</h2><p class="lead">A BoardCalls account already exists for <strong>${email}</strong>. Link your Google account to sign in with both methods.</p></div>
+      <button class="btn btn-primary wide" type="submit"${busy}>${state.authBusy ? "Linking..." : `Link and sign in ${icon("arrow",18)}`}</button>
+      <button class="btn btn-light wide" type="button" id="oauth-cancel"${busy ? " disabled" : ""}>Cancel</button>
+      <input type="hidden" id="oauth-token" value="${escapeHTML(state.oauthToken || "")}">
+    </form>
+  </section></main>`;
+}
         }, 350);
       };
       state.call.camera = !cameraTrack.muted;
@@ -4107,6 +4152,14 @@ document.addEventListener("keydown", event => {
 });
 
 app.addEventListener("click", async event => {
+  if (event.target.id === "oauth-cancel") {
+    const token = state.oauthToken;
+    state.oauthToken = "";
+    state.view = "welcome";
+    render();
+    try { await apiRequest("/api/auth/oauth/cancel", { method: "POST", body: { token } }); } catch {}
+    return;
+  }
   if (Date.now() < dragRuntime.suppressClickUntil && event.target.closest("[data-square]")) {
     event.preventDefault();
     return;
@@ -4748,6 +4801,53 @@ app.addEventListener("submit", async event => {
     }
     return;
   }
+  if (form.id === "oauth-onboard-form") {
+    const gender = String(data.get("gender") || "");
+    const username = String(data.get("username") || "").trim();
+    const token = String(data.get("oauth-token") || "");
+    if (!["male", "female"].includes(gender)) { state.authError = "Choose Male or Female."; render(); return; }
+    if (!token) { state.authError = "Onboarding session expired. Please sign in with Google again."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/oauth/complete", { method: "POST", body: { token, username, gender } });
+      persistSessionToken(result.sessionToken || "");
+      applyUser(result.user);
+      state.oauthToken = "";
+      state.usernameDraft = "";
+      state.view = result.user.username ? "home" : "username";
+      if (result.user.accountStatus === "active") toast("Welcome to BoardCalls!");
+    } catch (error) {
+      state.authError = error.message;
+    } finally {
+      state.authBusy = false;
+      state.usernameAvailable = null;
+      render();
+    }
+    return;
+  }
+  if (form.id === "oauth-link-form") {
+    const token = String(data.get("oauth-token") || "");
+    if (!token) { state.authError = "Linking session expired. Please sign in with Google again."; render(); return; }
+    state.authBusy = true;
+    state.authError = "";
+    render();
+    try {
+      const result = await apiRequest("/api/auth/oauth/complete", { method: "POST", body: { token, username: state.user?.username?.toLowerCase() || "player", gender: state.user?.gender || "male" } });
+      persistSessionToken(result.sessionToken || "");
+      applyUser(result.user);
+      state.oauthToken = "";
+      state.view = "home";
+      toast("Google account linked!");
+    } catch (error) {
+      state.authError = error.message;
+    } finally {
+      state.authBusy = false;
+      render();
+    }
+    return;
+  }
   if (form.id === "forgot-form") {
     state.passwordResetEmail = String(data.get("email") || "").trim();
     state.authBusy = true;
@@ -4877,6 +4977,24 @@ app.addEventListener("input", event => {
       node.classList.toggle("ok", Boolean(state.usernameDraft) && entries[index]);
       node.classList.toggle("bad", Boolean(state.usernameDraft) && !entries[index]);
     });
+  }
+  if (event.target.id === "oauth-username") {
+    state.usernameDraft = event.target.value;
+    const name = state.usernameDraft.trim().toLowerCase();
+    const rules = validateUsername(name);
+    state.usernameAvailable = null;
+    state.usernameError = "";
+    if (!name) { render(); return; }
+    if (!rules.valid) { state.usernameAvailable = false; state.usernameError = "Check the username rules below."; render(); return; }
+    clearTimeout(state._usernameCheckTimer);
+    state._usernameCheckTimer = setTimeout(async () => {
+      try {
+        const result = await apiRequest(`/api/auth/check-username?username=${encodeURIComponent(name)}`);
+        state.usernameAvailable = result.available;
+        state.usernameError = result.error || "";
+        render();
+      } catch { state.usernameAvailable = null; }
+    }, 300);
   }
   if (event.target.id === "friend-search") {
     const term = event.target.value.toLowerCase();
@@ -5185,6 +5303,17 @@ async function initializeApp() {
   if (pendingNativePath) {
     window.__BOARDCALL_PENDING_NATIVE_PATH__ = null;
     if (window.location.pathname !== pendingNativePath) window.history.replaceState({ native: true }, "", pendingNativePath);
+  }
+  const oauthMatch = /^\/oauth\/(onboard|link)\?token=([^&]+)/.exec(window.location.href);
+  if (oauthMatch) {
+    const view = oauthMatch[1] === "link" ? "oauthLink" : "oauthOnboard";
+    state.oauthToken = decodeURIComponent(oauthMatch[2]);
+    state.oauthEmail = new URLSearchParams(window.location.search).get("email") || "";
+    state.view = view;
+    window.history.replaceState({ view }, "", `/${oauthMatch[1]}`);
+    render();
+    console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
+    return;
   }
   const initialPublicView = publicRoutes[window.location.pathname];
   const initialAppView = appRoutes[window.location.pathname];

@@ -17,7 +17,8 @@ const MIGRATIONS = [
   { version: 6, name: "gender-and-player-preferences", file: "006_gender_and_player_preferences.sql" },
   { version: 7, name: "board-theme-preference", file: "007_board_theme_preference.sql" },
   { version: 8, name: "lowercase-username-enforcement", file: "008_lowercase_username_enforcement.sql" },
-  { version: 9, name: "oauth-identity-providers", file: "009_oauth_identity_providers.sql" }
+  { version: 9, name: "oauth-identity-providers", file: "009_oauth_identity_providers.sql" },
+  { version: 10, name: "oauth-onboarding", file: "010_oauth_onboarding.sql" }
 ];
 const DATA_LOCK_ID = 2_024_070_190;
 
@@ -82,6 +83,20 @@ const TABLES = [
     decode: row => ({
       id: row.id, userId: row.user_id, provider: row.provider, providerUserId: row.provider_user_id,
       email: row.email, createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at)
+    })
+  },
+  {
+    collection: "oauthPending", table: "boardcall_oauth_pending", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("provider", record.provider),
+      column("provider_user_id", record.providerUserId), column("email", record.email || null),
+      column("token_hash", record.tokenHash), column("expires_at", date(record.expiresAt)),
+      column("created_at", date(record.createdAt))
+    ],
+    decode: row => ({
+      id: row.id, provider: row.provider, providerUserId: row.provider_user_id,
+      email: row.email, tokenHash: row.token_hash, expiresAt: timestamp(row.expires_at),
+      createdAt: timestamp(row.created_at)
     })
   },
   {
@@ -331,8 +346,8 @@ const TABLES = [
 ];
 
 const tableByCollection = new Map(TABLES.map(definition => [definition.collection, definition]));
-const deleteOrder = ["moderationActions", "bans", "reports", "messageReads", "directMessages", "conversations", "sessions", "resets", "passwordChanges", "notifications", "challenges", "friendRequests", "blocks", "friendships", "identityProviders", "practiceGames", "games", "pending", "users"];
-const upsertOrder = ["users", "pending", "sessions", "resets", "passwordChanges", "identityProviders", "friendships", "friendRequests", "blocks", "notifications", "challenges", "conversations", "directMessages", "messageReads", "games", "practiceGames", "reports", "bans", "moderationActions"];
+const deleteOrder = ["moderationActions", "bans", "reports", "messageReads", "directMessages", "conversations", "sessions", "resets", "passwordChanges", "notifications", "challenges", "friendRequests", "blocks", "friendships", "identityProviders", "oauthPending", "practiceGames", "games", "pending", "users"];
+const upsertOrder = ["users", "pending", "sessions", "resets", "passwordChanges", "identityProviders", "oauthPending", "friendships", "friendRequests", "blocks", "notifications", "challenges", "conversations", "directMessages", "messageReads", "games", "practiceGames", "reports", "bans", "moderationActions"];
 
 function recordMap(definition, records = []) {
   return new Map(records.map(record => [String(definition.key(record)), record]));
