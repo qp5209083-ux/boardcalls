@@ -9,7 +9,9 @@ import {
   AccountService,
   AccountStore,
   clearSessionCookie,
-  sessionCookie
+  sessionCookie,
+  verifyGoogleIdToken,
+  getGoogleJwks
 } from "./account-service.mjs";
 import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
@@ -438,13 +440,96 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, {
           authenticated: Boolean(user),
           user,
-          config: { privacyContactEmail, countries }
+          config: { privacyContactEmail, countries, googleClientId: process.env.GOOGLE_CLIENT_ID || null }
         });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/logout") {
         await accounts.logout(rawToken);
         return sendJSON(res, 200, { success: true }, { "Set-Cookie": clearSessionCookie({ secure: secureCookie }) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/oauth/google") {
+        requireAccountStorage("google-auth");
+        await takeRateLimit("auth:login", 12, 15 * 60 * 1000);
+        const { credential, remember } = await readJSON(req);
+        if (!credential) throw new AccountError(400, "Missing Google credential.", "INVALID_CREDENTIALS");
+        const clientId = process.env.GOOGLE_CLIENT_ID;
+        if (!clientId) throw new AccountError(503, "Google authentication is not configured on this server.", "OAUTH_NOT_CONFIGURED");
+        const verify = verifyGoogleIdToken(credential, clientId);
+        const keys = await getGoogleJwks();
+        const identity = verify(keys);
+        const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email, remember: Boolean(remember) });
+        const nativeSession = nativeAppOrigins.has(requestOrigin);
+        return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/oauth/providers") {
+        const user = await authenticated(req);
+        if (!user) return sendJSON(res, 401, { error: "Authentication required.", code: "UNAUTHORIZED" });
+        return sendJSON(res, 200, { providers: await accounts.getLinkedProviders(user.id) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/oauth/unlink") {
+        const user = await authenticated(req);
+        if (!user) return sendJSON(res, 401, { error: "Authentication required.", code: "UNAUTHORIZED" });
+        const { provider } = await readJSON(req);
+        if (!["google"].includes(provider)) throw new AccountError(400, "Invalid provider.", "INVALID_PROVIDER");
+        return sendJSON(res, 200, await accounts.unlinkProvider(user.id, provider));
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/oauth/google/start") {
+        const clientId = process.env.GOOGLE_CLIENT_ID;
+        if (!clientId) return sendText(res, 503, "Google authentication is not configured.");
+        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
+        const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
+        const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+        authUrl.searchParams.set("client_id", clientId);
+        authUrl.searchParams.set("redirect_uri", redirectUri);
+        authUrl.searchParams.set("response_type", "code");
+        authUrl.searchParams.set("scope", "openid email profile");
+        authUrl.searchParams.set("access_type", "offline");
+        authUrl.searchParams.set("prompt", "select_account");
+        res.writeHead(302, { Location: authUrl.toString() });
+        return res.end();
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/oauth/google/callback") {
+        requireAccountStorage("google-auth");
+        const code = url.searchParams.get("code");
+        const error = url.searchParams.get("error");
+        if (error) return sendText(res, 400, `Google authentication failed: ${error}`);
+        if (!code) return sendText(res, 400, "Missing authorization code.");
+        const clientId = process.env.GOOGLE_CLIENT_ID;
+        const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+        if (!clientId || !clientSecret) throw new AccountError(503, "Google authentication is not configured.", "OAUTH_NOT_CONFIGURED");
+        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
+        const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
+        let idToken;
+        try {
+          const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }).toString()
+          });
+          const tokens = await tokenResponse.json();
+          if (!tokenResponse.ok || !tokens.id_token) throw new Error(tokens.error_description || "Token exchange failed.");
+          idToken = tokens.id_token;
+        } catch (error) {
+          if (error instanceof AccountError) throw error;
+          throw new AccountError(400, "Google authentication failed. Please try again.", "OAUTH_EXCHANGE_FAILED");
+        }
+        const verify = verifyGoogleIdToken(idToken, clientId);
+        const keys = await getGoogleJwks();
+        const identity = verify(keys);
+        try {
+          const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email });
+          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+          return res.end();
+        } catch (error) {
+          if (error instanceof AccountError) return sendText(res, error.status, error.message);
+          throw error;
+        }
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
