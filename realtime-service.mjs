@@ -71,6 +71,7 @@ export function createRealtimeService({
   social = null
 }) {
   const socketsByMatch = new Map();
+  const spectatorsByMatch = new Map();
   const socialSocketsByUser = new Map();
   const rematchTimers = new Map();
   const websocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
@@ -111,9 +112,23 @@ export function createRealtimeService({
         send(socket, { type: "error", ...publicError(error), requestId: actorId === socket.user.id ? requestId : null });
       }
     }
+    for (const socket of spectatorsByMatch.get(match.id) || []) {
+      try {
+        send(socket, {
+          type: "spectator-snapshot",
+          cause,
+          match: matches.spectatorSnapshot(match, socket.user.id).match
+        });
+      } catch (error) {
+        send(socket, { type: "error", ...publicError(error) });
+      }
+    }
     if (match.game.status !== "active") {
       for (const socket of socketsByMatch.get(match.id) || []) {
         send(socket, { type: "call-ended", reason: "match-complete" });
+      }
+      for (const socket of spectatorsByMatch.get(match.id) || []) {
+        send(socket, { type: "spectate-ended", reason: "match-complete", matchId: match.id });
       }
     }
   };
@@ -345,6 +360,45 @@ export function createRealtimeService({
       });
       return;
     }
+    if (context.kind === "spectator") {
+      socket.user = context.user;
+      socket.matchId = context.match.id;
+      socket.isAlive = true;
+
+      let room = spectatorsByMatch.get(socket.matchId);
+      if (!room) {
+        room = new Set();
+        spectatorsByMatch.set(socket.matchId, room);
+      }
+      for (const existing of room) {
+        if (existing.user.id === socket.user.id) {
+          existing.close(4001, "Replaced by a newer spectator connection.");
+        }
+      }
+      room.add(socket);
+      broadcastOnlineCount();
+
+      send(socket, {
+        type: "spectator-ready",
+        match: matches.spectatorSnapshot(context.match, socket.user.id).match,
+        serverNow: Date.now()
+      });
+
+      socket.on("pong", () => { socket.isAlive = true; });
+      socket.on("message", raw => {
+        let message;
+        try { message = JSON.parse(raw.toString()); } catch { return; }
+        socket.isAlive = true;
+        if (message?.type === "ping") send(socket, { type: "pong", sentAt: Number(message.sentAt) || 0, serverNow: Date.now() });
+      });
+      socket.on("close", () => {
+        const room = spectatorsByMatch.get(socket.matchId);
+        room?.delete(socket);
+        if (!room?.size) spectatorsByMatch.delete(socket.matchId);
+        broadcastOnlineCount();
+      });
+      return;
+    }
     socket.user = context.user;
     socket.matchId = context.match.id;
     socket.isAlive = true;
@@ -393,12 +447,28 @@ export function createRealtimeService({
     if (!["/api/realtime", "/api/social-realtime"].includes(url.pathname)) return closeUpgrade(socket, 403, "Unknown WebSocket endpoint.");
     if (!originAllowed(request)) return closeUpgrade(socket, 403, "Cross-origin WebSocket blocked.");
 
+    const spectateMode = url.pathname === "/api/realtime" && url.searchParams.get("spectate") === "true";
+
     try {
       const user = await authenticateRequest(request);
       if (!user) return closeUpgrade(socket, 401, "Please log in to continue.");
       if (url.pathname === "/api/social-realtime") {
         websocketServer.handleUpgrade(request, socket, head, upgraded => {
           websocketServer.emit("connection", upgraded, request, { kind: "social", user });
+        });
+        return;
+      }
+      if (spectateMode) {
+        const matchId = url.searchParams.get("matchId");
+        const match = matches.matches.get(matchId);
+        if (!match) return closeUpgrade(socket, 404, "Match not found.");
+        try {
+          matches.spectatorSnapshot(match, user.id);
+        } catch (error) {
+          return closeUpgrade(socket, error?.status === 404 ? 404 : 403, error?.message || "Spectate access denied.");
+        }
+        websocketServer.handleUpgrade(request, socket, head, upgraded => {
+          websocketServer.emit("connection", upgraded, request, { kind: "spectator", user, match });
         });
         return;
       }
@@ -439,6 +509,15 @@ export function createRealtimeService({
         });
       }
     }
+    for (const [matchId, room] of spectatorsByMatch) {
+      const isActive = socketsByMatch.has(matchId);
+      if (!isActive) {
+        for (const socket of room) {
+          send(socket, { type: "spectate-ended", reason: "match-expired", matchId });
+        }
+        spectatorsByMatch.delete(matchId);
+      }
+    }
   }, CLOCK_TICK_MS);
   clockTicker.unref?.();
 
@@ -447,6 +526,7 @@ export function createRealtimeService({
     clearInterval(clockTicker);
     for (const timer of rematchTimers.values()) clearTimeout(timer);
     rematchTimers.clear();
+    spectatorsByMatch.clear();
     for (const socket of websocketServer.clients) socket.close(1001, "Server shutting down.");
     websocketServer.close();
   };

@@ -9,7 +9,11 @@ import {
   AccountService,
   AccountStore,
   clearSessionCookie,
-  sessionCookie
+  sessionCookie,
+  verifyGoogleIdToken,
+  verifyAppleIdToken,
+  getGoogleJwks,
+  getAppleJwks
 } from "./account-service.mjs";
 import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
@@ -438,13 +442,57 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, {
           authenticated: Boolean(user),
           user,
-          config: { privacyContactEmail, countries }
+          config: { privacyContactEmail, countries, googleClientId: process.env.GOOGLE_CLIENT_ID || null, appleClientId: process.env.APPLE_CLIENT_ID || null }
         });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/logout") {
         await accounts.logout(rawToken);
         return sendJSON(res, 200, { success: true }, { "Set-Cookie": clearSessionCookie({ secure: secureCookie }) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/oauth/google") {
+        requireAccountStorage("google-auth");
+        await takeRateLimit("auth:login", 12, 15 * 60 * 1000);
+        const { credential, remember } = await readJSON(req);
+        if (!credential) throw new AccountError(400, "Missing Google credential.", "INVALID_CREDENTIALS");
+        const clientId = process.env.GOOGLE_CLIENT_ID;
+        if (!clientId) throw new AccountError(503, "Google authentication is not configured on this server.", "OAUTH_NOT_CONFIGURED");
+        const verify = verifyGoogleIdToken(credential, clientId);
+        const keys = await getGoogleJwks();
+        const identity = verify(keys);
+        const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email, remember: Boolean(remember) });
+        const nativeSession = nativeAppOrigins.has(requestOrigin);
+        return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/oauth/apple") {
+        requireAccountStorage("apple-auth");
+        await takeRateLimit("auth:login", 12, 15 * 60 * 1000);
+        const { idToken, remember } = await readJSON(req);
+        if (!idToken) throw new AccountError(400, "Missing Apple ID token.", "INVALID_CREDENTIALS");
+        const appleClientId = process.env.APPLE_CLIENT_ID || `com.boardcall.app`;
+        const verify = verifyAppleIdToken(idToken, appleClientId);
+        const keys = await getAppleJwks();
+        const identity = verify(keys);
+        const email = identity.email && !identity.email.endsWith("@privaterelay.appleid.com") ? identity.email : null;
+        const result = await accounts.oauthLogin({ provider: "apple", providerUserId: identity.sub, email, remember: Boolean(remember) });
+        const nativeSession = nativeAppOrigins.has(requestOrigin);
+        return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/oauth/providers") {
+        const user = await authenticated(req);
+        if (!user) return sendJSON(res, 401, { error: "Authentication required.", code: "UNAUTHORIZED" });
+        return sendJSON(res, 200, { providers: await accounts.getLinkedProviders(user.id) });
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/oauth/unlink") {
+        const user = await authenticated(req);
+        if (!user) return sendJSON(res, 401, { error: "Authentication required.", code: "UNAUTHORIZED" });
+        const { provider } = await readJSON(req);
+        if (!["google", "apple"].includes(provider)) throw new AccountError(400, "Invalid provider.", "INVALID_PROVIDER");
+        return sendJSON(res, 200, await accounts.unlinkProvider(user.id, provider));
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
@@ -738,6 +786,14 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "DELETE" && url.pathname === "/api/matchmaking") {
         return sendJSON(res, 200, matches.cancel(await authenticated()));
+      }
+
+      const matchSpectateRoute = /^\/api\/matches\/([0-9a-f-]+)\/spectate$/.exec(url.pathname);
+      if (req.method === "GET" && matchSpectateRoute) {
+        const user = await authenticated();
+        const match = matches.matches.get(matchSpectateRoute[1]);
+        if (!match) return sendJSON(res, 404, { error: "Match not found.", code: "MATCH_NOT_FOUND" });
+        return sendJSON(res, 200, matches.spectatorSnapshot(match, user.id));
       }
 
       const matchRoute = /^\/api\/matches\/([0-9a-f-]+)(?:\/(move|resign|draw|messages))?$/.exec(url.pathname);

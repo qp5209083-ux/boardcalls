@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { createHash, createPublicKey, createVerify, randomBytes, randomInt, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -136,6 +136,79 @@ async function passwordMatches(password, encoded) {
   if (version !== "scrypt-v1" || !saltHex || !expectedHex) return false;
   const derived = await scrypt(password, Buffer.from(saltHex, "hex"), 64, { N: 16_384, r: 8, p: 1 });
   return safeHexEqual(Buffer.from(derived).toString("hex"), expectedHex);
+}
+
+const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+const APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys";
+const GOOGLE_ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
+const APPLE_ISSUER = "https://appleid.apple.com";
+
+let googleJwksCache = null;
+export async function getGoogleJwks() {
+  if (googleJwksCache) return googleJwksCache;
+  const response = await fetch(GOOGLE_JWKS_URL);
+  if (!response.ok) throw new AccountError(502, "Could not verify Google identity.", "IDP_UNAVAILABLE");
+  googleJwksCache = (await response.json()).keys || [];
+  return googleJwksCache;
+}
+
+let appleJwksCache = null;
+export async function getAppleJwks() {
+  if (appleJwksCache) return appleJwksCache;
+  const response = await fetch(APPLE_JWKS_URL);
+  if (!response.ok) throw new AccountError(502, "Could not verify Apple identity.", "IDP_UNAVAILABLE");
+  appleJwksCache = (await response.json()).keys || [];
+  return appleJwksCache;
+}
+
+function parseJwtPayload(token) {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3) throw new AccountError(400, "Invalid authentication token format.", "INVALID_CREDENTIALS");
+  const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+  const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  const signature = Buffer.from(parts[2], "base64url");
+  return { header, payload, signature, signedInput: `${parts[0]}.${parts[1]}` };
+}
+
+function verifyJwtSignature({ signedInput, signature, header }, jwk) {
+  const key = createPublicKey({ key: jwk, format: "jwk" });
+  const accepted = {
+    RS256: "RSA-SHA256", RS384: "RSA-SHA384", RS512: "RSA-SHA512",
+    ES256: "sha256", ES384: "sha384", ES512: "sha512"
+  };
+  const algorithm = accepted[header.alg];
+  if (!algorithm) throw new AccountError(400, "Unsupported token algorithm.", "INVALID_CREDENTIALS");
+  const verified = createVerify(algorithm).update(signedInput).verify(key, signature);
+  if (!verified) throw new AccountError(401, "Token signature verification failed.", "INVALID_CREDENTIALS");
+}
+
+export function verifyGoogleIdToken(idToken, clientId) {
+  const parsed = parseJwtPayload(idToken);
+  const { payload, header } = parsed;
+  if (payload.aud !== clientId) throw new AccountError(401, "Token audience mismatch.", "INVALID_CREDENTIALS");
+  if (!GOOGLE_ISSUERS.has(payload.iss)) throw new AccountError(401, "Invalid token issuer.", "INVALID_CREDENTIALS");
+  if (!payload.sub || !payload.email) throw new AccountError(401, "Incomplete identity token.", "INVALID_CREDENTIALS");
+  if (payload.email_verified !== true) throw new AccountError(401, "Email not verified by Google.", "EMAIL_NOT_VERIFIED");
+  return function verify(keys) {
+    const key = keys.find(k => k.kid === header.kid);
+    if (!key) throw new AccountError(502, "Could not verify token signature.", "IDP_UNAVAILABLE");
+    verifyJwtSignature(parsed, key);
+    return { sub: payload.sub, email: payload.email, name: payload.name || null };
+  };
+}
+
+export function verifyAppleIdToken(idToken, clientId) {
+  const parsed = parseJwtPayload(idToken);
+  const { payload, header } = parsed;
+  if (payload.aud !== clientId) throw new AccountError(401, "Token audience mismatch.", "INVALID_CREDENTIALS");
+  if (payload.iss !== APPLE_ISSUER) throw new AccountError(401, "Invalid token issuer.", "INVALID_CREDENTIALS");
+  if (!payload.sub) throw new AccountError(401, "Incomplete identity token.", "INVALID_CREDENTIALS");
+  return function verify(keys) {
+    const key = keys.find(k => k.kid === header.kid);
+    if (!key) throw new AccountError(502, "Could not verify token signature.", "IDP_UNAVAILABLE");
+    verifyJwtSignature(parsed, key);
+    return { sub: payload.sub, email: payload.email || null, name: payload.name || null };
+  };
 }
 
 function publicUser(user) {
@@ -920,6 +993,91 @@ export class AccountService {
       return { success: true };
     });
     if (result.problem) throw new AccountError(result.problem.status, result.problem.message, result.problem.code);
+    return result;
+  }
+
+  async oauthLogin({ provider, providerUserId, email, remember = false }) {
+    const now = this.now();
+    const allowed = ["google", "apple"];
+    if (!allowed.includes(provider)) throw new AccountError(400, "Unsupported authentication provider.", "INVALID_PROVIDER");
+    if (!providerUserId) throw new AccountError(400, "Provider identity is required.", "INVALID_CREDENTIALS");
+    const normalizedEmail = email ? normalizeEmail(email) : null;
+
+    const result = await this.store.mutate(database => {
+      const existingProvider = (database.identityProviders || []).find(
+        p => p.provider === provider && p.providerUserId === providerUserId
+      );
+      if (existingProvider) {
+        const user = database.users.find(u => u.id === existingProvider.userId);
+        if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+        const session = createSessionRecord(user.id, remember, now);
+        database.sessions.push(session);
+        return { user: publicUser(user), session };
+      }
+
+      if (normalizedEmail) {
+        const userByEmail = database.users.find(u => u.email === normalizedEmail);
+        if (userByEmail) {
+          const linkRecord = {
+            id: randomUUID(), userId: userByEmail.id, provider, providerUserId,
+            email: normalizedEmail, createdAt: now, updatedAt: now
+          };
+          database.identityProviders = database.identityProviders || [];
+          database.identityProviders.push(linkRecord);
+          const session = createSessionRecord(userByEmail.id, remember, now);
+          database.sessions.push(session);
+          return { user: publicUser(userByEmail), session };
+        }
+      }
+
+      const newUser = {
+        id: randomUUID(), email: normalizedEmail || `${provider}_${providerUserId}@boardcalls.internal`,
+        passwordHash: null, username: null, avatar: null, countryCode: null,
+        gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user",
+        accountStatus: "active", preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, language: "en", pieceAnimation: "fast" },
+        createdAt: now, updatedAt: now
+      };
+      database.users.push(newUser);
+      const linkRecord = {
+        id: randomUUID(), userId: newUser.id, provider, providerUserId,
+        email: normalizedEmail, createdAt: now, updatedAt: now
+      };
+      database.identityProviders = database.identityProviders || [];
+      database.identityProviders.push(linkRecord);
+      const session = createSessionRecord(newUser.id, remember, now);
+      database.sessions.push(session);
+      const pendingIndex = database.pending.findIndex(p => p.email === normalizedEmail);
+      if (pendingIndex >= 0) database.pending.splice(pendingIndex, 1);
+      return { user: publicUser(newUser), session };
+    });
+
+    return result;
+  }
+
+  async getLinkedProviders(userId) {
+    const database = await this.store.read();
+    const providers = (database.identityProviders || []).filter(p => p.userId === userId);
+    return providers.map(p => ({ provider: p.provider, email: p.email, createdAt: p.createdAt }));
+  }
+
+  async unlinkProvider(userId, provider) {
+    const result = await this.store.mutate(database => {
+      const user = database.users.find(u => u.id === userId);
+      if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+      const hasPassword = user.passwordHash && user.passwordHash.length > 0;
+      const providerCount = (database.identityProviders || []).filter(p => p.userId === userId).length;
+      const targetProvider = (database.identityProviders || []).find(
+        p => p.userId === userId && p.provider === provider
+      );
+      if (!targetProvider) throw new AccountError(404, "Provider not linked to this account.", "PROVIDER_NOT_FOUND");
+      if (!hasPassword && providerCount <= 1) {
+        throw new AccountError(400, "Cannot remove the only sign-in method. Add a password or another provider first.", "LAST_AUTH_METHOD");
+      }
+      database.identityProviders = (database.identityProviders || []).filter(
+        p => !(p.userId === userId && p.provider === provider)
+      );
+      return { removed: provider };
+    });
     return result;
   }
 

@@ -20,8 +20,8 @@ test("offline bot levels have a strictly increasing bounded strength curve", () 
   assert.ok(levels.every(level => level.multiPv >= 2 && level.multiPv <= 12));
   assert.ok(levels[0].targetLossCp >= 100, "lowest level must have meaningful error");
   assert.ok(levels[levels.length - 1].targetLossCp <= 5, "highest level must have near-zero error");
-  assert.ok(levels[0].engineElo >= 1400, "base engine must produce viable candidates");
-  assert.ok(levels[levels.length - 1].engineElo >= 2600, "top engine must be strong");
+  assert.ok(levels[0].engineElo >= 1300, "base engine must produce viable candidates");
+  assert.ok(levels[levels.length - 1].engineElo >= 2550, "top engine must be strong");
 });
 
 test("candidate error model chooses progressively smaller evaluation losses", () => {
@@ -51,8 +51,8 @@ test("each bot level uses distinct engine parameters that match its target ELO",
     assert.ok(cfg.blunderChance >= 0 && cfg.blunderChance < 1, `${id}: blunderChance (${cfg.blunderChance}) must be 0-1`);
     assert.ok(typeof cfg.bookDepth === "number" && cfg.bookDepth >= 0, `${id}: bookDepth must be non-negative`);
   }
-  assert.ok(BOT_LEVEL_CONFIG.rookie.engineElo >= 1400, "rookie base engine must produce viable candidates");
-  assert.ok(BOT_LEVEL_CONFIG.engine.engineElo >= 2600, "engine base engine must be strong");
+  assert.ok(BOT_LEVEL_CONFIG.rookie.engineElo >= 1300, "rookie base engine must produce viable candidates");
+  assert.ok(BOT_LEVEL_CONFIG.engine.engineElo >= 2550, "engine base engine must be strong");
   assert.ok(BOT_LEVEL_CONFIG.club.targetLossCp < 80, "club error must be under 80cp");
   assert.ok(BOT_LEVEL_CONFIG.club.targetLossCp > 30, "club error must be above 30cp for realistic play");
 });

@@ -93,6 +93,8 @@ const state = {
     turnAvailable: false
   },
   realtime: { status: "offline", latency: null },
+  isSpectator: false,
+  spectator: { matchId: null, revision: -1, socket: null, status: "offline", reconnectAttempts: 0 },
   networkOnline: window.__BOARDCALL_NATIVE_NETWORK__?.connected ?? navigator.onLine,
   offlineOnly: false,
   clockSync: null,
@@ -128,6 +130,8 @@ const state = {
   passwordChangeCooldownUntil: 0,
   privacyContactEmail: "privacy@boardcalls.com",
   countries: [],
+  googleClientId: null,
+  appleClientId: null,
   onlinePlayers: null,
   friends: [],
   friendsOnline: 0,
@@ -183,6 +187,7 @@ const realtimeRuntime = {
 };
 
 const socialRuntime = { socket: null, reconnectTimer: null, generation: 0, heartbeatTimer: null };
+const spectatorRuntime = { socket: null, matchId: null, generation: 0, reconnectTimer: null, heartbeatTimer: null, reconnectAttempts: 0 };
 let onlineCountTimer = null;
 const practiceRuntime = { worker: null, engine: null, modulePromise: null, requestId: 0, pending: null };
 
@@ -755,6 +760,16 @@ function setView(view) {
       state.practice.thinking = false;
     }
   }
+  if (state.view === "spectator" && view !== "spectator") {
+    disconnectSpectator();
+    state.isSpectator = false;
+    state.spectator = { matchId: null, revision: -1, socket: null, status: "offline", reconnectAttempts: 0 };
+    state.game = null;
+    state.gameId = null;
+    state.opponent = null;
+    state.spectator.whitePlayer = null;
+    state.spectator.blackPlayer = null;
+  }
   state.view = view;
   state.modal = null;
   state.resultVisible = false;
@@ -821,12 +836,13 @@ function signupView() {
     <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} ${t("common.back", "Back")}</button>
     <form class="auth-card stack" id="signup-form">
       ${authFeedback()}
-      <div><div class="eyebrow">${t("signup.eyebrow", "Start playing")}</div><h2>${t("signup.title", "Create your account")}</h2><p class="lead">${t("signup.body", "Just your email—no social login, no distractions.")}</p></div>
+      <div><div class="eyebrow">${t("signup.eyebrow", "Start playing")}</div><h2>${t("signup.title", "Create your account")}</h2>      <p class="lead">${t("signup.body", "Create your account with email or a social provider.")}</p></div>
       <div class="field"><label for="signup-email">${t("auth.email")}</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
       <div class="field"><label for="signup-password">${t("auth.password")}</label>${passwordInput({ id: "signup-password", autocomplete: "new-password", placeholder: t("signup.passwordHint", "At least 8 characters"), minlength: 8 })}<span class="field-hint">${t("signup.passwordHint", "Use 8+ characters with a number for a stronger password.")}</span></div>
       <fieldset class="gender-choice"><legend>${t("auth.gender")}</legend><label><input type="radio" name="gender" value="male" required><span>${t("auth.male")}</span></label><label><input type="radio" name="gender" value="female" required><span>${t("auth.female")}</span></label></fieldset>
       <label class="check-row"><input name="terms" type="checkbox" aria-describedby="signup-agreement"><span id="signup-agreement" class="agreement-copy"><span>${t("signup.agree", "I agree to the Terms of Play and Privacy Policy")}</span> (<a href="/terms-of-play" data-route="termsOfPlay">${t("legal.terms", "Terms of Play")}</a> · <a href="/privacy-policy" data-route="privacyPolicy">${t("legal.privacy", "Privacy Policy")}</a>)</span></label>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? t("signup.creating", "Creating account…") : `${t("auth.createAccount")} ${icon("arrow",18)}`}</button>
+      <div class="oauth-buttons">${oauthButtonsHTML()}</div>
       <p class="auth-foot">${t("signup.already", "Already a member?")} <button class="link-button" type="button" data-view="login">${t("auth.login")}</button></p>
     </form>
   </section></main>`;
@@ -931,6 +947,7 @@ function loginView() {
       <div class="field"><div class="row between"><label for="login-password">${t("auth.password")}</label><button class="link-button" type="button" data-action="forgot">${t("login.forgot", "Forgot password?")}</button></div>${passwordInput({ id: "login-password", autocomplete: "current-password", placeholder: t("auth.password", "Password") })}</div>
       <label class="check-row"><input name="remember" type="checkbox"> ${t("login.remember", "Remember me on this device")}</label>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? t("login.logging", "Logging in…") : `${t("auth.login")} ${icon("arrow",18)}`}</button>
+      <div class="oauth-buttons">${oauthButtonsHTML()}</div>
       <p class="auth-foot">${t("login.new", "New to BoardCalls?")} <button class="link-button" type="button" data-view="signup">${t("auth.createAccount")}</button></p>
     </form>
   </section></main>`;
@@ -1024,7 +1041,8 @@ function pageMeta() {
     game: state.setup.type === "practice" ? ["Practice game", `${state.practice.bot?.name || "BoardCalls Bot"} · No rating impact`] : [t("game.liveMatch", "Live match"), "Ranked rapid · Fair-play monitored"], review: [t("game.review", "Game review"), "Replay the game and learn from every move"],
     friends: [t("nav.friends", "Friends"), t("friends.add", "Add friend")], practice: [`BoardCalls ${t("nav.practice", "Practice")}`, t("nav.practice", "Practice")],
     profile: [state.user.username, t("profile.history", "Your rating, results, and progress")], publicProfile: [state.publicProfile?.username || t("nav.profile", "Profile"), t("nav.profile", "Profile")], settings: [t("nav.settings", "Settings"), t("nav.settings", "Manage your BoardCalls experience")],
-    admin: ["Moderation", "Secure BoardCalls owner and admin controls"]
+    admin: ["Moderation", "Secure BoardCalls owner and admin controls"],
+    spectator: ["Watching", state.spectator.whitePlayer && state.spectator.blackPlayer ? `${state.spectator.whitePlayer.username || "White"} vs ${state.spectator.blackPlayer.username || "Black"}` : "Live game"]
   };
   return data[state.view] || ["BoardCalls", "Play. Talk. Improve."];
 }
@@ -2050,14 +2068,21 @@ function publicProfileActions(profile) {
   if (status === "outgoing-request") return `<button class="btn btn-light" disabled>${t("profile.requestSent", "Request sent")}</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>${moderationAction}`;
   if (status === "friends") {
     const friend = state.friends.find(player => player.username.toLowerCase() === profile.username.toLowerCase());
-    return `<button class="btn btn-primary" data-action="challenge-friend" data-friend-id="${friend?.id || ""}" ${profile.online && !profile.inGame && friend ? "" : "disabled"}>${icon("play",14)} ${profile.inGame ? t("profile.alreadyInGame", "Already in a game") : profile.online ? t("profile.challenge", "Challenge") : t("profile.offlineStatus", "Offline")}</button><button class="btn btn-light" data-action="open-friend-chat" data-friend-id="${friend?.id || ""}">${icon("message",14)} ${t("profile.chat2", "Chat")}</button><button class="btn btn-light" data-action="remove-friend" data-friend-id="${friend?.id || ""}" data-name="${escapeHTML(profile.username)}">${t("profile.removeFriend", "Remove friend")}</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>${moderationAction}`;
+    const watchButton = profile.inGame && profile.activeMatchId ? `<button class="btn btn-light" data-action="watch-game" data-match-id="${profile.activeMatchId}">${icon("eye", 14)} Watch Live</button>` : "";
+    return `<button class="btn btn-primary" data-action="challenge-friend" data-friend-id="${friend?.id || ""}" ${profile.online && !profile.inGame && friend ? "" : "disabled"}>${icon("play",14)} ${profile.inGame ? t("profile.alreadyInGame", "Already in a game") : profile.online ? t("profile.challenge", "Challenge") : t("profile.offlineStatus", "Offline")}</button>${watchButton}<button class="btn btn-light" data-action="open-friend-chat" data-friend-id="${friend?.id || ""}">${icon("message",14)} ${t("profile.chat2", "Chat")}</button><button class="btn btn-light" data-action="remove-friend" data-friend-id="${friend?.id || ""}" data-name="${escapeHTML(profile.username)}">${t("profile.removeFriend", "Remove friend")}</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>${moderationAction}`;
   }
   return `<button class="btn btn-primary" data-action="profile-add-friend" data-username="${escapeHTML(profile.username)}">${icon("plus",14)} ${t("profile.addFriend", "Add friend")}</button><button class="btn btn-ghost" data-action="profile-block" data-username="${escapeHTML(profile.username)}">Block</button>${moderationAction}`;
 }
 
 function publicProfileGames(games = []) {
   if (!games.length) return `<div class="empty-state">${icon("barChart",30)}<h3>${t("profile.noPublicMatches", "No public matches")}</h3><p>${t("profile.completedGamesAppear", "Completed matches appear here")}</p></div>`;
-  return games.map(game => `<div class="match-row">${profileAvatar(game.opponent.username,"",game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username, "", game.opponent.role)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.rated ? "Rated" : "Casual"} · ${game.moveCount} moves · ${gameWhen(game.completedAt)}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? t("profile.won", "Won") : game.result === "loss" ? t("profile.lost", "Lost") : t("profile.draw", "Draw")}</span>${game.id ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="Review Game">${icon("barChart",15)}</button>` : ""}</div>`).join("");
+  return games.map(game => {
+    const active = game.status === "active";
+    if (active) {
+      return `<div class="match-row">${profileAvatar(game.opponent.username,"",game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username, "", game.opponent.role)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.rated ? "Rated" : "Casual"} · Live now</div></div><span class="badge green">Live</span><button class="btn btn-ghost btn-icon" data-action="watch-game" data-match-id="${game.id}" aria-label="Watch Live">${icon("eye",15)}</button></div>`;
+    }
+    return `<div class="match-row">${profileAvatar(game.opponent.username,"",game.opponent.avatar)}<div class="grow">${profileName(game.opponent.username, "", game.opponent.role)}<div class="muted" style="font-size:11px">${game.minutes} min · ${game.rated ? "Rated" : "Casual"} · ${game.moveCount} moves · ${game.completedAt ? gameWhen(game.completedAt) : "Live"}</div></div><span class="badge ${game.result === "loss" ? "red" : ""}">${game.result === "win" ? t("profile.won", "Won") : game.result === "loss" ? t("profile.lost", "Lost") : t("profile.draw", "Draw")}</span>${game.id ? `<button class="btn btn-ghost btn-icon" data-action="review-game" data-game-id="${game.id}" aria-label="Review Game">${icon("barChart",15)}</button>` : ""}</div>`;
+  }).join("");
 }
 
 function publicProfileView() {
@@ -2232,6 +2257,327 @@ function modalView() {
   return `<div class="modal-backdrop"><section class="modal"><div class="row between"><h2>${title}</h2><button class="btn btn-ghost btn-icon" data-action="close-modal">${icon("x",18)}</button></div><p class="muted">${text}</p>${modalFields}<div class="modal-actions"><button class="btn btn-light" data-action="close-modal">${cancel}</button><button class="btn ${state.modal === "resign" ? "btn-danger" : "btn-primary"}" data-action="${action}">${confirm}</button></div></section></div>`;
 }
 
+function spectatorRealtimeURL(matchId) {
+  const url = new URL(`/api/realtime?matchId=${encodeURIComponent(matchId)}&spectate=true`, apiOrigin || window.location.origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
+}
+
+function disconnectSpectator({ reconnect = false } = {}) {
+  spectatorRuntime.generation += 1;
+  if (spectatorRuntime.reconnectTimer) clearTimeout(spectatorRuntime.reconnectTimer);
+  if (spectatorRuntime.heartbeatTimer) clearInterval(spectatorRuntime.heartbeatTimer);
+  spectatorRuntime.reconnectTimer = null;
+  spectatorRuntime.heartbeatTimer = null;
+  const socket = spectatorRuntime.socket;
+  spectatorRuntime.socket = null;
+  if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "Spectator disconnected");
+  if (!reconnect) {
+    spectatorRuntime.matchId = null;
+    spectatorRuntime.reconnectAttempts = 0;
+    state.spectator.status = "offline";
+    state.spectator.matchId = null;
+  }
+}
+
+function scheduleSpectatorReconnect(matchId) {
+  if (!matchId || state.view !== "spectator" || state.spectator.matchId !== matchId) return;
+  if (spectatorRuntime.reconnectTimer) return;
+  state.spectator.status = "reconnecting";
+  render();
+  const delay = Math.min(8_000, 400 * (2 ** Math.min(spectatorRuntime.reconnectAttempts, 4)));
+  spectatorRuntime.reconnectTimer = setTimeout(() => {
+    spectatorRuntime.reconnectTimer = null;
+    spectatorRuntime.reconnectAttempts += 1;
+    connectSpectator(matchId);
+  }, delay);
+}
+
+function connectSpectator(matchId) {
+  if (!matchId || typeof WebSocket === "undefined") {
+    scheduleSpectatorReconnect(matchId);
+    return;
+  }
+  if (spectatorRuntime.socket?.readyState === WebSocket.OPEN && spectatorRuntime.matchId === matchId) return;
+  disconnectSpectator({ reconnect: true });
+  spectatorRuntime.matchId = matchId;
+  state.spectator.matchId = matchId;
+  const generation = spectatorRuntime.generation;
+  state.spectator.status = spectatorRuntime.reconnectAttempts ? "reconnecting" : "connecting";
+
+  let socket;
+  try { socket = new WebSocket(spectatorRealtimeURL(matchId)); } catch { scheduleSpectatorReconnect(matchId); return; }
+  spectatorRuntime.socket = socket;
+  state.spectator.socket = socket;
+
+  socket.addEventListener("open", () => {
+    if (generation !== spectatorRuntime.generation) return;
+    spectatorRuntime.reconnectAttempts = 0;
+    state.spectator.status = "connected";
+    if (state.view === "spectator") {
+      updateSpectatorStatusIndicator();
+    }
+  });
+
+  socket.addEventListener("message", event => {
+    if (generation !== spectatorRuntime.generation) return;
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    handleSpectatorMessage(message);
+  });
+
+  socket.addEventListener("close", () => {
+    if (generation !== spectatorRuntime.generation) return;
+    spectatorRuntime.socket = null;
+    state.spectator.socket = null;
+    if (spectatorRuntime.heartbeatTimer) clearInterval(spectatorRuntime.heartbeatTimer);
+    spectatorRuntime.heartbeatTimer = null;
+    scheduleSpectatorReconnect(matchId);
+  });
+
+  socket.addEventListener("error", () => {
+    if (generation === spectatorRuntime.generation) {
+      state.spectator.status = "error";
+      if (state.view === "spectator") updateSpectatorStatusIndicator();
+    }
+  });
+}
+
+function handleSpectatorMessage(message) {
+  if (message.type === "spectator-snapshot") {
+    applySpectatorSnapshot(message.match);
+    return;
+  }
+  if (message.type === "spectator-error") {
+    state.spectator.status = "error";
+    disconnectSpectator();
+    toast(message.message || "Could not watch this game.");
+    if (state.view === "spectator") {
+      leaveSpectator();
+    }
+    return;
+  }
+  if (message.type === "game-complete") {
+    handleSpectatorGameComplete(message.match);
+    return;
+  }
+  if (message.type === "ready") {
+    state.spectator.status = "connected";
+    if (message.match) applySpectatorSnapshot(message.match);
+    return;
+  }
+}
+
+function applySpectatorSnapshot(match) {
+  if (!match) return;
+  const firstSnapshot = !state.game || !state.isSpectator;
+  state.isSpectator = true;
+  state.gameId = match.id;
+  state.spectator.matchId = match.id;
+  state.spectator.revision = match.revision;
+  state.playerColor = "w";
+  state.boardOrientation = "w";
+  state.opponent = match.opponent || { username: "Player", avatar: null, rating: "—" };
+  if (match.players) {
+    const whitePlayer = match.players.find(p => p.color === "w");
+    const blackPlayer = match.players.find(p => p.color === "b");
+    state.opponent = blackPlayer || whitePlayer || state.opponent;
+    state.spectator.whitePlayer = whitePlayer || null;
+    state.spectator.blackPlayer = blackPlayer || null;
+  }
+  state.game = match.game;
+  state.setup = { ...state.setup, type: "online", minutes: match.minutes || match.game?.initialTime || 5, mode: match.mode || "chat", rated: match.rated !== false };
+  state.matchRevision = match.revision;
+  state.clockSync = match.timing ? {
+    turnDeadlineAt: match.timing.turnDeadlineAt,
+    offsetMs: Number(match.timing.serverNow) - Date.now()
+  } : null;
+  state.selected = null;
+  state.legal = [];
+  state.promotion = null;
+  state.premoves = [];
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+  state.boardDrawings = [];
+  state.drawOfferPending = false;
+  state.incomingDrawOffer = false;
+  state.gamePanel = "moves";
+
+  if (firstSnapshot) {
+    render();
+  } else {
+    renderSpectatorLiveUpdate();
+  }
+}
+
+function handleSpectatorGameComplete(match) {
+  if (match) applySpectatorSnapshot(match);
+  state.spectator.status = "completed";
+  if (state.view === "spectator") render();
+}
+
+function renderSpectatorLiveUpdate() {
+  if (state.view !== "spectator" || !state.game || !document.querySelector(".spectator-layout")) {
+    render();
+    return;
+  }
+  const currentBoard = document.querySelector(".chess-board");
+  const boardMarkup = spectatorBoardHTML(state.game.board);
+  const replacementBoard = elementFromHTML(boardMarkup, ".chess-board");
+  if (currentBoard && replacementBoard) currentBoard.replaceWith(replacementBoard);
+
+  for (const color of ["w", "b"]) {
+    const current = document.querySelector(`[data-spectator-player="${color}"]`);
+    const replacement = elementFromHTML(spectatorPlayerRow(color));
+    if (current && replacement) current.replaceWith(replacement);
+  }
+  const status = document.querySelector(".spectator-game-status");
+  if (status) status.textContent = spectatorGameStatusText();
+  const banner = document.querySelector(".spectator-turn-banner");
+  if (banner) banner.innerHTML = spectatorTurnBannerContentHTML();
+  const panel = document.querySelector(".spectator-move-panel .panel-body");
+  if (panel) panel.innerHTML = moveHistoryHTML();
+}
+
+function spectatorBoardHTML(board) {
+  return boardHTML(board, { interactive: false, orientation: "w", interactionAttr: "data-spectator-square" });
+}
+
+function spectatorGameStatusText() {
+  if (!state.game) return "";
+  if (state.game.status !== "active") return "Game complete";
+  const check = isInCheck(state.game.board, state.game.turn);
+  if (check) return `${state.game.turn === "w" ? "White" : "Black"} king is in check`;
+  return `${state.game.turn === "w" ? "White" : "Black"} to move`;
+}
+
+function spectatorTurnBannerContentHTML() {
+  const statusLabel = {
+    offline: "Offline",
+    connecting: "Connecting…",
+    connected: "Good",
+    reconnecting: "Reconnecting…",
+    error: "Error",
+    completed: "Game complete"
+  }[state.spectator.status] || "Offline";
+  const quality = state.spectator.status === "connected" ? "good" : state.spectator.status === "reconnecting" ? "reconnecting" : "reconnecting";
+  return `<span><strong>${spectatorGameStatusText()}</strong></span><span class="game-live-states"><span class="connection-quality ${quality}"><span></span>${statusLabel}</span>${icon("eye", 14)} Watching</span>`;
+}
+
+function updateSpectatorStatusIndicator() {
+  const indicator = document.querySelector(".spectator-turn-banner .connection-quality");
+  if (!indicator) return;
+  const statusLabel = {
+    offline: "Offline",
+    connecting: "Connecting…",
+    connected: "Good",
+    reconnecting: "Reconnecting…",
+    error: "Error",
+    completed: "Game complete"
+  }[state.spectator.status] || "Offline";
+  const quality = state.spectator.status === "connected" ? "good" : state.spectator.status === "reconnecting" ? "reconnecting" : "reconnecting";
+  indicator.className = `connection-quality ${quality}`;
+  indicator.title = `Spectator connection: ${statusLabel}`;
+  indicator.lastChild && (indicator.lastChild.textContent = statusLabel);
+}
+
+function spectatorPlayerRow(color) {
+  const player = color === "w" ? state.spectator.whitePlayer : state.spectator.blackPlayer;
+  const data = player || { username: color === "w" ? "White" : "Black", avatar: null, rating: "—", countryCode: null };
+  const game = state.game;
+  const active = game.turn === color && game.status === "active";
+  const caps = capturedPieces(game.history)[color];
+  return `<div class="card player-card" data-spectator-player="${color}">
+    ${profileAvatar(data.username, "dark", data.avatar)}
+    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)}</strong><small>${data.rating} · ${color === "w" ? "White" : "Black"}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${formatClock(visibleClock(color))}</time>
+  </div>`;
+}
+
+function spectatorView() {
+  if (!state.game) {
+    return shell(`<div class="spectator-layout">
+      <section class="card card-pad empty-state" style="grid-column:1/-1;padding:48px 20px">
+        <span class="spinner"></span>
+        <h2 style="margin-top:16px">Connecting to game…</h2>
+        <p class="muted">Waiting for the match stream to start. This should only take a moment.</p>
+      </section>
+    </div>`);
+  }
+  const whitePlayer = state.spectator.whitePlayer || { username: "White", avatar: null, rating: "—" };
+  const blackPlayer = state.spectator.blackPlayer || { username: "Black", avatar: null, rating: "—" };
+  const completed = state.game.status !== "active";
+  return shell(`<div class="spectator-layout">
+    <aside class="game-info">
+      ${spectatorPlayerRow("b")}
+      <div class="card card-pad captured-card">
+        <div class="row between"><strong style="font-size:12px">Match</strong><span class="badge">${t("game.rated", "Rated")}</span></div>
+        <div class="summary-line"><span>Mode</span><strong>${state.setup.mode === "call" ? "Voice + optional video" : "Text chat"}</strong></div>
+        <div class="summary-line"><span>Status</span><strong>${completed ? "Finished" : "Live"}</strong></div>
+        ${completed ? `<div class="summary-line"><span>Result</span><strong>${state.game.winner ? `${state.game.winner === "w" ? "White" : "Black"} wins` : "Draw"}</strong></div>` : ""}
+      </div>
+      <div class="game-status">${spectatorGameStatusText()}</div>
+      ${spectatorPlayerRow("w")}
+    </aside>
+    ${!completed ? `<section class="board-wrap">
+      <div class="turn-banner spectator-turn-banner">${spectatorTurnBannerContentHTML()}</div>
+      ${spectatorBoardHTML(state.game.board)}
+    </section>` : `<section class="board-wrap">
+      <div class="turn-banner spectator-turn-banner">${spectatorTurnBannerContentHTML()}</div>
+      ${spectatorBoardHTML(state.game.board)}
+      <div class="board-actions">
+        <button class="btn btn-primary btn-sm" data-action="spectator-review">${icon("barChart", 15)} Review Game</button>
+      </div>
+    </section>`}
+    <section class="card spectator-move-panel">
+      <div class="panel-tabs"><button class="panel-tab active">${icon("clock", 14)} Moves</button></div>
+      <div class="panel-body">${moveHistoryHTML()}</div>
+    </section>
+    <div class="board-actions">
+      <button class="btn btn-light btn-sm" data-action="spectator-leave">${icon("logOut", 15)} Leave</button>
+    </div>
+  </div>`);
+}
+
+function watchGame(matchId) {
+  if (!matchId) return;
+  disconnectSpectator();
+  state.isSpectator = true;
+  state.spectator.matchId = matchId;
+  state.view = "spectator";
+  state.modal = null;
+  state.game = null;
+  state.opponent = null;
+  state.selected = null;
+  state.legal = [];
+  state.promotion = null;
+  state.premoves = [];
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+  state.boardDrawings = [];
+  render();
+  connectSpectator(matchId);
+}
+
+function leaveSpectator() {
+  disconnectSpectator();
+  state.isSpectator = false;
+  state.spectator = { matchId: null, revision: -1, socket: null, status: "offline", reconnectAttempts: 0 };
+  state.game = null;
+  state.gameId = null;
+  state.opponent = null;
+  state.spectator.whitePlayer = null;
+  state.spectator.blackPlayer = null;
+  state.selected = null;
+  state.legal = [];
+  state.promotion = null;
+  state.premoves = [];
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+  state.boardDrawings = [];
+  setView(state.user.id ? "home" : "welcome");
+}
+
 function render() {
   const views = {
     loadError: loadErrorView, welcome: welcomeView, signup: signupView, login: loginView,
@@ -2239,6 +2585,7 @@ function render() {
     home: homeView, gameSetup: setupView, game: gameView, review: reviewView,
     friends: friendsView, practice: practiceView, profile: profileView, publicProfile: publicProfileView, settings: settingsView,
     suspended: suspensionView, admin: adminView,
+    spectator: spectatorView,
     privacyPolicy: privacyPolicyView, termsOfPlay: termsOfPlayView
   };
   const pageTitles = { privacyPolicy: "Privacy Policy — BoardCalls", termsOfPlay: "Terms of Play — BoardCalls" };
@@ -4392,6 +4739,15 @@ app.addEventListener("click", async event => {
   }
   if (action === "open-review") { state.resultVisible = false; state.reviewTrial = null; state.reviewMode = "played"; state.reviewIndex = state.game.history.length; setView("review"); }
   if (action === "review-game") { await openSavedGame(actionEl.dataset.gameId); return; }
+  if (action === "spectator-leave") { leaveSpectator(); return; }
+  if (action === "spectator-review") {
+    const gameId = state.gameId;
+    if (!gameId) return;
+    leaveSpectator();
+    await openSavedGame(gameId);
+    return;
+  }
+  if (action === "watch-game") { watchGame(actionEl.dataset.matchId); return; }
   if (action === "review-start") updateReviewIndex(0);
   if (action === "review-prev") updateReviewIndex(state.reviewIndex - 1);
   if (action === "review-next") updateReviewIndex(state.reviewIndex + 1);
@@ -5211,6 +5567,8 @@ async function initializeApp() {
     state.privacyContactEmail = result.config.privacyContactEmail;
   }
   state.countries = Array.isArray(result.config?.countries) ? result.config.countries : [];
+  state.googleClientId = result.config?.googleClientId || null;
+  state.appleClientId = result.config?.appleClientId || null;
   if (result.authenticated && result.user) {
     applyUser(result.user);
     state.view = state.user.accountStatus === "active" ? (result.user.username ? (initialAppView || "home") : "username") : "suspended";

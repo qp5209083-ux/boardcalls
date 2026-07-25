@@ -2,11 +2,11 @@ import { allLegalMoves, materialEvaluation, playMove } from "./chess-engine.js";
 
 const MATE = 100000;
 const LEVELS = {
-  rookie: { depth: 2, candidates: 10, delay: 260, bookDepth: 10 },
-  casual: { depth: 2, candidates: 7, delay: 320, bookDepth: 8 },
-  club: { depth: 3, candidates: 5, delay: 380, bookDepth: 6 },
+  rookie: { depth: 1, candidates: 12, delay: 260, bookDepth: 10 },
+  casual: { depth: 2, candidates: 8, delay: 320, bookDepth: 8 },
+  club: { depth: 2, candidates: 5, delay: 380, bookDepth: 6 },
   sharp: { depth: 3, candidates: 3, delay: 440, bookDepth: 3 },
-  master: { depth: 4, candidates: 2, delay: 520, bookDepth: 1 },
+  master: { depth: 3, candidates: 2, delay: 520, bookDepth: 1 },
   engine: { depth: 4, endgameDepth: 5, candidates: 1, delay: 600, bookDepth: 0 }
 };
 

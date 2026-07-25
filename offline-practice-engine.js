@@ -1,12 +1,12 @@
 const ENGINE_URL = "/stockfish/stockfish-18-lite-single.js";
 
 export const BOT_LEVEL_CONFIG = Object.freeze({
-  rookie: Object.freeze({ targetElo: 400, engineElo: 1600, skillLevel: 5, multiPv: 12, nodes: 18000, minDelay: 180, targetLossCp: 180, spreadCp: 130, blunderChance: 0.30, bookDepth: 10 }),
-  casual: Object.freeze({ targetElo: 800, engineElo: 1800, skillLevel: 8, multiPv: 10, nodes: 28000, minDelay: 220, targetLossCp: 110, spreadCp: 80, blunderChance: 0.18, bookDepth: 8 }),
-  club: Object.freeze({ targetElo: 1200, engineElo: 2000, skillLevel: 11, multiPv: 7, nodes: 42000, minDelay: 260, targetLossCp: 60, spreadCp: 45, blunderChance: 0.08, bookDepth: 6 }),
-  sharp: Object.freeze({ targetElo: 1600, engineElo: 2200, skillLevel: 14, multiPv: 5, nodes: 62000, minDelay: 320, targetLossCp: 28, spreadCp: 22, blunderChance: 0.03, bookDepth: 3 }),
-  master: Object.freeze({ targetElo: 2000, engineElo: 2500, skillLevel: 17, multiPv: 3, nodes: 82000, minDelay: 420, targetLossCp: 14, spreadCp: 15, blunderChance: 0.008, bookDepth: 1 }),
-  engine: Object.freeze({ targetElo: 2400, engineElo: 2800, skillLevel: 20, multiPv: 2, nodes: 100000, minDelay: 520, targetLossCp: 5, spreadCp: 10, blunderChance: 0.001, bookDepth: 0 })
+  rookie: Object.freeze({ targetElo: 400, engineElo: 1320, skillLevel: 2, multiPv: 10, nodes: 12000, minDelay: 180, targetLossCp: 140, spreadCp: 100, blunderChance: 0.22, missCaptureChance: 0.25, bookDepth: 10 }),
+  casual: Object.freeze({ targetElo: 800, engineElo: 1500, skillLevel: 5, multiPv: 8, nodes: 22000, minDelay: 220, targetLossCp: 100, spreadCp: 75, blunderChance: 0.16, missCaptureChance: 0.15, bookDepth: 8 }),
+  club:   Object.freeze({ targetElo: 1200, engineElo: 1750, skillLevel: 9, multiPv: 6, nodes: 38000, minDelay: 260, targetLossCp: 60, spreadCp: 45, blunderChance: 0.09, missCaptureChance: 0.06, bookDepth: 6 }),
+  sharp:  Object.freeze({ targetElo: 1600, engineElo: 2000, skillLevel: 13, multiPv: 4, nodes: 58000, minDelay: 320, targetLossCp: 28, spreadCp: 22, blunderChance: 0.04, missCaptureChance: 0.02, bookDepth: 4 }),
+  master: Object.freeze({ targetElo: 2000, engineElo: 2300, skillLevel: 17, multiPv: 3, nodes: 80000, minDelay: 420, targetLossCp: 12, spreadCp: 12, blunderChance: 0.01, missCaptureChance: 0.005, bookDepth: 2 }),
+  engine: Object.freeze({ targetElo: 2400, engineElo: 2600, skillLevel: 20, multiPv: 2, nodes: 100000, minDelay: 520, targetLossCp: 3, spreadCp: 8, blunderChance: 0.001, missCaptureChance: 0.001, bookDepth: 0 })
 });
 
 const OPENING_BOOK = new Map([
@@ -73,14 +73,25 @@ export function selectCandidate(candidates, level, random = randomUnit) {
   if (playable.length < 2) return playable[0] || null;
   const bestScore = Math.max(...playable.map(candidate => candidate.score));
   const ranked = playable.map(candidate => ({ ...candidate, loss: Math.max(0, bestScore - candidate.score) }));
+
+  const isCapture = move => /x/.test(move) || /[a-h][1-8][a-h][1-8]/.test(move);
   const isBlunder = random() < config.blunderChance;
-  const target = isBlunder
+  let target = isBlunder
     ? config.targetLossCp + config.spreadCp * (1.2 + random() * 1.8)
     : Math.max(0, config.targetLossCp + (random() - .5) * config.spreadCp);
+
+  const missCapture = (config.missCaptureChance || 0) > 0 && random() < config.missCaptureChance;
+  if (missCapture && bestScore > 80) {
+    target = Math.max(target, bestScore * 0.6 + config.spreadCp);
+  }
+
   const bandwidth = Math.max(10, config.spreadCp * .8);
   const decayExponent = 1.2 + (config.skillLevel / 20) * 0.8;
   const weights = ranked.map(candidate => {
-    const deviation = Math.abs(candidate.loss - target) / bandwidth;
+    let deviation = Math.abs(candidate.loss - target) / bandwidth;
+    if (missCapture && random() < 0.4 && candidate.loss < 20 && isCapture(candidate.move) && bestScore > 50) {
+      deviation = Math.max(deviation, 2.5);
+    }
     return Math.exp(-Math.pow(deviation, decayExponent));
   });
   let cursor = random() * weights.reduce((sum, weight) => sum + weight, 0);

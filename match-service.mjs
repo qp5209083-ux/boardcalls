@@ -444,4 +444,30 @@ export class MatchService {
     match.revision += 1;
     return this.snapshot(match, user.id);
   }
+
+  spectatorSnapshot(match, userId) {
+    if (!match) throw matchError(404, "Match not found.", "MATCH_NOT_FOUND");
+    this.syncClock(match);
+    return {
+      match: {
+        id: match.id,
+        players: {
+          w: publicOpponent(match.players.w),
+          b: publicOpponent(match.players.b)
+        },
+        minutes: match.minutes,
+        mode: match.mode,
+        rated: match.rated !== false,
+        source: match.source || "matchmaking",
+        revision: match.revision,
+        game: structuredClone(match.game),
+        messages: match.messages.map(message => ({
+          id: message.id,
+          text: message.text,
+          username: message.username,
+          createdAt: message.createdAt
+        }))
+      }
+    };
+  }
 }
