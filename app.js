@@ -824,6 +824,7 @@ function welcomeView() {
         <button class="btn btn-primary wide" data-view="signup">${t("auth.createAccount")} ${icon("arrow",18)}</button>
         <button class="btn btn-light wide" data-view="login">${t("auth.login")}</button>
       </div>
+      ${oauthButtonsHTML()}
       <div class="auth-separator">${t("welcome.presence", "Live BoardCalls presence")}</div>
       <div class="live-player-count" aria-live="polite"><span class="status ${Number(state.onlinePlayers) > 0 ? "online" : ""}"></span><strong>${onlineLabel}</strong><small>${t("welcome.presenceDetail", "Signed-in players currently connected")}</small></div>
       <p class="terms">${t("welcome.termsPrefix", "By continuing, you agree to BoardCalls’")} <a href="/terms-of-play" data-route="termsOfPlay">${t("legal.terms", "Terms of Play")}</a> · <a href="/privacy-policy" data-route="privacyPolicy">${t("legal.privacy", "Privacy Policy")}</a>.</p>

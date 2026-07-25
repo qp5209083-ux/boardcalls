@@ -482,7 +482,8 @@ export async function createBoardCallServer(options = {}) {
         await takeRateLimit("auth:login", 12, 15 * 60 * 1000);
         const { idToken, remember } = await readJSON(req);
         if (!idToken) throw new AccountError(400, "Missing Apple ID token.", "INVALID_CREDENTIALS");
-        const appleClientId = process.env.APPLE_CLIENT_ID || `com.boardcall.app`;
+        const appleClientId = process.env.APPLE_CLIENT_ID;
+        if (!appleClientId) throw new AccountError(503, "Apple authentication is not configured.", "OAUTH_NOT_CONFIGURED");
         const verify = verifyAppleIdToken(idToken, appleClientId);
         const keys = await getAppleJwks();
         const identity = verify(keys);
@@ -561,7 +562,8 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/auth/oauth/apple/start") {
-        const clientId = process.env.APPLE_CLIENT_ID || `com.boardcall.app`;
+        const clientId = process.env.APPLE_CLIENT_ID;
+        if (!clientId) return sendText(res, 503, "Apple Sign In is not configured. Set APPLE_CLIENT_ID to your Apple Services ID.");
         const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
         const redirectUri = `${appOrigin}/api/auth/oauth/apple/callback`;
         const state = randomUUID();
@@ -586,7 +588,8 @@ export async function createBoardCallServer(options = {}) {
         const idToken = body.get("id_token");
         const code = body.get("code");
         if (!idToken) return sendText(res, 400, "Missing Apple ID token.");
-        const appleClientId = process.env.APPLE_CLIENT_ID || `com.boardcall.app`;
+        const appleClientId = process.env.APPLE_CLIENT_ID;
+        if (!appleClientId) throw new AccountError(503, "Apple authentication is not configured.", "OAUTH_NOT_CONFIGURED");
         const verify = verifyAppleIdToken(idToken, appleClientId);
         const keys = await getAppleJwks();
         const identity = verify(keys);
