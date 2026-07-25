@@ -559,6 +559,14 @@ export class PostgresStore {
         appliedCount += 1;
         this.logDatabaseEvent({ event: "database.migration", version: migration.version, applied: true });
       }
+      const nullableCheck = await client.query(
+        `SELECT is_nullable FROM information_schema.columns
+         WHERE table_name = 'boardcall_users' AND column_name = 'password_hash'`
+      );
+      if (nullableCheck.rows[0]?.is_nullable === "NO") {
+        await client.query("ALTER TABLE boardcall_users ALTER COLUMN password_hash DROP NOT NULL");
+        this.logDatabaseEvent({ event: "database.schema-repair", table: "boardcall_users", column: "password_hash", action: "DROP NOT NULL" });
+      }
       await client.query("SELECT 1");
       await client.query("COMMIT");
       this.logDatabaseEvent({ event: "database.migration-check", durationMs: Date.now() - migrationStartedAt, appliedCount });
@@ -720,7 +728,16 @@ export class PostgresStore {
         return result;
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
-        if (!["40001", "40P01"].includes(String(error?.code)) || attempt === 3) throw error;
+        if (!["40001", "40P01"].includes(String(error?.code)) || attempt === 3) {
+          const logError = { event: "database.transaction-failure", code: String(error?.code || "DATABASE_ERROR"), attempt };
+          for (const key of ["table", "column", "constraint", "routine", "schema"]) {
+            const value = String(error?.[key] ?? "");
+            if (value) logError[key] = value;
+          }
+          logError.message = String(error?.message || "").slice(0, 200);
+          this.logDatabaseEvent(logError);
+          throw error;
+        }
         await new Promise(resolve => setTimeout(resolve, attempt * 15));
       } finally {
         client.release();

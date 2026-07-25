@@ -986,7 +986,7 @@ export class AccountService {
         const user = database.users.find(u => u.id === existingProvider.userId);
         if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
         const session = createSessionRecord(user.id, remember, now);
-        database.sessions.push(session);
+        database.sessions.push(session.record);
         return { user: publicUser(user), session };
       }
 
@@ -1000,14 +1000,16 @@ export class AccountService {
           database.identityProviders = database.identityProviders || [];
           database.identityProviders.push(linkRecord);
           const session = createSessionRecord(userByEmail.id, remember, now);
-          database.sessions.push(session);
+          database.sessions.push(session.record);
           return { user: publicUser(userByEmail), session };
         }
       }
 
+      const localPart = (normalizedEmail || "").split("@")[0].replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
+      const generatedUsername = localPart.length > 2 ? localPart : null;
       const newUser = {
         id: randomUUID(), email: normalizedEmail || `${provider}_${providerUserId}@boardcalls.internal`,
-        passwordHash: null, username: null, avatar: null, countryCode: null,
+        passwordHash: null, username: generatedUsername, avatar: null, countryCode: null,
         gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user",
         accountStatus: "active", preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, language: "en", pieceAnimation: "fast" },
         createdAt: now, updatedAt: now
@@ -1020,7 +1022,7 @@ export class AccountService {
       database.identityProviders = database.identityProviders || [];
       database.identityProviders.push(linkRecord);
       const session = createSessionRecord(newUser.id, remember, now);
-      database.sessions.push(session);
+      database.sessions.push(session.record);
       const pendingIndex = database.pending.findIndex(p => p.email === normalizedEmail);
       if (pendingIndex >= 0) database.pending.splice(pendingIndex, 1);
       return { user: publicUser(newUser), session };

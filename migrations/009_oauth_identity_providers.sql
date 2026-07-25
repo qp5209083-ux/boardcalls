@@ -8,7 +8,7 @@
 
 ALTER TABLE boardcall_users ALTER COLUMN password_hash DROP NOT NULL;
 
-CREATE TABLE boardcall_identity_providers (
+CREATE TABLE IF NOT EXISTS boardcall_identity_providers (
     id UUID PRIMARY KEY,
     user_id UUID NOT NULL,
     provider TEXT NOT NULL CHECK (provider IN ('google')),
@@ -22,5 +22,5 @@ CREATE TABLE boardcall_identity_providers (
         UNIQUE (provider, provider_user_id)
 );
 
-CREATE INDEX boardcall_identity_providers_user_idx
+CREATE INDEX IF NOT EXISTS boardcall_identity_providers_user_idx
     ON boardcall_identity_providers (user_id);
