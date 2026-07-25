@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,6 +74,17 @@ async function readJSON(req, limit = 250_000) {
   } catch {
     throw new AccountError(400, "Request body must be valid JSON.", "INVALID_JSON");
   }
+}
+
+async function readBody(req, limit = 50000) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new AccountError(413, "Request body is too large.", "BODY_TOO_LARGE");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 function sendJSON(res, status, payload, headers = {}) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
@@ -493,6 +504,102 @@ export async function createBoardCallServer(options = {}) {
         const { provider } = await readJSON(req);
         if (!["google", "apple"].includes(provider)) throw new AccountError(400, "Invalid provider.", "INVALID_PROVIDER");
         return sendJSON(res, 200, await accounts.unlinkProvider(user.id, provider));
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/oauth/google/start") {
+        const clientId = process.env.GOOGLE_CLIENT_ID;
+        if (!clientId) return sendText(res, 503, "Google authentication is not configured.");
+        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
+        const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
+        const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+        authUrl.searchParams.set("client_id", clientId);
+        authUrl.searchParams.set("redirect_uri", redirectUri);
+        authUrl.searchParams.set("response_type", "code");
+        authUrl.searchParams.set("scope", "openid email profile");
+        authUrl.searchParams.set("access_type", "offline");
+        authUrl.searchParams.set("prompt", "select_account");
+        res.writeHead(302, { Location: authUrl.toString() });
+        return res.end();
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/oauth/google/callback") {
+        requireAccountStorage("google-auth");
+        const code = url.searchParams.get("code");
+        const error = url.searchParams.get("error");
+        if (error) return sendText(res, 400, `Google authentication failed: ${error}`);
+        if (!code) return sendText(res, 400, "Missing authorization code.");
+        const clientId = process.env.GOOGLE_CLIENT_ID;
+        const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+        if (!clientId || !clientSecret) throw new AccountError(503, "Google authentication is not configured.", "OAUTH_NOT_CONFIGURED");
+        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
+        const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
+        let idToken;
+        try {
+          const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }).toString()
+          });
+          const tokens = await tokenResponse.json();
+          if (!tokenResponse.ok || !tokens.id_token) throw new Error(tokens.error_description || "Token exchange failed.");
+          idToken = tokens.id_token;
+        } catch (error) {
+          if (error instanceof AccountError) throw error;
+          throw new AccountError(400, "Google authentication failed. Please try again.", "OAUTH_EXCHANGE_FAILED");
+        }
+        const verify = verifyGoogleIdToken(idToken, clientId);
+        const keys = await getGoogleJwks();
+        const identity = verify(keys);
+        try {
+          const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email });
+          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+          return res.end();
+        } catch (error) {
+          if (error instanceof AccountError) return sendText(res, error.status, error.message);
+          throw error;
+        }
+      }
+
+      if (req.method === "GET" && url.pathname === "/api/auth/oauth/apple/start") {
+        const clientId = process.env.APPLE_CLIENT_ID || `com.boardcall.app`;
+        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
+        const redirectUri = `${appOrigin}/api/auth/oauth/apple/callback`;
+        const state = randomUUID();
+        const nonce = randomUUID();
+        const authUrl = new URL("https://appleid.apple.com/auth/authorize");
+        authUrl.searchParams.set("client_id", clientId);
+        authUrl.searchParams.set("redirect_uri", redirectUri);
+        authUrl.searchParams.set("response_type", "code id_token");
+        authUrl.searchParams.set("scope", "name email");
+        authUrl.searchParams.set("state", state);
+        authUrl.searchParams.set("nonce", nonce);
+        authUrl.searchParams.set("response_mode", "form_post");
+        const cookieParts = [`apple_oauth_state=${encodeURIComponent(state)}`, `apple_oauth_nonce=${encodeURIComponent(nonce)}`, `Path=/`, `HttpOnly`, `SameSite=Lax`, `Max-Age=600`];
+        if (secureCookie) cookieParts.push("Secure");
+        res.writeHead(302, { Location: authUrl.toString(), "Set-Cookie": cookieParts.join("; ") });
+        return res.end();
+      }
+
+      if (req.method === "POST" && url.pathname === "/api/auth/oauth/apple/callback") {
+        requireAccountStorage("apple-auth");
+        const body = new URLSearchParams(await readBody(req));
+        const idToken = body.get("id_token");
+        const code = body.get("code");
+        if (!idToken) return sendText(res, 400, "Missing Apple ID token.");
+        const appleClientId = process.env.APPLE_CLIENT_ID || `com.boardcall.app`;
+        const verify = verifyAppleIdToken(idToken, appleClientId);
+        const keys = await getAppleJwks();
+        const identity = verify(keys);
+        const email = identity.email && !identity.email.endsWith("@privaterelay.appleid.com") ? identity.email : null;
+        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
+        try {
+          const result = await accounts.oauthLogin({ provider: "apple", providerUserId: identity.sub, email });
+          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+          return res.end();
+        } catch (error) {
+          if (error instanceof AccountError) return sendText(res, error.status, error.message);
+          throw error;
+        }
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/password-reset/request") {
