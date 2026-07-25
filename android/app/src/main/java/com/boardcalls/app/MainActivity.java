@@ -1,4 +1,4 @@
-package com.boardcall.app;
+package com.boardcalls.app;
 
 import com.getcapacitor.BridgeActivity;
 
