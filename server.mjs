@@ -262,7 +262,9 @@ export async function createBoardCallServer(options = {}) {
       ? ACCOUNT_ERRORS.signInUnavailable
       : action === "signup"
         ? "Unable to create an account right now. Please try again."
-        : "Unable to reset your password right now. Please try again.";
+        : action === "google-auth"
+          ? ACCOUNT_ERRORS.signInUnavailable
+          : "Unable to reset your password right now. Please try again.";
     throw new AccountError(503, message, "AUTH_STORAGE_UNAVAILABLE");
   };
   let realtime;
@@ -481,7 +483,7 @@ export async function createBoardCallServer(options = {}) {
       if (req.method === "GET" && url.pathname === "/api/auth/oauth/google/start") {
         const clientId = process.env.GOOGLE_CLIENT_ID;
         if (!clientId) return sendText(res, 503, "Google authentication is not configured.");
-        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
+        const appOrigin = (process.env.APP_URL || "").replace(/\/+$/, "") || `https://${req.headers.host || "boardcalls.com"}`;
         const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
         const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
         authUrl.searchParams.set("client_id", clientId);
@@ -503,8 +505,9 @@ export async function createBoardCallServer(options = {}) {
         const clientId = process.env.GOOGLE_CLIENT_ID;
         const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
         if (!clientId || !clientSecret) throw new AccountError(503, "Google authentication is not configured.", "OAUTH_NOT_CONFIGURED");
-        const appOrigin = req.headers.origin || `https://${req.headers.host || "boardcalls.com"}`;
+        const appOrigin = (process.env.APP_URL || "").replace(/\/+$/, "") || `https://${req.headers.host || "boardcalls.com"}`;
         const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
+
         let idToken;
         try {
           const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
@@ -513,22 +516,39 @@ export async function createBoardCallServer(options = {}) {
             body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }).toString()
           });
           const tokens = await tokenResponse.json();
-          if (!tokenResponse.ok || !tokens.id_token) throw new Error(tokens.error_description || "Token exchange failed.");
+          if (!tokenResponse.ok || !tokens.id_token) {
+            logAuthEvent({ event: "google-oauth.token-exchange-failed", status: tokenResponse.status, googleError: String(tokens.error || "unknown"), code: "OAUTH_TOKEN_EXCHANGE_FAILED" });
+            return sendText(res, 400, "Google authentication failed. Please try again.");
+          }
           idToken = tokens.id_token;
-        } catch (error) {
-          if (error instanceof AccountError) throw error;
-          throw new AccountError(400, "Google authentication failed. Please try again.", "OAUTH_EXCHANGE_FAILED");
+        } catch (err) {
+          if (err instanceof AccountError) throw err;
+          logAuthEvent({ event: "google-oauth.token-exchange-error", code: String(err?.code || "OAUTH_NETWORK_ERROR") });
+          return sendText(res, 400, "Google authentication failed. Please try again.");
         }
-        const verify = verifyGoogleIdToken(idToken, clientId);
-        const keys = await getGoogleJwks();
-        const identity = verify(keys);
+
+        let identity;
+        try {
+          const verify = verifyGoogleIdToken(idToken, clientId);
+          const keys = await getGoogleJwks();
+          identity = verify(keys);
+        } catch (err) {
+          if (err instanceof AccountError) throw err;
+          logAuthEvent({ event: "google-oauth.id-token-verification-failed", code: String(err?.code || "OAUTH_ID_TOKEN_INVALID") });
+          return sendText(res, 400, "Google authentication failed. Please try again.");
+        }
+
         try {
           const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email });
           res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
           return res.end();
-        } catch (error) {
-          if (error instanceof AccountError) return sendText(res, error.status, error.message);
-          throw error;
+        } catch (err) {
+          if (err instanceof AccountError) {
+            logAuthEvent({ event: "google-oauth.login-failed", code: String(err.code || "OAUTH_LOGIN_FAILED") });
+            return sendText(res, err.status || 400, err.message);
+          }
+          logAuthEvent({ event: "google-oauth.login-error", code: String(err?.code || "OAUTH_LOGIN_UNEXPECTED") });
+          return sendText(res, 500, "Unable to complete sign in. Please try again or use another method.");
         }
       }
 
