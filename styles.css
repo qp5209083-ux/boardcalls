@@ -283,6 +283,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 .auth-actions { display: grid; gap: 12px; }
 .auth-separator { display: flex; align-items: center; gap: 12px; color: #9aa8a3; font-size: 12px; margin: 20px 0; }
 .auth-separator::before, .auth-separator::after { content: ""; height: 1px; flex: 1; background: var(--line); }
+.auth-provider-buttons { display: grid; gap: 10px; margin-top: 4px; }
+.oauth-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; transition: background .15s; }
+.oauth-btn:hover { background: var(--hover); }
+.oauth-btn svg { flex-shrink: 0; }
 .auth-foot { text-align: center; color: var(--muted); margin: 20px 0 0; font-size: 13px; }
 .back-button { position: absolute; top: 30px; right: 34px; }
 .terms { color: #8a9993; font-size: 11px; text-align: center; margin-top: 18px; }
