@@ -1086,6 +1086,38 @@ export class AccountService {
     return result;
   }
 
+  async exchangeNativeOauth({ token, remember = false }) {
+    const now = this.now();
+    const tokenHash = hashToken(token);
+    return this.store.mutate(database => {
+      const pending = (database.oauthPending || []).find(p => p.tokenHash === tokenHash);
+      if (!pending) throw new AccountError(404, "Auth session not found.", "AUTH_NOT_FOUND");
+      if (pending.expiresAt < now) throw new AccountError(410, "Auth session expired.", "AUTH_EXPIRED");
+
+      const existingProvider = (database.identityProviders || []).find(
+        p => p.provider === pending.provider && p.providerUserId === pending.providerUserId
+      );
+      if (existingProvider) {
+        const user = database.users.find(u => u.id === existingProvider.userId);
+        if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
+        const session = createSessionRecord(user.id, Boolean(remember), now);
+        database.sessions.push(session.record);
+        database.oauthPending = (database.oauthPending || []).filter(p => p.tokenHash !== tokenHash);
+        return { user: publicUser(user), session };
+      }
+
+      if (pending.email) {
+        const userByEmail = database.users.find(u => u.email === pending.email);
+        if (userByEmail) {
+          database.oauthPending = (database.oauthPending || []).filter(p => p.tokenHash !== tokenHash);
+          return { needsAccountLinking: true, email: pending.email };
+        }
+      }
+
+      return { needsOnboarding: true, onboardingToken: token };
+    });
+  }
+
   async changePassword({ userId, rawToken, code, password }) {
     validatePassword(password);
     const verified = await this.verifyPasswordChange({ userId, code });

@@ -513,6 +513,7 @@ export async function createBoardCallServer(options = {}) {
         const clientId = process.env.GOOGLE_CLIENT_ID;
         if (!clientId) return sendText(res, 503, "Google authentication is not configured.");
         const appOrigin = (process.env.APP_URL || "").replace(/\/+$/, "") || `https://${req.headers.host || "boardcalls.com"}`;
+        const platform = url.searchParams.get("platform") || "web";
         const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
         const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
         authUrl.searchParams.set("client_id", clientId);
@@ -521,6 +522,7 @@ export async function createBoardCallServer(options = {}) {
         authUrl.searchParams.set("scope", "openid email profile");
         authUrl.searchParams.set("access_type", "offline");
         authUrl.searchParams.set("prompt", "select_account");
+        if (platform !== "web") authUrl.searchParams.set("state", `platform=${encodeURIComponent(platform)}`);
         res.writeHead(302, { Location: authUrl.toString() });
         return res.end();
       }
@@ -567,7 +569,22 @@ export async function createBoardCallServer(options = {}) {
           return sendText(res, 400, "Google authentication failed. Please try again.");
         }
 
+        const oauthState = url.searchParams.get("state") || "";
+        const isNative = oauthState.includes("platform=android");
         const existingUser = await accounts.findUserByProvider("google", identity.sub);
+        if (existingUser && !isNative) {
+          const session = await accounts.createSession(existingUser.id, false);
+          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(session.token, { maxAge: session.maxAge, secure: secureCookie }) });
+          return res.end();
+        }
+
+        const pending = await accounts.storePendingOauth({ provider: "google", providerUserId: identity.sub, email: identity.email });
+        if (isNative) {
+          const encodedToken = encodeURIComponent(pending.token);
+          res.writeHead(302, { Location: `boardcalls://auth/callback?token=${encodedToken}` });
+          return res.end();
+        }
+
         if (existingUser) {
           const session = await accounts.createSession(existingUser.id, false);
           res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(session.token, { maxAge: session.maxAge, secure: secureCookie }) });
@@ -577,17 +594,27 @@ export async function createBoardCallServer(options = {}) {
         if (identity.email) {
           const emailUser = await accounts.findUserByEmail(identity.email);
           if (emailUser) {
-        const pending = await accounts.storePendingOauth({ provider: "google", providerUserId: identity.sub, email: identity.email });
+            const emailParam = identity.email ? `&email=${encodeURIComponent(identity.email)}` : "";
+            res.writeHead(302, { Location: `${appOrigin}/oauth/link?token=${pending.token}${emailParam}` });
+            return res.end();
+          }
+        }
+
         const emailParam = identity.email ? `&email=${encodeURIComponent(identity.email)}` : "";
-        res.writeHead(302, { Location: `${appOrigin}/oauth/link?token=${pending.token}${emailParam}` });
+        res.writeHead(302, { Location: `${appOrigin}/oauth/onboard?token=${pending.token}${emailParam}` });
         return res.end();
       }
-    }
 
-    const pending = await accounts.storePendingOauth({ provider: "google", providerUserId: identity.sub, email: identity.email });
-    const emailParam = identity.email ? `&email=${encodeURIComponent(identity.email)}` : "";
-    res.writeHead(302, { Location: `${appOrigin}/oauth/onboard?token=${pending.token}${emailParam}` });
-        return res.end();
+      if (req.method === "POST" && url.pathname === "/api/auth/native/exchange") {
+        requireAccountStorage("google-auth");
+        const { token, remember } = await readJSON(req);
+        if (!token) throw new AccountError(400, "Missing token.", "INVALID_REQUEST");
+        const result = await accounts.exchangeNativeOauth({ token, remember: Boolean(remember) });
+        if (result.user) {
+          const nativeSession = nativeAppOrigins.has(requestOrigin);
+          return sendJSON(res, 200, { user: await moderation.sessionState(result.user), sessionToken: result.session.token, ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+        }
+        return sendJSON(res, 200, result);
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/oauth/complete") {

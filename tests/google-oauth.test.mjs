@@ -504,3 +504,51 @@ test("checkUsername returns availability", async t => {
   const empty = await app.accounts.checkUsername("");
   assert.equal(empty.available, false);
 });
+
+test("exchangeNativeOauth returns needsOnboarding for new Google user", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "exchange-new", email: "exchange-new@example.com" });
+  const result = await app.accounts.exchangeNativeOauth({ token: pending.token });
+  assert.ok(result.needsOnboarding);
+  assert.ok(result.onboardingToken);
+});
+
+test("exchangeNativeOauth returns user+session for existing Google user", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "exchange-existing", email: "exchange-existing@example.com" });
+  await app.accounts.completeOauthSignup({ token: pending.token, username: "exchangeuser", gender: "male" });
+
+  const pending2 = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "exchange-existing", email: "exchange-existing@example.com" });
+  const result = await app.accounts.exchangeNativeOauth({ token: pending2.token });
+  assert.ok(result.user);
+  assert.ok(result.session);
+  assert.equal(result.user.email, "exchange-existing@example.com");
+});
+
+test("exchangeNativeOauth returns needsAccountLinking for email match", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  await app.accounts.signup({ email: "exchange-link@example.com", password: "test-pass-1234", gender: "female" });
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "exchange-link-id", email: "exchange-link@example.com" });
+  const result = await app.accounts.exchangeNativeOauth({ token: pending.token });
+  assert.ok(result.needsAccountLinking);
+  assert.equal(result.email, "exchange-link@example.com");
+});
+
+test("exchangeNativeOauth rejects expired token", async t => {
+  const app = await createTestService();
+  t.after(() => app.close());
+
+  const pending = await app.accounts.storePendingOauth({ provider: "google", providerUserId: "exchange-expired", email: "exchange-expired@example.com" });
+  app.advance(20 * 60 * 1000);
+
+  await assert.rejects(
+    () => app.accounts.exchangeNativeOauth({ token: pending.token }),
+    err => err.code === "AUTH_EXPIRED"
+  );
+});

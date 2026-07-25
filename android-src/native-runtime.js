@@ -40,10 +40,21 @@ function boardCallPath(input) {
 }
 
 function publishDeepLink(url) {
-  const path = boardCallPath(url);
-  if (!path) return;
-  window.__BOARDCALL_PENDING_NATIVE_PATH__ = path;
-  window.dispatchEvent(new CustomEvent("boardcall:native-deep-link", { detail: { path } }));
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "boardcalls:" && parsed.hostname === "auth" && parsed.pathname === "/callback") {
+      const token = parsed.searchParams.get("token");
+      if (token) {
+        window.__BOARDCALL_NATIVE_OAUTH_TOKEN__ = token;
+        window.dispatchEvent(new CustomEvent("boardcall:native-oauth-callback", { detail: { token } }));
+        return;
+      }
+    }
+    const path = boardCallPath(url);
+    if (!path) return;
+    window.__BOARDCALL_PENDING_NATIVE_PATH__ = path;
+    window.dispatchEvent(new CustomEvent("boardcall:native-deep-link", { detail: { path } }));
+  } catch {}
 }
 
 function publishNetwork(status) {
@@ -57,6 +68,17 @@ function syncSystemBars(resolvedTheme) {
   void StatusBar.setStyle({ style: dark ? Style.Light : Style.Dark }).catch(() => {});
   void StatusBar.setBackgroundColor({ color: resolved === "midnight" ? "#030806" : dark ? "#081b16" : "#f7faf8" }).catch(() => {});
 }
+
+// Open OAuth start URLs in the system browser instead of the embedded WebView.
+document.addEventListener("click", (event) => {
+  const oauthLink = event.target.closest('a[href*="/api/auth/oauth/google/start"]');
+  if (!oauthLink) return;
+  event.preventDefault();
+  const href = oauthLink.getAttribute("href") || oauthLink.href;
+  const base = new URL(href, window.location.origin);
+  if (!base.searchParams.has("platform")) base.searchParams.set("platform", "android");
+  window.open(base.toString(), "_system");
+}, true);
 
 syncSystemBars(document.documentElement.dataset.themeVariant);
 window.addEventListener("boardcall:theme", event => syncSystemBars(event.detail?.resolved));

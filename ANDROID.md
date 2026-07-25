@@ -21,6 +21,35 @@ Existing Neon PostgreSQL, matchmaking, ratings, friends, games and notifications
 
 Authentication continues to use the server's secure `HttpOnly` session cookie in Android WebView's cookie store. Passwords, database credentials, email keys, TURN shared secrets, and session tokens are not stored in JavaScript or bundled configuration.
 
+## Google OAuth and deep links
+
+Google OAuth uses the system browser instead of the embedded WebView because Google blocks embedded WebView authentication. The flow:
+
+1. The `oauthButtonsHTML()` helper in `app.js` creates an absolute `<a href="https://boardcalls.com/api/auth/oauth/google/start?platform=android">` link for native builds.
+2. `native-runtime.js` intercepts clicks on OAuth links and opens them with `window.open(url, "_system")` in the system browser.
+3. The server's OAuth start route encodes the platform in the OAuth `state` parameter.
+4. After Google authentication, the callback route detects `state=platform%3Dandroid` and redirects to a custom deep link: `boardcalls://auth/callback?token=PENDING_TOKEN`.
+5. The Android manifest includes an intent filter for the `boardcalls://` scheme with host `auth` and path prefix `/callback`.
+6. When the system browser navigates to `boardcalls://auth/callback`, Android opens the BoardCalls app. The `native-runtime.js` `publishDeepLink` function detects the OAuth callback, fires a `boardcall:native-oauth-callback` event with the token.
+7. `app.js` listens for this event, calls `POST /api/auth/native/exchange` with the token, and receives either a session (existing user), a `needsOnboarding` flag (new user), or a `needsAccountLinking` flag (email match).
+
+The pending OAuth token is a server-side hashed value that expires after 15 minutes. The exchange endpoint (`/api/auth/native/exchange`) validates the token, finds or creates the appropriate state, and returns the result. No Google tokens, session tokens, or secrets are ever placed in the deep link URL.
+
+### Custom scheme configuration
+
+The custom URL scheme `boardcalls://auth/callback` is registered in `android/app/src/main/AndroidManifest.xml`:
+
+```xml
+<intent-filter>
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="boardcalls" android:host="auth" android:pathPrefix="/callback" />
+</intent-filter>
+```
+
+No additional Google Cloud Console configuration is needed — the redirect URI registered with Google remains `https://boardcalls.com/api/auth/oauth/google/callback`. Only the final redirect from the server to the app uses the custom scheme.
+
 ## Project identity
 
 - App name: `BoardCalls`
