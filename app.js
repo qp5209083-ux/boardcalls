@@ -128,6 +128,7 @@ const state = {
   passwordChangeCooldownUntil: 0,
   privacyContactEmail: "privacy@boardcalls.com",
   countries: [],
+  googleClientId: null,
   onlinePlayers: null,
   friends: [],
   friendsOnline: 0,
@@ -809,6 +810,7 @@ function welcomeView() {
         <button class="btn btn-primary wide" data-view="signup">${t("auth.createAccount")} ${icon("arrow",18)}</button>
         <button class="btn btn-light wide" data-view="login">${t("auth.login")}</button>
       </div>
+      ${oauthButtonsHTML()}
       <div class="auth-separator">${t("welcome.presence", "Live BoardCalls presence")}</div>
       <div class="live-player-count" aria-live="polite"><span class="status ${Number(state.onlinePlayers) > 0 ? "online" : ""}"></span><strong>${onlineLabel}</strong><small>${t("welcome.presenceDetail", "Signed-in players currently connected")}</small></div>
       <p class="terms">${t("welcome.termsPrefix", "By continuing, you agree to BoardCalls’")} <a href="/terms-of-play" data-route="termsOfPlay">${t("legal.terms", "Terms of Play")}</a> · <a href="/privacy-policy" data-route="privacyPolicy">${t("legal.privacy", "Privacy Policy")}</a>.</p>
@@ -816,17 +818,31 @@ function welcomeView() {
   </section></main>`;
 }
 
+function oauthButtonsHTML() {
+  const googleEnabled = Boolean(state.googleClientId);
+  const googleBtn = googleEnabled
+    ? `<a class="btn btn-wide oauth-btn google-btn" href="/api/auth/oauth/google/start">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
+        ${t("auth.continueWithGoogle", "Continue with Google")}
+      </a>`
+    : "";
+  const buttons = googleBtn;
+  if (!buttons) return "";
+  return `<div class="auth-separator">${t("auth.or", "or")}</div><div class="auth-provider-buttons">${buttons}</div>`;
+}
+
 function signupView() {
   return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} ${t("common.back", "Back")}</button>
     <form class="auth-card stack" id="signup-form">
       ${authFeedback()}
-      <div><div class="eyebrow">${t("signup.eyebrow", "Start playing")}</div><h2>${t("signup.title", "Create your account")}</h2><p class="lead">${t("signup.body", "Just your email—no social login, no distractions.")}</p></div>
+      <div><div class="eyebrow">${t("signup.eyebrow", "Start playing")}</div><h2>${t("signup.title", "Create your account")}</h2>      <p class="lead">${t("signup.body", "Create your account with email or a social provider.")}</p></div>
       <div class="field"><label for="signup-email">${t("auth.email")}</label><div class="input-wrap"><span class="field-icon">${icon("mail",18)}</span><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required></div></div>
       <div class="field"><label for="signup-password">${t("auth.password")}</label>${passwordInput({ id: "signup-password", autocomplete: "new-password", placeholder: t("signup.passwordHint", "At least 8 characters"), minlength: 8 })}<span class="field-hint">${t("signup.passwordHint", "Use 8+ characters with a number for a stronger password.")}</span></div>
       <fieldset class="gender-choice"><legend>${t("auth.gender")}</legend><label><input type="radio" name="gender" value="male" required><span>${t("auth.male")}</span></label><label><input type="radio" name="gender" value="female" required><span>${t("auth.female")}</span></label></fieldset>
       <label class="check-row"><input name="terms" type="checkbox" aria-describedby="signup-agreement"><span id="signup-agreement" class="agreement-copy"><span>${t("signup.agree", "I agree to the Terms of Play and Privacy Policy")}</span> (<a href="/terms-of-play" data-route="termsOfPlay">${t("legal.terms", "Terms of Play")}</a> · <a href="/privacy-policy" data-route="privacyPolicy">${t("legal.privacy", "Privacy Policy")}</a>)</span></label>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? t("signup.creating", "Creating account…") : `${t("auth.createAccount")} ${icon("arrow",18)}`}</button>
+      <div class="oauth-buttons">${oauthButtonsHTML()}</div>
       <p class="auth-foot">${t("signup.already", "Already a member?")} <button class="link-button" type="button" data-view="login">${t("auth.login")}</button></p>
     </form>
   </section></main>`;
@@ -931,6 +947,7 @@ function loginView() {
       <div class="field"><div class="row between"><label for="login-password">${t("auth.password")}</label><button class="link-button" type="button" data-action="forgot">${t("login.forgot", "Forgot password?")}</button></div>${passwordInput({ id: "login-password", autocomplete: "current-password", placeholder: t("auth.password", "Password") })}</div>
       <label class="check-row"><input name="remember" type="checkbox"> ${t("login.remember", "Remember me on this device")}</label>
       <button class="btn btn-primary wide" type="submit" ${state.authBusy ? "disabled" : ""}>${state.authBusy ? t("login.logging", "Logging in…") : `${t("auth.login")} ${icon("arrow",18)}`}</button>
+      <div class="oauth-buttons">${oauthButtonsHTML()}</div>
       <p class="auth-foot">${t("login.new", "New to BoardCalls?")} <button class="link-button" type="button" data-view="signup">${t("auth.createAccount")}</button></p>
     </form>
   </section></main>`;
@@ -5211,6 +5228,7 @@ async function initializeApp() {
     state.privacyContactEmail = result.config.privacyContactEmail;
   }
   state.countries = Array.isArray(result.config?.countries) ? result.config.countries : [];
+  if (result.config?.googleClientId) state.googleClientId = result.config.googleClientId;
   if (result.authenticated && result.user) {
     applyUser(result.user);
     state.view = state.user.accountStatus === "active" ? (result.user.username ? (initialAppView || "home") : "username") : "suspended";

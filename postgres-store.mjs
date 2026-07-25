@@ -16,7 +16,8 @@ const MIGRATIONS = [
   { version: 5, name: "player-country-and-starting-rating", file: "005_player_country_and_starting_rating.sql" },
   { version: 6, name: "gender-and-player-preferences", file: "006_gender_and_player_preferences.sql" },
   { version: 7, name: "board-theme-preference", file: "007_board_theme_preference.sql" },
-  { version: 8, name: "lowercase-username-enforcement", file: "008_lowercase_username_enforcement.sql" }
+  { version: 8, name: "lowercase-username-enforcement", file: "008_lowercase_username_enforcement.sql" },
+  { version: 9, name: "oauth-identity-providers", file: "009_oauth_identity_providers.sql" }
 ];
 const DATA_LOCK_ID = 2_024_070_190;
 
@@ -53,7 +54,7 @@ const TABLES = [
     collection: "users", table: "boardcall_users", keyColumn: "id", key: record => record.id,
     columns: record => [
       column("id", record.id), column("email", String(record.email || "").trim().toLowerCase()),
-      column("password_hash", record.passwordHash),       column("username", String(record.username || "").trim().toLowerCase() || null),
+      column("password_hash", record.passwordHash ?? null),       column("username", String(record.username || "").trim().toLowerCase() || null),
       column("avatar", record.avatar || null), column("country_code", normalizeCountryCode(record.countryCode)),
       column("gender", ["male", "female"].includes(record.gender) ? record.gender : null),
       column("rating", storedRating(record.rating)),
@@ -68,6 +69,19 @@ const TABLES = [
       avatar: row.avatar, countryCode: normalizeCountryCode(row.country_code), gender: ["male", "female"].includes(row.gender) ? row.gender : null, rating: storedRating(row.rating), wins: Number(row.wins), losses: Number(row.losses),
       role: row.role || "user", accountStatus: row.account_status || "active",
       preferences: json(row.preferences, {}), createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at)
+    })
+  },
+  {
+    collection: "identityProviders", table: "boardcall_identity_providers", keyColumn: "id", key: record => record.id,
+    columns: record => [
+      column("id", record.id), column("user_id", record.userId),
+      column("provider", record.provider), column("provider_user_id", record.providerUserId),
+      column("email", record.email || null),
+      column("created_at", date(record.createdAt)), column("updated_at", date(record.updatedAt || record.createdAt))
+    ],
+    decode: row => ({
+      id: row.id, userId: row.user_id, provider: row.provider, providerUserId: row.provider_user_id,
+      email: row.email, createdAt: timestamp(row.created_at), updatedAt: timestamp(row.updated_at)
     })
   },
   {
@@ -317,8 +331,8 @@ const TABLES = [
 ];
 
 const tableByCollection = new Map(TABLES.map(definition => [definition.collection, definition]));
-const deleteOrder = ["moderationActions", "bans", "reports", "messageReads", "directMessages", "conversations", "sessions", "resets", "passwordChanges", "notifications", "challenges", "friendRequests", "blocks", "friendships", "practiceGames", "games", "pending", "users"];
-const upsertOrder = ["users", "pending", "sessions", "resets", "passwordChanges", "friendships", "friendRequests", "blocks", "notifications", "challenges", "conversations", "directMessages", "messageReads", "games", "practiceGames", "reports", "bans", "moderationActions"];
+const deleteOrder = ["moderationActions", "bans", "reports", "messageReads", "directMessages", "conversations", "sessions", "resets", "passwordChanges", "notifications", "challenges", "friendRequests", "blocks", "friendships", "identityProviders", "practiceGames", "games", "pending", "users"];
+const upsertOrder = ["users", "pending", "sessions", "resets", "passwordChanges", "identityProviders", "friendships", "friendRequests", "blocks", "notifications", "challenges", "conversations", "directMessages", "messageReads", "games", "practiceGames", "reports", "bans", "moderationActions"];
 
 function recordMap(definition, records = []) {
   return new Map(records.map(record => [String(definition.key(record)), record]));
