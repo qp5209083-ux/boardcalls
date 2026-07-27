@@ -220,7 +220,10 @@ const dragRuntime = {
   sourcePiece: null,
   ghost: null,
   moved: false,
-  suppressClickUntil: 0
+  suppressClickUntil: 0,
+  frame: 0,
+  pendingX: 0,
+  pendingY: 0
 };
 
 const boardAnnotation = new ChessAnnotationController();
@@ -1201,24 +1204,39 @@ function boardHTML(board, {
   const colOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
   const currentCheck = !review && gameContext && isInCheck(board, gameContext.turn) ? gameContext.turn : null;
   const markedMove = highlightMove || (!review ? gameContext?.lastMove : null);
+  const showLegal = !review && (state.setup.type !== "practice" || state.practice.setup.showLegal);
+  const legalSquares = new Set();
+  if (showLegal) for (const move of legalMoves || []) legalSquares.add(move.to.row * 8 + move.to.col);
+  const premoveFromIndexes = new Map();
+  const premoveToIndexes = new Map();
+  if (!review) {
+    state.premoves.forEach((move, index) => {
+      const fromKey = move.from.row * 8 + move.from.col;
+      const toKey = move.to.row * 8 + move.to.col;
+      if (!premoveFromIndexes.has(fromKey)) premoveFromIndexes.set(fromKey, index);
+      if (!premoveToIndexes.has(toKey)) premoveToIndexes.set(toKey, index);
+    });
+  }
+  const premoveDot = state.game?.turn !== state.playerColor;
   let html = "";
   rowOrder.forEach((row, displayRow) => colOrder.forEach((col, displayCol) => {
+    const squareKey = row * 8 + col;
     const piece = board[row][col];
     const isDark = (row + col) % 2 === 1;
     const selected = !review && selection?.row === row && selection?.col === col;
-    const legal = !review && legalMoves.find(move => move.to.row === row && move.to.col === col)
-      && (state.setup.type !== "practice" || state.practice.setup.showLegal);
+    const legal = legalSquares.has(squareKey);
     const last = markedMove && ((markedMove.from.row === row && markedMove.from.col === col) || (markedMove.to.row === row && markedMove.to.col === col));
-    const premoveFromIndex = !review ? state.premoves.findIndex(move => move.from.row === row && move.from.col === col) : -1;
-    const premoveToIndex = !review ? state.premoves.findIndex(move => move.to.row === row && move.to.col === col) : -1;
-    const premoveFrom = premoveFromIndex >= 0;
+    const premoveToIndex = premoveToIndexes.has(squareKey) ? premoveToIndexes.get(squareKey) : -1;
+    const premoveFrom = premoveFromIndexes.has(squareKey);
     const premoveTo = premoveToIndex >= 0;
     const inCheck = currentCheck && piece?.type === "k" && piece.color === currentCheck;
     const rankCoord = displayCol === 0 ? `<span class="coord rank">${8 - row}</span>` : "";
     const fileCoord = displayRow === 7 ? `<span class="coord file">${files[col]}</span>` : "";
     const marker = reviewMarker?.to?.row === row && reviewMarker?.to?.col === col ? qualityMarkerHTML(reviewMarker.label, true) : "";
-    html += `<button type="button" class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""} ${premoveFrom ? "premove-from" : ""} ${premoveTo ? "premove-to" : ""}" data-board-square="${row},${col}" ${interactive ? `${interactionAttr}="${row},${col}"` : 'tabindex="-1" aria-disabled="true"'} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
-      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""} ${state.game?.turn !== state.playerColor ? "premove-dot" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"} ${last && markedMove?.to.row === row && markedMove?.to.col === col ? "just-moved" : ""}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}${premoveTo ? `<span class="premove-number">${premoveToIndex + 1}</span>` : ""}${marker}
+    const justMoved = Boolean(last && markedMove?.to.row === row && markedMove?.to.col === col);
+    const cellKey = `${piece ? `${piece.color}${piece.type}` : "-"}|${legal ? 1 : 0}|${premoveDot ? 1 : 0}|${justMoved ? 1 : 0}|${premoveTo ? premoveToIndex + 1 : 0}|${marker ? reviewMarker.label : ""}`;
+    html += `<button type="button" data-cell="${cellKey}" class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""} ${premoveFrom ? "premove-from" : ""} ${premoveTo ? "premove-to" : ""}" data-board-square="${row},${col}" ${interactive ? `${interactionAttr}="${row},${col}"` : 'tabindex="-1" aria-disabled="true"'} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
+      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""} ${premoveDot ? "premove-dot" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"} ${justMoved ? "just-moved" : ""}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}${premoveTo ? `<span class="premove-number">${premoveToIndex + 1}</span>` : ""}${marker}
     </button>`;
   }));
   return `<div class="chess-board">${html}${boardDrawingOverlayHTML(state.boardDrawings, orientation)}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
@@ -1278,19 +1296,42 @@ function beginBoardDrawing(event) {
   renderBoardDrawingLayer({ from, to: from, color: BOARD_DRAWING_COLOR });
 }
 
+// Arrow previews are coalesced into one animation frame. Running
+// elementFromPoint plus a full overlay rebuild on every pointermove forced a
+// synchronous layout per event and made drawing feel sluggish.
+const drawingPreviewRuntime = { frame: 0, sample: null };
+
+function flushBoardDrawingPreview() {
+  drawingPreviewRuntime.frame = 0;
+  const sample = drawingPreviewRuntime.sample;
+  drawingPreviewRuntime.sample = null;
+  if (!sample || !boardAnnotation.hasActiveGesture()) return;
+  const square = drawingSquareAtPoint(sample.clientX, sample.clientY);
+  const preview = boardAnnotation.pointerMove(sample, square);
+  if (preview) renderBoardDrawingLayer(preview);
+}
+
 function moveBoardDrawing(event) {
   if (!boardAnnotation.hasActiveGesture()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  const square = drawingSquareAtPoint(event.clientX, event.clientY);
-  const preview = boardAnnotation.pointerMove(event, square);
-  if (preview) renderBoardDrawingLayer(preview);
+  drawingPreviewRuntime.sample = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY };
+  if (!drawingPreviewRuntime.frame) {
+    drawingPreviewRuntime.frame = requestAnimationFrame(flushBoardDrawingPreview);
+  }
+}
+
+function cancelBoardDrawingPreviewFrame() {
+  if (drawingPreviewRuntime.frame) cancelAnimationFrame(drawingPreviewRuntime.frame);
+  drawingPreviewRuntime.frame = 0;
+  drawingPreviewRuntime.sample = null;
 }
 
 function finishBoardDrawing(event) {
   if (!boardAnnotation.hasActiveGesture()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
+  cancelBoardDrawingPreviewFrame();
   const square = drawingSquareAtPoint(event.clientX, event.clientY);
   const result = boardAnnotation.pointerUp(event, square);
   if (result !== null) state.boardDrawings = result;
@@ -1301,6 +1342,7 @@ function cancelBoardDrawing(event) {
   if (!boardAnnotation.hasActiveGesture()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
+  cancelBoardDrawingPreviewFrame();
   boardAnnotation.pointerCancel();
   renderBoardDrawingLayer();
 }
@@ -1451,6 +1493,44 @@ function elementFromHTML(markup, selector) {
   return selector ? template.content.querySelector(selector) : template.content.firstElementChild;
 }
 
+function syncElementAttributes(current, next) {
+  const nextAttributes = next.attributes;
+  for (let i = 0; i < nextAttributes.length; i++) {
+    const { name, value } = nextAttributes[i];
+    if (current.getAttribute(name) !== value) current.setAttribute(name, value);
+  }
+  const currentAttributes = current.attributes;
+  for (let i = currentAttributes.length - 1; i >= 0; i--) {
+    const name = currentAttributes[i].name;
+    if (!next.hasAttribute(name)) current.removeAttribute(name);
+  }
+}
+
+// Patches the live board in place so unchanged squares keep their DOM nodes.
+// Recreating all 64 squares on every update restarted piece animations and
+// forced a full layout, which is what made moves look delayed and stuttery.
+function patchBoardInPlace(current, next) {
+  if (!current || !next) return false;
+  if (current.tagName !== next.tagName) return false;
+  if (current.childElementCount !== next.childElementCount) return false;
+  const currentChildren = current.children;
+  const nextChildren = next.children;
+  for (let i = 0; i < nextChildren.length; i++) {
+    const liveChild = currentChildren[i];
+    const nextChild = nextChildren[i];
+    if (liveChild.tagName !== nextChild.tagName) return false;
+    const liveCell = liveChild.getAttribute("data-cell");
+    const nextCell = nextChild.getAttribute("data-cell");
+    const contentChanged = liveCell === null || nextCell === null
+      ? liveChild.innerHTML !== nextChild.innerHTML
+      : liveCell !== nextCell;
+    syncElementAttributes(liveChild, nextChild);
+    if (contentChanged) liveChild.innerHTML = nextChild.innerHTML;
+  }
+  syncElementAttributes(current, next);
+  return true;
+}
+
 function renderGameLiveUpdate() {
   if (state.view !== "game" || !state.game || !document.querySelector(".game-layout")) {
     render();
@@ -1459,7 +1539,9 @@ function renderGameLiveUpdate() {
   const currentBoard = document.querySelector(".chess-board");
   const boardMarkup = boardHTML(state.game.board);
   const replacementBoard = elementFromHTML(boardMarkup, ".chess-board");
-  if (currentBoard && replacementBoard) currentBoard.replaceWith(replacementBoard);
+  if (currentBoard && replacementBoard && !patchBoardInPlace(currentBoard, replacementBoard)) {
+    currentBoard.replaceWith(replacementBoard);
+  }
   document.querySelector(".promotion-backdrop")?.remove();
   const promotion = elementFromHTML(boardMarkup, ".promotion-backdrop");
   if (promotion) document.querySelector(".board-wrap")?.append(promotion);
@@ -3835,7 +3917,20 @@ function handleSquare(row, col) {
   renderGameLiveUpdate();
 }
 
+function positionDragGhost() {
+  dragRuntime.frame = 0;
+  if (!dragRuntime.ghost) return;
+  dragRuntime.ghost.style.transform = `translate3d(${dragRuntime.pendingX}px, ${dragRuntime.pendingY}px, 0) translate(-50%, -50%) scale(1.08)`;
+}
+
+function scheduleDragGhostFrame() {
+  if (dragRuntime.frame) return;
+  dragRuntime.frame = requestAnimationFrame(positionDragGhost);
+}
+
 function clearPieceDrag() {
+  if (dragRuntime.frame) cancelAnimationFrame(dragRuntime.frame);
+  dragRuntime.frame = 0;
   dragRuntime.ghost?.remove();
   if (dragRuntime.sourcePiece) dragRuntime.sourcePiece.style.opacity = "";
   dragRuntime.pointerId = null;
@@ -3869,11 +3964,15 @@ function movePieceDrag(event) {
     dragRuntime.moved = true;
     dragRuntime.ghost = dragRuntime.sourcePiece.cloneNode(true);
     dragRuntime.ghost.classList.add("drag-ghost");
+    dragRuntime.pendingX = event.clientX;
+    dragRuntime.pendingY = event.clientY;
+    positionDragGhost();
     document.body.append(dragRuntime.ghost);
     dragRuntime.sourcePiece.style.opacity = ".22";
   }
-  dragRuntime.ghost.style.left = `${event.clientX}px`;
-  dragRuntime.ghost.style.top = `${event.clientY}px`;
+  dragRuntime.pendingX = event.clientX;
+  dragRuntime.pendingY = event.clientY;
+  scheduleDragGhostFrame();
 }
 
 function finishPieceDrag(event) {

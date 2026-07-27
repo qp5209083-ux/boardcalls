@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,6 +90,28 @@ function parseCookies(header = "") {
     const encoded = index >= 0 ? value.slice(index + 1) : "";
     try { return [key, decodeURIComponent(encoded)]; } catch { return [key, ""]; }
   }));
+}
+
+const OAUTH_STATE_COOKIE = "bc_oauth_state";
+const OAUTH_STATE_MAX_AGE = 600;
+
+function oauthStateCookie(value, { secure = false, maxAge = OAUTH_STATE_MAX_AGE } = {}) {
+  const parts = [
+    `${OAUTH_STATE_COOKIE}=${encodeURIComponent(value)}`,
+    "Path=/api/auth/oauth",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${Math.max(0, Math.trunc(maxAge))}`
+  ];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+function oauthStateMatches(expected, received) {
+  const left = String(expected || "");
+  const right = String(received || "");
+  if (!left || left.length !== right.length) return false;
+  return timingSafeEqual(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
 }
 
 function apiError(res, error) {
@@ -422,6 +444,7 @@ export async function createBoardCallServer(options = {}) {
       const publicProfileRoute = /^\/api\/public-profiles\/([^/]+)$/.exec(url.pathname);
       if (req.method === "GET" && publicProfileRoute) {
         const viewer = await accounts.session(rawToken);
+        if (!viewer) await takeRateLimit("social:public-profile", 60, 15 * 60 * 1000);
         return sendJSON(res, 200, { profile: await social.publicProfile(viewer?.id || null, decodeURIComponent(publicProfileRoute[1])) });
       }
 
@@ -481,14 +504,12 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/auth/oauth/providers") {
-        const user = await authenticated(req);
-        if (!user) return sendJSON(res, 401, { error: "Authentication required.", code: "UNAUTHORIZED" });
+        const user = await authenticated();
         return sendJSON(res, 200, { providers: await accounts.getLinkedProviders(user.id) });
       }
 
       if (req.method === "POST" && url.pathname === "/api/auth/oauth/unlink") {
-        const user = await authenticated(req);
-        if (!user) return sendJSON(res, 401, { error: "Authentication required.", code: "UNAUTHORIZED" });
+        const user = await authenticated();
         const { provider } = await readJSON(req);
         if (!["google"].includes(provider)) throw new AccountError(400, "Invalid provider.", "INVALID_PROVIDER");
         return sendJSON(res, 200, await accounts.unlinkProvider(user.id, provider));
@@ -506,15 +527,29 @@ export async function createBoardCallServer(options = {}) {
         authUrl.searchParams.set("scope", "openid email profile");
         authUrl.searchParams.set("access_type", "offline");
         authUrl.searchParams.set("prompt", "select_account");
-        res.writeHead(302, { Location: authUrl.toString() });
+        const oauthState = randomBytes(32).toString("base64url");
+        authUrl.searchParams.set("state", oauthState);
+        res.writeHead(302, {
+          Location: authUrl.toString(),
+          "Set-Cookie": oauthStateCookie(oauthState, { secure: secureCookie })
+        });
         return res.end();
       }
 
       if (req.method === "GET" && url.pathname === "/api/auth/oauth/google/callback") {
         requireAccountStorage("google-auth");
+        const clearOAuthState = oauthStateCookie("", { secure: secureCookie, maxAge: 0 });
+        const expectedState = cookies[OAUTH_STATE_COOKIE] || "";
+        const receivedState = url.searchParams.get("state") || "";
+        if (!oauthStateMatches(expectedState, receivedState)) {
+          logAuthEvent({ event: "google-oauth.state-mismatch", code: "OAUTH_STATE_INVALID" });
+          res.setHeader("Set-Cookie", clearOAuthState);
+          return sendText(res, 400, "Google authentication failed. Please start sign in again.");
+        }
+        res.setHeader("Set-Cookie", clearOAuthState);
         const code = url.searchParams.get("code");
         const error = url.searchParams.get("error");
-        if (error) return sendText(res, 400, `Google authentication failed: ${error}`);
+        if (error) return sendText(res, 400, "Google authentication failed. Please try again.");
         if (!code) return sendText(res, 400, "Missing authorization code.");
         const clientId = process.env.GOOGLE_CLIENT_ID;
         const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
@@ -554,7 +589,10 @@ export async function createBoardCallServer(options = {}) {
 
         try {
           const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email });
-          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+          res.writeHead(302, {
+            Location: appOrigin,
+            "Set-Cookie": [clearOAuthState, sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie })]
+          });
           return res.end();
         } catch (err) {
           if (err instanceof AccountError) {
@@ -893,9 +931,14 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/validate-move") {
-        const payload = await readJSON(req);
+        await takeRateLimit("chess:validate-move", 240, 60 * 1000);
+        const payload = await readJSON(req, 60_000);
+        const history = Array.isArray(payload.history) ? payload.history : [];
+        if (history.length > 600) {
+          return sendJSON(res, 413, { legal: false, reason: "Saved game history is too long", code: "HISTORY_TOO_LONG" });
+        }
         const game = createGame(Number(payload.minutes) || 5);
-        for (const savedMove of payload.history || []) {
+        for (const savedMove of history) {
           if (!playMove(game, savedMove)) return sendJSON(res, 409, { legal: false, reason: "Saved game history is invalid" });
         }
         const record = playMove(game, payload.move || {});

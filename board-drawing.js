@@ -205,6 +205,9 @@ export class ChessAnnotationController {
 
   pointerMove(event, square) {
     if (!this.active || event.pointerId !== this.active.pointerId) return null;
+    // Cap the sample buffer: detectTurn is O(n) over every sample, so a long
+    // drag would otherwise make each pointermove progressively more expensive.
+    if (this.active.samples.length >= 128) this.active.samples.splice(1, 1);
     this.active.samples.push({ x: event.clientX, y: event.clientY, square });
     const dx = event.clientX - this.active.startClientX;
     const dy = event.clientY - this.active.startClientY;

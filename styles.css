@@ -430,7 +430,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--green); box-shad
 :root[data-piece-animation="fast"] { --piece-hover-duration: .08s; --piece-move-duration: .11s; }
 :root[data-piece-animation="smooth"] { --piece-hover-duration: .14s; --piece-move-duration: .2s; }
 :root[data-piece-animation="off"] .piece.just-moved { animation: none; }
-.piece.drag-ghost { position: fixed; z-index: 300; width: min(11vw,70px); height: min(11vw,70px); display: grid; place-items: center; pointer-events: none; transform: translate(-50%,-50%) scale(1.08); filter: drop-shadow(0 10px 8px rgba(0,0,0,.24)); transition: none !important; animation: none !important; }
+.piece.drag-ghost { position: fixed; left: 0; top: 0; z-index: 300; width: min(11vw,70px); height: min(11vw,70px); display: grid; place-items: center; pointer-events: none; transform: translate(-50%,-50%) scale(1.08); will-change: transform; filter: drop-shadow(0 10px 8px rgba(0,0,0,.24)); transition: none !important; animation: none !important; }
 @keyframes piece-settle { from { transform: translateY(-1%) scale(.88); } to { transform: translateY(-1%) scale(1); } }
 .piece.white { color: #fbfdfc; text-shadow: 0 1px 0 #556a62, 1px 0 0 #556a62, -1px 0 0 #556a62, 0 -1px 0 #556a62, 0 3px 5px rgba(0,0,0,.22); }
 .piece.black { color: #10261f; text-shadow: 0 2px 2px rgba(255,255,255,.12); }
