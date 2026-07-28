@@ -22,6 +22,7 @@ import {
 } from "./board-drawing.js";
 import { detectPreferredLocale, directionForLocale, languageOptions, normalizeLocale, translate } from "./i18n.js";
 import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
+import { boardToFen, destroyChessgrounds, keyToSquare, squareToKey, syncChessground } from "./assets/chessground/boardcalls-adapter.js";
 
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
@@ -1197,31 +1198,43 @@ function boardHTML(board, {
   highlightMove = null,
   reviewMarker = null
 } = {}) {
-  const rowOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
-  const colOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
   const currentCheck = !review && gameContext && isInCheck(board, gameContext.turn) ? gameContext.turn : null;
   const markedMove = highlightMove || (!review ? gameContext?.lastMove : null);
-  let html = "";
-  rowOrder.forEach((row, displayRow) => colOrder.forEach((col, displayCol) => {
+  const mode = interactionAttr === "data-trial-square" ? "trial" : interactive && !review ? "live" : "static";
+  const overlays = [];
+  const backgroundSquares = [];
+  const keyboardSquares = [];
+  const rowOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
+  const colOrder = orientation === "w" ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
+  rowOrder.forEach(row => colOrder.forEach(col => {
     const piece = board[row][col];
-    const isDark = (row + col) % 2 === 1;
-    const selected = !review && selection?.row === row && selection?.col === col;
-    const legal = !review && legalMoves.find(move => move.to.row === row && move.to.col === col)
-      && (state.setup.type !== "practice" || state.practice.setup.showLegal);
-    const last = markedMove && ((markedMove.from.row === row && markedMove.from.col === col) || (markedMove.to.row === row && markedMove.to.col === col));
-    const premoveFromIndex = !review ? state.premoves.findIndex(move => move.from.row === row && move.from.col === col) : -1;
-    const premoveToIndex = !review ? state.premoves.findIndex(move => move.to.row === row && move.to.col === col) : -1;
-    const premoveFrom = premoveFromIndex >= 0;
-    const premoveTo = premoveToIndex >= 0;
-    const inCheck = currentCheck && piece?.type === "k" && piece.color === currentCheck;
-    const rankCoord = displayCol === 0 ? `<span class="coord rank">${8 - row}</span>` : "";
-    const fileCoord = displayRow === 7 ? `<span class="coord file">${files[col]}</span>` : "";
-    const marker = reviewMarker?.to?.row === row && reviewMarker?.to?.col === col ? qualityMarkerHTML(reviewMarker.label, true) : "";
-    html += `<button type="button" class="square ${isDark ? "dark" : ""} ${selected ? "selected" : ""} ${last ? "last" : ""} ${inCheck ? "in-check" : ""} ${premoveFrom ? "premove-from" : ""} ${premoveTo ? "premove-to" : ""}" data-board-square="${row},${col}" ${interactive ? `${interactionAttr}="${row},${col}"` : 'tabindex="-1" aria-disabled="true"'} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}">
-      ${rankCoord}${fileCoord}${legal ? `<span class="move-dot ${piece ? "capture" : ""} ${state.game?.turn !== state.playerColor ? "premove-dot" : ""}"></span>` : ""}${piece ? `<span class="piece ${piece.color === "w" ? "white" : "black"} ${last && markedMove?.to.row === row && markedMove?.to.col === col ? "just-moved" : ""}">${pieceSymbols[`${piece.color}${piece.type}`]}</span>` : ""}${premoveTo ? `<span class="premove-number">${premoveToIndex + 1}</span>` : ""}${marker}
-    </button>`;
+    backgroundSquares.push(`<span class="board-theme-square ${(row + col) % 2 ? "dark" : ""}"></span>`);
+    keyboardSquares.push(`<button type="button" class="board-keyboard-square" data-board-square="${row},${col}" ${interactive ? `${interactionAttr}="${row},${col}"` : 'tabindex="-1" aria-disabled="true"'} aria-label="${piece ? `${piece.color === "w" ? "White" : "Black"} ${piece.type} on ` : "Square "}${toAlgebraic(row,col)}"></button>`);
   }));
-  return `<div class="chess-board">${html}${boardDrawingOverlayHTML(state.boardDrawings, orientation)}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
+  for (let displayRow = 0; displayRow < 8; displayRow += 1) {
+    const logicalRow = orientation === "w" ? displayRow : 7 - displayRow;
+    const logicalCol = orientation === "w" ? 0 : 7;
+    overlays.push(`<span class="board-square-overlay board-coordinate-overlay ${(logicalRow + logicalCol) % 2 ? "dark" : ""}" style="--board-row:${displayRow};--board-col:0"><span class="coord rank">${8 - logicalRow}</span></span>`);
+  }
+  for (let displayCol = 0; displayCol < 8; displayCol += 1) {
+    const logicalCol = orientation === "w" ? displayCol : 7 - displayCol;
+    const logicalRow = orientation === "w" ? 7 : 0;
+    overlays.push(`<span class="board-square-overlay board-coordinate-overlay ${(logicalRow + logicalCol) % 2 ? "dark" : ""}" style="--board-row:7;--board-col:${displayCol}"><span class="coord file">${files[logicalCol]}</span></span>`);
+  }
+  if (!review) {
+    state.premoves.forEach((move, index) => {
+      const row = orientation === "w" ? move.to.row : 7 - move.to.row;
+      const col = orientation === "w" ? move.to.col : 7 - move.to.col;
+      overlays.push(`<span class="board-square-overlay premove-order" style="--board-row:${row};--board-col:${col}"><span class="premove-number">${index + 1}</span></span>`);
+    });
+  }
+  if (reviewMarker?.to) {
+    const row = orientation === "w" ? reviewMarker.to.row : 7 - reviewMarker.to.row;
+    const col = orientation === "w" ? reviewMarker.to.col : 7 - reviewMarker.to.col;
+    overlays.push(`<span class="board-square-overlay review-marker-overlay" style="--board-row:${row};--board-col:${col}">${qualityMarkerHTML(reviewMarker.label, true)}</span>`);
+  }
+  const lastMove = markedMove ? `${squareToKey(markedMove.from)},${squareToKey(markedMove.to)}` : "";
+  return `<div class="chess-board" data-board-mode="${mode}"><span class="board-theme-grid" aria-hidden="true">${backgroundSquares.join("")}</span><div class="boardcalls-chessground" data-fen="${boardToFen(board)}" data-orientation="${orientation}" data-turn="${gameContext?.turn || "w"}" data-check="${currentCheck || ""}" data-last-move="${lastMove}"></div><span class="board-keyboard-grid" role="grid" aria-label="Chessboard">${keyboardSquares.join("")}</span>${overlays.join("")}${boardDrawingOverlayHTML(state.boardDrawings, orientation)}</div>${state.view === "game" ? promotionSelectorHTML() : ""}`;
 }
 
 function drawingSquareFromElement(element) {
@@ -1233,7 +1246,19 @@ function drawingSquareFromElement(element) {
 }
 
 function drawingSquareAtPoint(x, y) {
-  return drawingSquareFromElement(document.elementFromPoint(x, y));
+  const fromElement = drawingSquareFromElement(document.elementFromPoint(x, y));
+  if (fromElement) return fromElement;
+  const board = document.elementFromPoint(x, y)?.closest?.(".chess-board")?.querySelector(".boardcalls-chessground");
+  if (!board) return null;
+  const bounds = board.getBoundingClientRect();
+  if (!bounds.width || !bounds.height || x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) return null;
+  let displayCol = Math.floor(((x - bounds.left) / bounds.width) * 8);
+  let displayRow = Math.floor(((y - bounds.top) / bounds.height) * 8);
+  if (state.boardOrientation === "b") {
+    displayCol = 7 - displayCol;
+    displayRow = 7 - displayRow;
+  }
+  return { row: displayRow, col: displayCol };
 }
 
 function desktopBoardDrawingAvailable(pointerType = "") {
@@ -1267,7 +1292,7 @@ function clearBoardDrawingsOnPrimaryPointer(event) {
 function beginBoardDrawing(event) {
   if (!["game", "review"].includes(state.view) || !state.game) return;
   if (!desktopBoardDrawingAvailable(event.pointerType)) return;
-  const from = drawingSquareFromElement(event.target);
+  const from = drawingSquareFromElement(event.target) || drawingSquareAtPoint(event.clientX, event.clientY);
   if (!from) return;
   const rightMouse = event.pointerType === "mouse" && event.button === 2;
   if (!rightMouse) return;
@@ -1451,17 +1476,141 @@ function elementFromHTML(markup, selector) {
   return selector ? template.content.querySelector(selector) : template.content.firstElementChild;
 }
 
+function allBoardMoves(game, color, { premove = false } = {}) {
+  if (!game) return [];
+  const moves = [];
+  for (let row = 0; row < 8; row += 1) {
+    for (let col = 0; col < 8; col += 1) {
+      if (game.board[row][col]?.color !== color) continue;
+      moves.push(...(premove ? premoveMovesFor(game, row, col) : legalMovesFor(game, row, col)));
+    }
+  }
+  return moves;
+}
+
+function chessgroundAnimationDuration() {
+  if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return 0;
+  return { off: 0, fast: 110, smooth: 200 }[state.user.preferences?.pieceAnimation] ?? 110;
+}
+
+function boardSquareClasses({ premoves = [] } = {}) {
+  const classes = new Map();
+  const add = (square, className) => {
+    const key = squareToKey(square);
+    if (key) classes.set(key, `${classes.get(key) || ""} ${className}`.trim());
+  };
+  premoves.forEach(move => {
+    add(move.from, "premove-from");
+    add(move.to, "premove-to");
+  });
+  return classes;
+}
+
+function handleChessgroundDrag(from, to, handler = handleSquare) {
+  if (!from || !to) return;
+  const selection = state.game?.turn === state.playerColor ? state.selected : state.premoveSelection;
+  if (!selection || selection.row !== from.row || selection.col !== from.col) handler(from.row, from.col);
+  handler(to.row, to.col);
+}
+
+function syncChessgroundBoards() {
+  document.querySelectorAll(".boardcalls-chessground").forEach(element => {
+    const mode = element.closest(".chess-board")?.dataset.boardMode || "static";
+    const lastKeys = String(element.dataset.lastMove || "").split(",");
+    const staticLastMove = lastKeys.length === 2 && lastKeys.every(Boolean)
+      ? { from: keyToSquare(lastKeys[0]), to: keyToSquare(lastKeys[1]) }
+      : null;
+    if (mode === "live" && state.game) {
+      const premove = state.game.turn !== state.playerColor;
+      const projected = premove ? projectedPremoveGame() : state.game;
+      syncChessground(element, {
+        board: state.game.board,
+        orientation: state.boardOrientation,
+        turn: state.game.turn,
+        playerColor: state.playerColor,
+        interactive: state.game.status === "active",
+        disabled: state.moveSubmitting || Boolean(state.promotion),
+        moves: allBoardMoves(projected, state.playerColor, { premove }),
+        selected: premove ? state.premoveSelection : state.selected,
+        lastMove: state.game.lastMove,
+        checkColor: isInCheck(state.game.board, state.game.turn) ? state.game.turn : null,
+        showDests: state.setup.type !== "practice" || state.practice.setup.showLegal,
+        squareClasses: boardSquareClasses({ premoves: state.premoves }),
+        animationDuration: chessgroundAnimationDuration()
+      }, {
+        onSelect: square => square && handleSquare(square.row, square.col),
+        onDragMove: (from, to) => handleChessgroundDrag(from, to),
+        onPremove: (from, to) => handleChessgroundDrag(from, to)
+      });
+      return;
+    }
+    if (mode === "trial" && state.reviewTrial) {
+      const trial = state.reviewTrial;
+      syncChessground(element, {
+        board: trial.game.board,
+        orientation: state.boardOrientation,
+        turn: trial.game.turn,
+        playerColor: trial.game.turn,
+        interactive: !trial.complete,
+        disabled: trial.complete,
+        moves: allBoardMoves(trial.game, trial.game.turn),
+        selected: trial.selected,
+        lastMove: trial.complete ? trial.game.lastMove : null,
+        checkColor: isInCheck(trial.game.board, trial.game.turn) ? trial.game.turn : null,
+        showDests: true,
+        squareClasses: new Map(),
+        animationDuration: chessgroundAnimationDuration()
+      }, {
+        onSelect: square => square && handleReviewTrialSquare(square.row, square.col),
+        onDragMove: (from, to) => {
+          if (!from || !to) return;
+          if (!trial.selected || trial.selected.row !== from.row || trial.selected.col !== from.col) handleReviewTrialSquare(from.row, from.col);
+          handleReviewTrialSquare(to.row, to.col);
+        }
+      });
+      return;
+    }
+    syncChessground(element, {
+      fen: element.dataset.fen,
+      board: [],
+      orientation: element.dataset.orientation || "w",
+      turn: element.dataset.turn || "w",
+      playerColor: element.dataset.turn || "w",
+      interactive: false,
+      moves: [],
+      selected: null,
+      lastMove: staticLastMove,
+      checkColor: element.dataset.check || null,
+      showDests: false,
+      squareClasses: new Map(),
+      animationDuration: chessgroundAnimationDuration()
+    }, {});
+  });
+}
+
 function renderGameLiveUpdate() {
   if (state.view !== "game" || !state.game || !document.querySelector(".game-layout")) {
     render();
     return;
   }
+  syncChessgroundBoards();
   const currentBoard = document.querySelector(".chess-board");
   const boardMarkup = boardHTML(state.game.board);
   const replacementBoard = elementFromHTML(boardMarkup, ".chess-board");
-  if (currentBoard && replacementBoard) currentBoard.replaceWith(replacementBoard);
+  currentBoard?.querySelectorAll(".board-square-overlay").forEach(overlay => overlay.remove());
+  if (currentBoard && replacementBoard) {
+    for (const selector of [".board-theme-grid", ".board-keyboard-grid"]) {
+      const currentLayer = currentBoard.querySelector(selector);
+      const replacementLayer = replacementBoard.querySelector(selector);
+      if (currentLayer && replacementLayer) currentLayer.replaceWith(replacementLayer);
+    }
+    const drawingLayer = currentBoard.querySelector(".board-drawing-layer");
+    replacementBoard.querySelectorAll(".board-square-overlay").forEach(overlay => currentBoard.insertBefore(overlay, drawingLayer));
+    const replacementDrawing = replacementBoard.querySelector(".board-drawing-layer");
+    if (drawingLayer && replacementDrawing) drawingLayer.replaceWith(replacementDrawing);
+  }
   document.querySelector(".promotion-backdrop")?.remove();
-  const promotion = elementFromHTML(boardMarkup, ".promotion-backdrop");
+  const promotion = elementFromHTML(promotionSelectorHTML(), ".promotion-backdrop");
   if (promotion) document.querySelector(".board-wrap")?.append(promotion);
 
   for (const [color, isOpponent] of [[state.playerColor === "w" ? "b" : "w", true], [state.playerColor, false]]) {
@@ -2264,9 +2413,11 @@ function render() {
   document.title = state.view === "publicProfile" && state.publicProfile?.username
     ? `${state.publicProfile.username} — BoardCalls`
     : pageTitles[state.view] || "BoardCalls — Play. Talk. Improve.";
+  destroyChessgrounds(app);
   app.innerHTML = (views[state.view] || welcomeView)();
   decorateCountryFlags();
   requestAnimationFrame(() => {
+    syncChessgroundBoards();
     const messages = document.querySelector("#message-list");
     if (messages) messages.scrollTop = messages.scrollHeight;
     const directMessages = document.querySelector("#direct-message-list");
