@@ -413,9 +413,10 @@ export class MatchService {
     const clientMoveId = String(input?.clientMoveId || "").trim();
     const moveKey = clientMoveId ? `${user.id}:${clientMoveId}` : null;
     if (moveKey && match.processedMoveIds.has(moveKey)) return this.snapshot(match, user.id);
-    if (Number.isInteger(input?.expectedRevision)
-      && input.expectedRevision !== match.positionRevision
-      && input.expectedRevision !== match.revision) {
+    const expectedPositionRevision = input?.expectedPositionRevision;
+    const expectedLegacyRevision = input?.expectedRevision;
+    if ((Number.isInteger(expectedPositionRevision) && expectedPositionRevision !== match.positionRevision)
+      || (!Number.isInteger(expectedPositionRevision) && Number.isInteger(expectedLegacyRevision) && expectedLegacyRevision !== match.revision)) {
       throw matchError(409, "The game position changed before that move arrived.", "STALE_MATCH_REVISION");
     }
     const color = this.colorFor(match, user.id);

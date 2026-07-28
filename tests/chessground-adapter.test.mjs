@@ -40,7 +40,7 @@ test("adapter disables Chessground drawings and keeps callbacks outside networki
 test("application keeps authoritative move submission outside the adapter", async () => {
   const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
   assert.match(source, /syncChessgroundBoards\(\)/);
-  assert.match(source, /sendRealtimeMove\(wireMove, clientMoveId, expectedRevision\)/);
+  assert.match(source, /sendRealtimeMove\(wireMove, clientMoveId, expectedPositionRevision\)/);
   assert.match(source, /applyMatchSnapshot\(confirmedMatch\)/);
   assert.match(source, /destroyChessgrounds\(app\)/);
   assert.match(source, /class="board-keyboard-grid"/);

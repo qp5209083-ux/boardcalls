@@ -258,6 +258,7 @@ export function createRealtimeService({
       try {
         matches.move(socket.user, match.id, {
           ...(message.move || {}),
+          expectedPositionRevision: message.expectedPositionRevision,
           expectedRevision: message.expectedRevision,
           clientMoveId: requestId
         });

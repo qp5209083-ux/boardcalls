@@ -39,13 +39,40 @@ test("draw and chat metadata cannot stale-lock an authoritative legal move", () 
   const moved = matches.move(white, match.id, {
     from: { row: 6, col: 4 },
     to: { row: 4, col: 4 },
-    expectedRevision: 0,
+    expectedPositionRevision: 0,
     clientMoveId: "white-e4"
   });
   assert.equal(moved.match.game.history[0].notation, "e4");
   assert.equal(moved.match.revision, 3);
   assert.equal(moved.match.positionRevision, 1);
   assert.equal(moved.match.drawOfferPending, false);
+});
+
+test("position and legacy revision namespaces cannot collide", () => {
+  const matches = new MatchService({ random: () => 0, now: () => 1_000 });
+  const white = player("white-player", "white");
+  const black = player("black-player", "black");
+  const match = matches.createPrivateMatch(black, white, { minutes: 5, mode: "chat", color: "b" });
+  matches.draw(black, match.id, "offer");
+  matches.move(white, match.id, {
+    from: { row: 6, col: 4 }, to: { row: 4, col: 4 },
+    expectedPositionRevision: 0, clientMoveId: "white-e4"
+  });
+
+  assert.equal(match.revision, 2);
+  assert.equal(match.positionRevision, 1);
+  assert.throws(
+    () => matches.move(black, match.id, {
+      from: { row: 1, col: 4 }, to: { row: 3, col: 4 },
+      expectedRevision: 1, clientMoveId: "stale-black-e5"
+    }),
+    error => error.code === "STALE_MATCH_REVISION"
+  );
+  const legacyMove = matches.move(black, match.id, {
+    from: { row: 1, col: 4 }, to: { row: 3, col: 4 },
+    expectedRevision: 2, clientMoveId: "legacy-black-e5"
+  });
+  assert.equal(legacyMove.match.game.history[1].notation, "e5");
 });
 
 test("Google identity tokens require a current bounded lifetime and RS256", () => {

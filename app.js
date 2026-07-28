@@ -2782,9 +2782,9 @@ async function handleRealtimeMessage(message) {
   if (message.type === "call-ended") cleanupCall({ notify: false });
 }
 
-function sendRealtimeMove(move, requestId, expectedRevision) {
+function sendRealtimeMove(move, requestId, expectedPositionRevision) {
   return new Promise((resolve, reject) => {
-    if (!sendRealtime({ type: "move", requestId, expectedRevision, move })) {
+    if (!sendRealtime({ type: "move", requestId, expectedPositionRevision, move })) {
       const error = new Error("The real-time game connection is unavailable.");
       error.code = "REALTIME_UNAVAILABLE";
       reject(error);
@@ -4070,7 +4070,7 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   if (state.moveSubmitting) return;
   const previousGame = structuredClone(state.game);
   const history = state.game.history.map(record => ({ from: record.from, to: record.to, promotion: record.promotion || null }));
-  const expectedRevision = state.matchRevision;
+  const expectedPositionRevision = state.matchRevision;
   const clientMoveId = globalThis.crypto?.randomUUID?.() || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   state.moveSubmitting = true;
   clearBoardDrawings({ refresh: false });
@@ -4094,12 +4094,12 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
       const wireMove = { from: move.from, to: move.to, promotion: move.promotion || null };
       let confirmedMatch;
       try {
-        confirmedMatch = await sendRealtimeMove(wireMove, clientMoveId, expectedRevision);
+        confirmedMatch = await sendRealtimeMove(wireMove, clientMoveId, expectedPositionRevision);
       } catch (realtimeError) {
         if (!["REALTIME_UNAVAILABLE", "REALTIME_TIMEOUT"].includes(realtimeError.code)) throw realtimeError;
         const result = await apiRequest(`/api/matches/${state.gameId}/move`, {
           method: "POST",
-          body: { ...wireMove, expectedRevision, clientMoveId }
+          body: { ...wireMove, expectedPositionRevision, clientMoveId }
         });
         confirmedMatch = result.match;
       }
