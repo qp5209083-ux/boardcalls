@@ -40,7 +40,8 @@ Prior Android/APK implementation was removed entirely:
 
 ## Prerequisites
 
-- **Node.js**: 18 or newer
+- **Node.js**: 22.9.0 or newer
+- **npm**: 11.16.0
 - **JDK**: 17 or newer (OpenJDK recommended)
 - **Android Studio**: Hedgehog (2023.1) or newer
 - **Android SDK**: API 34+ with Build Tools 34+
@@ -52,7 +53,7 @@ From the repository root:
 
 ```powershell
 # 1. Install dependencies
-npm install
+npm ci
 
 # 2. Add Capacitor Android platform (generates android/ directory)
 npx cap add android --app-id com.boardcalls.app --app-name BoardCalls
@@ -66,6 +67,8 @@ npm run android:sync
 # 5. Open in Android Studio
 npm run android:open
 ```
+
+The web CI gate validates the production Android web bundle. A native Gradle gate must be added with the native rebuild because this repository does not yet contain the Gradle wrapper and complete Android project required for a clean-checkout native build.
 
 ## Build the APK
 
