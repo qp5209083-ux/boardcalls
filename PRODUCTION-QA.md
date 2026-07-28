@@ -54,8 +54,8 @@ The automated suite covers:
 
 ## Executed verification
 
-- Package build script (`pnpm run build`, executing the same `build` script used by npm): passed all server, service, frontend, worker, and migration syntax checks.
-- Package test script (`pnpm test`, executing the same `test` script used by npm): 55 passed, 0 failed, 1 skipped. The skipped test is the opt-in destructive Neon smoke test, which requires `TEST_DATABASE_URL` for a dedicated disposable database.
+- Package build script (`npm run build`): passed all server, service, frontend, worker, and migration syntax checks.
+- Package test script (`npm test`): 168 passed, 0 failed, 1 skipped. The skipped test is the opt-in destructive Neon smoke test, which requires `TEST_DATABASE_URL` for a dedicated disposable database.
 - Browser QA at 390 x 844: live Call Mode page, board fit, result overlay, rematch pending/cancel UI, safe-area sizing, and no horizontal overflow verified. No browser warnings or errors were recorded.
 - Desktop breakpoint at 1280 x 900: the mobile call stage remains hidden and the existing desktop result/call layout rules remain active.
 

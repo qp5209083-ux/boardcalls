@@ -2,6 +2,7 @@
   "name": "boardcall",
   "version": "1.0.0",
   "private": true,
+  "packageManager": "npm@11.16.0",
   "type": "module",
   "main": "server.mjs",
   "scripts": {
@@ -18,24 +19,29 @@
     "db:bootstrap-owner": "node scripts/bootstrap-owner.mjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "dependencies": {
-    "@capacitor/core": "^7.2.0",
-    "@capacitor/app": "^7.0.0",
-    "@capacitor/keyboard": "^7.0.0",
-    "@capacitor/network": "^7.0.0",
-    "@capacitor/splash-screen": "^7.0.0",
-    "@capacitor/status-bar": "^7.0.0",
-    "@capacitor/browser": "^7.0.0",
+    "@capacitor/app": "8.1.1",
+    "@capacitor/browser": "8.0.4",
+    "@capacitor/core": "8.4.2",
+    "@capacitor/keyboard": "8.0.5",
+    "@capacitor/network": "8.0.1",
+    "@capacitor/push-notifications": "8.1.2",
+    "@capacitor/splash-screen": "8.0.2",
+    "@capacitor/status-bar": "8.0.3",
     "pg": "8.22.0",
     "ws": "8.21.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "^7.2.0",
-    "@capacitor/android": "^7.2.0",
+    "@capacitor/android": "8.4.2",
+    "@capacitor/cli": "8.4.2",
     "@electric-sql/pglite": "0.5.4",
     "esbuild": "0.28.1",
     "stockfish": "18.0.8"
+  },
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "stockfish@18.0.8": true
   }
 }
