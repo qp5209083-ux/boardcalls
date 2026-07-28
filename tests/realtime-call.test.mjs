@@ -210,3 +210,42 @@ test("TURN shared secrets create short-lived credentials only for active call pa
   assert.equal(blocked.response.status, 403);
   assert.equal(blocked.payload.code, "CALL_MATCH_REQUIRED");
 });
+
+test("native bearer tokens authenticate WebSockets and flood bursts are closed", async t => {
+  const nativeOrigin = "https://native.boardcalls.test";
+  const app = await startServer({ NATIVE_APP_ORIGINS: nativeOrigin });
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.close();
+    await new Promise(resolve => app.server.close(resolve));
+    await rm(app.dataDir, { recursive: true, force: true });
+  });
+
+  const signup = await fetch(`${app.baseURL}/api/auth/signup`, {
+    method: "POST",
+    headers: { Origin: nativeOrigin, "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "native-socket@boardcall.test", password: "BoardCall123!", gender: "female", acceptedTerms: true })
+  });
+  const payload = await signup.json();
+  assert.equal(signup.status, 201);
+  assert.ok(payload.sessionToken);
+
+  const socket = new WebSocket(`${app.websocketURL}/api/social-realtime`, {
+    headers: { Origin: nativeOrigin, "X-BoardCalls-Token": payload.sessionToken }
+  });
+  sockets.push(socket);
+  const messages = [];
+  socket.on("message", data => messages.push(JSON.parse(data.toString())));
+  await new Promise((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.ok(messages.some(message => message.type === "social-ready"));
+
+  const closed = new Promise(resolve => socket.once("close", (code, reason) => resolve({ code, reason: reason.toString() })));
+  for (let index = 0; index < 40; index += 1) socket.send(JSON.stringify({ type: "ping", sentAt: index }));
+  const result = await closed;
+  assert.equal(result.code, 4008);
+  assert.match(result.reason, /rate limit/i);
+});

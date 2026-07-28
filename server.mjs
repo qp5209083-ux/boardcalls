@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,8 +10,7 @@ import {
   AccountStore,
   clearSessionCookie,
   sessionCookie,
-  verifyGoogleIdToken,
-  getGoogleJwks
+  verifyGoogleIdentity
 } from "./account-service.mjs";
 import { createGame, playMove } from "./chess-engine.js";
 import { createEmailSender } from "./email-service.mjs";
@@ -78,8 +77,8 @@ function sendJSON(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload));
 }
 
-function sendText(res, status, message) {
-  res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+function sendText(res, status, message, headers = {}) {
+  res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...headers });
   res.end(message);
 }
 
@@ -90,6 +89,17 @@ function parseCookies(header = "") {
     const encoded = index >= 0 ? value.slice(index + 1) : "";
     try { return [key, decodeURIComponent(encoded)]; } catch { return [key, ""]; }
   }));
+}
+
+const OAUTH_STATE_COOKIE = "bc_oauth_state";
+function oauthStateCookie(value, { secure = false, maxAge = 600 } = {}) {
+  return `${OAUTH_STATE_COOKIE}=${encodeURIComponent(value)}; Path=/api/auth/oauth/google; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+}
+
+function oauthStateMatches(expected, actual) {
+  const left = Buffer.from(String(expected || ""));
+  const right = Buffer.from(String(actual || ""));
+  return left.length >= 32 && left.length === right.length && timingSafeEqual(left, right);
 }
 
 function apiError(res, error) {
@@ -269,6 +279,19 @@ export async function createBoardCallServer(options = {}) {
     now: options.now || (() => Date.now()),
     log: details => logRuntimeEvent(details)
   });
+  const oauthStates = new Map();
+  const oauthStateKey = value => createHash("sha256").update(String(value || "")).digest("hex");
+  const issueOAuthState = value => {
+    const now = (options.now || Date.now)();
+    for (const [key, expiresAt] of oauthStates) if (expiresAt <= now) oauthStates.delete(key);
+    oauthStates.set(oauthStateKey(value), now + 10 * 60 * 1_000);
+  };
+  const consumeOAuthState = value => {
+    const key = oauthStateKey(value);
+    const expiresAt = oauthStates.get(key);
+    oauthStates.delete(key);
+    return Number(expiresAt) > (options.now || Date.now)();
+  };
   const requireAccountStorage = action => {
     if (authAvailable) return;
     logAuthEvent({ event: `${action}.blocked`, storageAvailable: false, code: "AUTH_STORAGE_UNAVAILABLE" });
@@ -421,6 +444,7 @@ export async function createBoardCallServer(options = {}) {
 
       const publicProfileRoute = /^\/api\/public-profiles\/([^/]+)$/.exec(url.pathname);
       if (req.method === "GET" && publicProfileRoute) {
+        await takeRateLimit("public:profile", 60, 60 * 1000);
         const viewer = await accounts.session(rawToken);
         return sendJSON(res, 200, { profile: await social.publicProfile(viewer?.id || null, decodeURIComponent(publicProfileRoute[1])) });
       }
@@ -456,7 +480,7 @@ export async function createBoardCallServer(options = {}) {
         return sendJSON(res, 200, {
           authenticated: Boolean(user),
           user,
-          config: { privacyContactEmail, countries, googleClientId: process.env.GOOGLE_CLIENT_ID || null }
+          config: { privacyContactEmail, countries, googleClientId: environment.GOOGLE_CLIENT_ID || null }
         });
       }
 
@@ -470,11 +494,9 @@ export async function createBoardCallServer(options = {}) {
         await takeRateLimit("auth:login", 12, 15 * 60 * 1000);
         const { credential, remember } = await readJSON(req);
         if (!credential) throw new AccountError(400, "Missing Google credential.", "INVALID_CREDENTIALS");
-        const clientId = process.env.GOOGLE_CLIENT_ID;
+        const clientId = environment.GOOGLE_CLIENT_ID;
         if (!clientId) throw new AccountError(503, "Google authentication is not configured on this server.", "OAUTH_NOT_CONFIGURED");
-        const verify = verifyGoogleIdToken(credential, clientId);
-        const keys = await getGoogleJwks();
-        const identity = verify(keys);
+        const identity = await verifyGoogleIdentity(credential, clientId);
         const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email, remember: Boolean(remember) });
         const nativeSession = nativeAppOrigins.has(requestOrigin);
         return sendJSON(res, 200, { user: await moderation.sessionState(result.user), ...(nativeSession ? { sessionToken: result.session.token } : {}) }, { "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
@@ -495,9 +517,10 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "GET" && url.pathname === "/api/auth/oauth/google/start") {
-        const clientId = process.env.GOOGLE_CLIENT_ID;
+        await takeRateLimit("auth:oauth-start", 20, 15 * 60 * 1000);
+        const clientId = environment.GOOGLE_CLIENT_ID;
         if (!clientId) return sendText(res, 503, "Google authentication is not configured.");
-        const appOrigin = (process.env.APP_URL || "").replace(/\/+$/, "") || `https://${req.headers.host || "boardcalls.com"}`;
+        const appOrigin = (environment.APP_URL || "").replace(/\/+$/, "") || `https://${req.headers.host || "boardcalls.com"}`;
         const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
         const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
         authUrl.searchParams.set("client_id", clientId);
@@ -506,20 +529,30 @@ export async function createBoardCallServer(options = {}) {
         authUrl.searchParams.set("scope", "openid email profile");
         authUrl.searchParams.set("access_type", "offline");
         authUrl.searchParams.set("prompt", "select_account");
-        res.writeHead(302, { Location: authUrl.toString() });
+        const stateValue = randomBytes(32).toString("base64url");
+        issueOAuthState(stateValue);
+        authUrl.searchParams.set("state", stateValue);
+        res.writeHead(302, { Location: authUrl.toString(), "Set-Cookie": oauthStateCookie(stateValue, { secure: secureCookie }) });
         return res.end();
       }
 
       if (req.method === "GET" && url.pathname === "/api/auth/oauth/google/callback") {
         requireAccountStorage("google-auth");
+        await takeRateLimit("auth:oauth-callback", 20, 15 * 60 * 1000);
+        const clearOAuthState = oauthStateCookie("", { secure: secureCookie, maxAge: 0 });
+        const providedState = url.searchParams.get("state");
+        if (!oauthStateMatches(cookies[OAUTH_STATE_COOKIE], providedState) || !consumeOAuthState(providedState)) {
+          return sendText(res, 400, "Google authentication could not be verified. Please start again.", { "Set-Cookie": clearOAuthState });
+        }
+        res.setHeader("Set-Cookie", clearOAuthState);
         const code = url.searchParams.get("code");
         const error = url.searchParams.get("error");
-        if (error) return sendText(res, 400, `Google authentication failed: ${error}`);
-        if (!code) return sendText(res, 400, "Missing authorization code.");
-        const clientId = process.env.GOOGLE_CLIENT_ID;
-        const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+        if (error) return sendText(res, 400, "Google authentication failed. Please try again.", { "Set-Cookie": clearOAuthState });
+        if (!code) return sendText(res, 400, "Missing authorization code.", { "Set-Cookie": clearOAuthState });
+        const clientId = environment.GOOGLE_CLIENT_ID;
+        const clientSecret = environment.GOOGLE_CLIENT_SECRET;
         if (!clientId || !clientSecret) throw new AccountError(503, "Google authentication is not configured.", "OAUTH_NOT_CONFIGURED");
-        const appOrigin = (process.env.APP_URL || "").replace(/\/+$/, "") || `https://${req.headers.host || "boardcalls.com"}`;
+        const appOrigin = (environment.APP_URL || "").replace(/\/+$/, "") || `https://${req.headers.host || "boardcalls.com"}`;
         const redirectUri = `${appOrigin}/api/auth/oauth/google/callback`;
 
         let idToken;
@@ -527,42 +560,41 @@ export async function createBoardCallServer(options = {}) {
           const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
             method: "POST",
             headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }).toString()
+            body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }).toString(),
+            signal: AbortSignal.timeout(10_000)
           });
           const tokens = await tokenResponse.json();
           if (!tokenResponse.ok || !tokens.id_token) {
             logAuthEvent({ event: "google-oauth.token-exchange-failed", status: tokenResponse.status, googleError: String(tokens.error || "unknown"), code: "OAUTH_TOKEN_EXCHANGE_FAILED" });
-            return sendText(res, 400, "Google authentication failed. Please try again.");
+            return sendText(res, 400, "Google authentication failed. Please try again.", { "Set-Cookie": clearOAuthState });
           }
           idToken = tokens.id_token;
         } catch (err) {
           if (err instanceof AccountError) throw err;
           logAuthEvent({ event: "google-oauth.token-exchange-error", code: String(err?.code || "OAUTH_NETWORK_ERROR") });
-          return sendText(res, 400, "Google authentication failed. Please try again.");
+          return sendText(res, 400, "Google authentication failed. Please try again.", { "Set-Cookie": clearOAuthState });
         }
 
         let identity;
         try {
-          const verify = verifyGoogleIdToken(idToken, clientId);
-          const keys = await getGoogleJwks();
-          identity = verify(keys);
+          identity = await verifyGoogleIdentity(idToken, clientId);
         } catch (err) {
           if (err instanceof AccountError) throw err;
           logAuthEvent({ event: "google-oauth.id-token-verification-failed", code: String(err?.code || "OAUTH_ID_TOKEN_INVALID") });
-          return sendText(res, 400, "Google authentication failed. Please try again.");
+          return sendText(res, 400, "Google authentication failed. Please try again.", { "Set-Cookie": clearOAuthState });
         }
 
         try {
           const result = await accounts.oauthLogin({ provider: "google", providerUserId: identity.sub, email: identity.email });
-          res.writeHead(302, { Location: appOrigin, "Set-Cookie": sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }) });
+          res.writeHead(302, { Location: appOrigin, "Set-Cookie": [sessionCookie(result.session.token, { maxAge: result.session.maxAge, secure: secureCookie }), clearOAuthState] });
           return res.end();
         } catch (err) {
           if (err instanceof AccountError) {
             logAuthEvent({ event: "google-oauth.login-failed", code: String(err.code || "OAUTH_LOGIN_FAILED") });
-            return sendText(res, err.status || 400, err.message);
+            return sendText(res, err.status || 400, err.message, { "Set-Cookie": clearOAuthState });
           }
           logAuthEvent({ event: "google-oauth.login-error", code: String(err?.code || "OAUTH_LOGIN_UNEXPECTED") });
-          return sendText(res, 500, "Unable to complete sign in. Please try again or use another method.");
+          return sendText(res, 500, "Unable to complete sign in. Please try again or use another method.", { "Set-Cookie": clearOAuthState });
         }
       }
 
@@ -641,17 +673,20 @@ export async function createBoardCallServer(options = {}) {
 
       if (req.method === "PATCH" && url.pathname === "/api/account/preferences") {
         const user = await authenticated();
+        await takeRateLimit("account:preferences", 30, 60 * 1000, `user:${user.id}`);
         return sendJSON(res, 200, await accounts.updatePreferences(user.id, await readJSON(req)));
       }
 
       if (req.method === "PATCH" && url.pathname === "/api/account/country") {
         const user = await authenticated();
+        await takeRateLimit("account:profile", 20, 60 * 1000, `user:${user.id}`);
         const { countryCode = null } = await readJSON(req);
         return sendJSON(res, 200, await accounts.updateCountry(user.id, countryCode));
       }
 
       if (req.method === "PATCH" && url.pathname === "/api/account/gender") {
         const user = await authenticated();
+        await takeRateLimit("account:profile", 20, 60 * 1000, `user:${user.id}`);
         const { gender } = await readJSON(req);
         return sendJSON(res, 200, await accounts.updateGender(user.id, gender));
       }
@@ -873,6 +908,7 @@ export async function createBoardCallServer(options = {}) {
         }
         else if (req.method === "POST" && action === "resign") result = matches.resign(user, matchId);
         if (req.method === "POST" && action === "draw") {
+          await takeRateLimit("match:draw", 20, 60 * 1000, `user:${user.id}`);
           payload = await readJSON(req);
           const { action: drawAction } = payload;
           result = matches.draw(user, matchId, drawAction);
@@ -893,9 +929,13 @@ export async function createBoardCallServer(options = {}) {
       }
 
       if (req.method === "POST" && url.pathname === "/api/validate-move") {
+        await takeRateLimit("game:validate-move", 60, 60 * 1000);
         const payload = await readJSON(req);
+        if (!Array.isArray(payload.history) || payload.history.length > 1_024) {
+          throw new AccountError(400, "Move history is invalid or too long.", "INVALID_MOVE_HISTORY");
+        }
         const game = createGame(Number(payload.minutes) || 5);
-        for (const savedMove of payload.history || []) {
+        for (const savedMove of payload.history) {
           if (!playMove(game, savedMove)) return sendJSON(res, 409, { legal: false, reason: "Saved game history is invalid" });
         }
         const record = playMove(game, payload.move || {});
@@ -963,7 +1003,8 @@ export async function createBoardCallServer(options = {}) {
     accounts,
     matches,
     authenticateRequest: async request => {
-      const user = await accounts.session(parseCookies(request.headers.cookie).bc_session || "");
+      const token = parseCookies(request.headers.cookie).bc_session || String(request.headers["x-boardcalls-token"] || "").trim();
+      const user = await accounts.session(token);
       return user ? moderation.assertActive(user) : null;
     },
     authorizeUser: async userId => {

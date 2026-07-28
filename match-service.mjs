@@ -124,7 +124,7 @@ export class MatchService {
       rated: input.rated !== false,
       source: input.source === "rematch" ? "rematch" : "challenge",
       game: createGame(settings.minutes),
-      messages: [], drawOfferBy: null, processedMoveIds: new Map(), revision: 0,
+      messages: [], drawOfferBy: null, processedMoveIds: new Map(), revision: 0, positionRevision: 0,
       createdAt: now, updatedAt: now, turnStartedAt: now
     };
     this.matches.set(match.id, match);
@@ -178,6 +178,7 @@ export class MatchService {
       drawOfferBy: null,
       processedMoveIds: new Map(),
       revision: 0,
+      positionRevision: 0,
       createdAt: now,
       updatedAt: now,
       turnStartedAt: now
@@ -361,6 +362,7 @@ export class MatchService {
       timeoutGame(match.game, color);
       match.updatedAt = now;
       match.revision += 1;
+      match.positionRevision += 1;
     }
     return now;
   }
@@ -381,6 +383,7 @@ export class MatchService {
         rated: match.rated !== false,
         source: match.source || "matchmaking",
         revision: match.revision,
+        positionRevision: match.positionRevision,
         timing: {
           serverNow,
           turnStartedAt: match.turnStartedAt,
@@ -410,7 +413,10 @@ export class MatchService {
     const clientMoveId = String(input?.clientMoveId || "").trim();
     const moveKey = clientMoveId ? `${user.id}:${clientMoveId}` : null;
     if (moveKey && match.processedMoveIds.has(moveKey)) return this.snapshot(match, user.id);
-    if (Number.isInteger(input?.expectedRevision) && input.expectedRevision !== match.revision) {
+    const expectedPositionRevision = input?.expectedPositionRevision;
+    const expectedLegacyRevision = input?.expectedRevision;
+    if ((Number.isInteger(expectedPositionRevision) && expectedPositionRevision !== match.positionRevision)
+      || (!Number.isInteger(expectedPositionRevision) && Number.isInteger(expectedLegacyRevision) && expectedLegacyRevision !== match.revision)) {
       throw matchError(409, "The game position changed before that move arrived.", "STALE_MATCH_REVISION");
     }
     const color = this.colorFor(match, user.id);
@@ -421,8 +427,9 @@ export class MatchService {
     match.updatedAt = this.now();
     match.turnStartedAt = match.updatedAt;
     match.revision += 1;
+    match.positionRevision += 1;
     if (moveKey) {
-      match.processedMoveIds.set(moveKey, match.revision);
+      match.processedMoveIds.set(moveKey, match.positionRevision);
       while (match.processedMoveIds.size > 100) match.processedMoveIds.delete(match.processedMoveIds.keys().next().value);
     }
     return this.snapshot(match, user.id);
@@ -435,6 +442,7 @@ export class MatchService {
       resignGame(match.game, this.colorFor(match, user.id));
       match.updatedAt = this.now();
       match.revision += 1;
+      match.positionRevision += 1;
     }
     return this.snapshot(match, user.id);
   }
@@ -447,6 +455,7 @@ export class MatchService {
       if (match.drawOfferBy && match.drawOfferBy !== user.id) {
         throw matchError(409, "Your opponent already offered a draw.", "DRAW_RESPONSE_REQUIRED");
       }
+      if (match.drawOfferBy === user.id) return this.snapshot(match, user.id);
       match.drawOfferBy = user.id;
     } else if (action === "accept") {
       if (!match.drawOfferBy || match.drawOfferBy === user.id) throw matchError(409, "There is no draw offer to accept.", "NO_DRAW_OFFER");
@@ -461,6 +470,7 @@ export class MatchService {
     }
     match.updatedAt = this.now();
     match.revision += 1;
+    if (match.game.status !== "active") match.positionRevision += 1;
     return this.snapshot(match, user.id);
   }
 
