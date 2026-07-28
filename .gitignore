@@ -36,3 +36,10 @@ signing.properties
 .idea/
 *.iml
 .gradle/
+
+# Native Android foundation (kept separate from legacy Capacitor)
+native-android/.gradle/
+native-android/.kotlin/
+native-android/**/build/
+native-android/local.properties
+native-android/captures/

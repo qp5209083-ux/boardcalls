@@ -1,0 +1,19 @@
+package com.boardcalls.app
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.boardcalls.feature.authentication.AuthenticationViewModel
+import com.boardcalls.feature.matchmaking.MatchmakingViewModel
+
+class AppViewModelFactory(private val container: AppContainer) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
+        modelClass.isAssignableFrom(AuthenticationViewModel::class.java) -> {
+            AuthenticationViewModel(container.authenticationRepository) as T
+        }
+        modelClass.isAssignableFrom(MatchmakingViewModel::class.java) -> {
+            MatchmakingViewModel(container.matchmakingRepository) as T
+        }
+        else -> error("Unknown ViewModel: ${modelClass.name}")
+    }
+}

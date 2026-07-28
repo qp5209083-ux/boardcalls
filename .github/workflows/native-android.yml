@@ -1,0 +1,57 @@
+name: Native Android
+
+on:
+  pull_request:
+    paths:
+      - native-android/**
+      - .github/workflows/native-android.yml
+  push:
+    branches: [main]
+    paths:
+      - native-android/**
+      - .github/workflows/native-android.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native-android
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: gradle/actions/wrapper-validation@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+      - name: Build and verify
+        run: >-
+          ./gradlew :app:assembleLocalDebug
+          :core:models:testDebugUnitTest
+          :core:networking:testDebugUnitTest
+          :feature:authentication:testDebugUnitTest
+          lintLocalDebug detekt
+          :app:compileLocalDebugAndroidTestKotlin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: native-android-reports
+          path: |
+            native-android/**/build/reports/
+            native-android/app/build/outputs/apk/local/debug/
+          if-no-files-found: warn
+          retention-days: 7
