@@ -75,12 +75,12 @@ test("matchmaking pairs only two authenticated registered BoardCall accounts", a
   const secondJoin = await request(app, "/api/matchmaking/join", { method: "POST", cookie: blackCookie, body: { minutes: 5, mode: "chat" } });
   assert.equal(secondJoin.payload.status, "matched");
   assert.equal(secondJoin.payload.match.playerColor, "b");
-  assert.equal(secondJoin.payload.match.opponent.username, "RealWhite");
+  assert.equal(secondJoin.payload.match.opponent.username, "realwhite");
 
   const firstStatus = await request(app, "/api/matchmaking/status", { cookie: whiteCookie });
   assert.equal(firstStatus.payload.status, "matched");
   assert.equal(firstStatus.payload.match.playerColor, "w");
-  assert.equal(firstStatus.payload.match.opponent.username, "RealBlack");
+  assert.equal(firstStatus.payload.match.opponent.username, "realblack");
   assert.equal(firstStatus.payload.match.id, secondJoin.payload.match.id);
   assert.doesNotMatch(JSON.stringify(firstStatus.payload), /AlexRook|computer opponent/i);
 });
@@ -114,7 +114,7 @@ test("server-authoritative moves, chat, draw offers, and resignations sync to bo
   assert.equal(sent.payload.match.messages[0].mine, true);
   const received = await request(app, `/api/matches/${matchId}`, { cookie: whiteCookie });
   assert.equal(received.payload.match.messages[0].mine, false);
-  assert.equal(received.payload.match.messages[0].username, "MoveBlack");
+  assert.equal(received.payload.match.messages[0].username, "moveblack");
 
   await request(app, `/api/matches/${matchId}/draw`, { method: "POST", cookie: whiteCookie, body: { action: "offer" } });
   const drawOffer = await request(app, `/api/matches/${matchId}`, { cookie: blackCookie });
@@ -134,7 +134,7 @@ test("server-authoritative moves, chat, draw offers, and resignations sync to bo
   const whiteHistory = await request(app, "/api/games", { cookie: whiteCookie });
   assert.equal(whiteHistory.payload.games.length, 1);
   assert.equal(whiteHistory.payload.games[0].id, matchId);
-  assert.equal(whiteHistory.payload.games[0].opponent.username, "MoveBlack");
+  assert.equal(whiteHistory.payload.games[0].opponent.username, "moveblack");
   assert.equal(whiteHistory.payload.games[0].result, "win");
   assert.equal(whiteHistory.payload.games[0].plies, 1);
   assert.deepEqual(whiteHistory.payload.stats, { wins: 1, losses: 0, rating: 412 });
@@ -142,7 +142,7 @@ test("server-authoritative moves, chat, draw offers, and resignations sync to bo
 
   const blackHistory = await request(app, "/api/games", { cookie: blackCookie });
   assert.equal(blackHistory.payload.games.length, 1);
-  assert.equal(blackHistory.payload.games[0].opponent.username, "MoveWhite");
+  assert.equal(blackHistory.payload.games[0].opponent.username, "movewhite");
   assert.equal(blackHistory.payload.games[0].result, "loss");
   assert.deepEqual(blackHistory.payload.stats, { wins: 0, losses: 1, rating: 388 });
 

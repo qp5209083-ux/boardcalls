@@ -117,12 +117,12 @@ test("uppercase letters in normal usernames are normalized to lowercase", () => 
   assert.equal(validateUsername("Moo"), "moo");
 });
 
-test("username update function uses store.read not store.get", async () => {
+test("username update function uses a collection-scoped store read", async () => {
   const match = accountSource.match(/async updateUsername[\s\S]*?\n  \}/);
   assert.ok(match, "updateUsername method found");
-  assert.ok(match[0].includes("this.store.read("), "updateUsername uses store.read()");
+  assert.ok(match[0].includes('readCollections(this.store, ["users"]'), "updateUsername scopes its read to users");
   assert.ok(!match[0].includes("this.store.get("), "updateUsername does NOT use store.get()");
-  assert.ok(match[0].includes("await this.store.read("), "updateUsername awaits store.read()");
+  assert.ok(match[0].includes("await readCollections("), "updateUsername awaits the scoped read");
 });
 
 test("updateUsername passes email to validateUsername for special admin check", async () => {

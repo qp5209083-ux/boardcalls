@@ -977,6 +977,22 @@ export async function createBoardCallServer(options = {}) {
   social.setPublisher(realtime.publishSocial);
   messaging.setPublisher(realtime.publishSocial);
   moderation.setPublisher(realtime.publishSocial);
+  let matchMaintenanceRunning = false;
+  const runMatchMaintenance = async () => {
+    if (matchMaintenanceRunning) return;
+    matchMaintenanceRunning = true;
+    try {
+      const { completed } = matches.cleanupMatches();
+      await Promise.all(completed.map(match => persistCompletedMatch(match)));
+    } catch (error) {
+      console.error("Match maintenance failed", { code: String(error?.code || "MATCH_MAINTENANCE_FAILED") });
+    } finally {
+      matchMaintenanceRunning = false;
+    }
+  };
+  const matchMaintenanceIntervalMs = Number(options.matchMaintenanceIntervalMs) > 0 ? Number(options.matchMaintenanceIntervalMs) : 5_000;
+  const matchMaintenanceTimer = setInterval(() => { void runMatchMaintenance(); }, matchMaintenanceIntervalMs);
+  matchMaintenanceTimer.unref?.();
   let challengeExpiryRunning = false;
   const runChallengeExpiry = async () => {
     if (challengeExpiryRunning) return;
@@ -993,6 +1009,7 @@ export async function createBoardCallServer(options = {}) {
   const challengeExpiryTimer = authAvailable ? setInterval(() => { void runChallengeExpiry(); }, challengeExpiryIntervalMs) : null;
   challengeExpiryTimer?.unref?.();
   server.once("close", () => {
+    clearInterval(matchMaintenanceTimer);
     if (challengeExpiryTimer) clearInterval(challengeExpiryTimer);
     if (ownsStore) void store.close?.().catch(error => logDatabaseEvent({ event: "database.close", code: String(error?.code || "DATABASE_CLOSE_FAILED") }));
   });

@@ -11,15 +11,10 @@ function readCollections(store, collections, callback) {
     : store.read(callback);
 }
 
-function ensure(database) {
-  database.conversations ||= [];
-  database.directMessages ||= [];
-  database.messageReads ||= [];
-  database.friendships ||= [];
-  database.blocks ||= [];
-  database.notifications ||= [];
-  database.reports ||= [];
-  database.bans ||= [];
+function mutateCollections(store, collections, callback) {
+  return typeof store.mutateCollections === "function"
+    ? store.mutateCollections(collections, callback)
+    : store.mutate(callback);
 }
 
 function pair(left, right) {
@@ -126,7 +121,6 @@ export class MessagingService {
 
   async overview(userId) {
     return readCollections(this.store, ["users", "conversations", "directMessages", "messageReads", "friendships", "blocks"], database => {
-      ensure(database);
       if (!database.users.some(user => user.id === userId)) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       const conversations = database.conversations.filter(conversation => conversation.userIds.includes(userId))
         .map(conversation => conversationView(conversation, userId, database, this.isOnline))
@@ -138,8 +132,7 @@ export class MessagingService {
 
   async openConversation(userId, friendId) {
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "bans", "blocks", "friendships", "conversations"], database => {
       messagingAllowed(database, userId, friendId, now);
       let conversation = database.conversations.find(candidate => hasPair(candidate, userId, friendId));
       if (!conversation) {
@@ -154,7 +147,6 @@ export class MessagingService {
 
   async getConversation(userId, conversationId) {
     return readCollections(this.store, ["users", "conversations", "directMessages", "messageReads", "friendships", "blocks"], database => {
-      ensure(database);
       const conversation = database.conversations.find(candidate => candidate.id === conversationId && candidate.userIds.includes(userId));
       if (!conversation) throw new AccountError(404, "Conversation not found.", "CONVERSATION_NOT_FOUND");
       const view = conversationView(conversation, userId, database, this.isOnline);
@@ -172,8 +164,7 @@ export class MessagingService {
       throw new AccountError(400, `Messages must contain between 1 and ${MAX_MESSAGE_LENGTH} characters.`, "INVALID_CHAT_MESSAGE");
     }
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "bans", "blocks", "friendships", "conversations", "directMessages", "notifications"], database => {
       const conversation = database.conversations.find(candidate => candidate.id === conversationId && candidate.userIds.includes(userId));
       if (!conversation) throw new AccountError(404, "Conversation not found.", "CONVERSATION_NOT_FOUND");
       const receiverId = conversation.userIds.find(id => id !== userId);
@@ -206,8 +197,7 @@ export class MessagingService {
 
   async markRead(userId, conversationId) {
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["conversations", "messageReads", "notifications"], database => {
       const conversation = database.conversations.find(candidate => candidate.id === conversationId && candidate.userIds.includes(userId));
       if (!conversation) throw new AccountError(404, "Conversation not found.", "CONVERSATION_NOT_FOUND");
       let read = database.messageReads.find(entry => entry.conversationId === conversationId && entry.userId === userId);
@@ -226,8 +216,7 @@ export class MessagingService {
 
   async reportMessage(userId, messageId, details = "") {
     const now = this.now();
-    return this.store.mutate(database => {
-      ensure(database);
+    return mutateCollections(this.store, ["directMessages", "reports"], database => {
       const message = database.directMessages.find(candidate => candidate.id === messageId && candidate.receiverId === userId);
       if (!message) throw new AccountError(404, "Message could not be reported.", "MESSAGE_NOT_FOUND");
       if (database.reports.some(report => report.reporterId === userId && report.metadata?.messageId === messageId)) {

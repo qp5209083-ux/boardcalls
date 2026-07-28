@@ -107,7 +107,7 @@ test("completed match sockets deliver one rematch request and create one color-s
   const incoming = await black.next(message => message.type === "rematch-request");
   assert.equal(outgoing.request.direction, "outgoing");
   assert.equal(incoming.request.direction, "incoming");
-  assert.equal(incoming.request.player.username, "RematchWhite");
+  assert.equal(incoming.request.player.username, "rematchwhite");
   assert.deepEqual(incoming.request.settings, { minutes: 5, mode: "call", rated: true, color: "swap" });
 
   white.socket.send(JSON.stringify({ type: "rematch-request" }));

@@ -342,6 +342,25 @@ function sameRecord(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function scopedMutationView(database, collections) {
+  const allowed = new Set(collections);
+  const assertAllowed = property => {
+    if (typeof property === "string" && tableByCollection.has(property) && !allowed.has(property)) {
+      throw new TypeError(`PostgreSQL mutation accessed undeclared collection: ${property}`);
+    }
+  };
+  return new Proxy(database, {
+    get(target, property, receiver) {
+      assertAllowed(property);
+      return Reflect.get(target, property, receiver);
+    },
+    set(target, property, value, receiver) {
+      assertAllowed(property);
+      return Reflect.set(target, property, value, receiver);
+    }
+  });
+}
+
 async function upsert(client, definition, record) {
   const columns = definition.columns(record);
   const names = columns.map(entry => entry.name);
@@ -373,8 +392,10 @@ async function executeMigration(client, sql) {
   for (const statement of statements) await client.query(statement);
 }
 
-async function synchronizeDatabase(client, original, current) {
+async function synchronizeDatabase(client, original, current, collections = null) {
+  const requested = collections ? new Set(collections) : null;
   for (const collection of deleteOrder) {
+    if (requested && !requested.has(collection)) continue;
     const definition = tableByCollection.get(collection);
     const before = recordMap(definition, original[collection]);
     const after = recordMap(definition, current[collection]);
@@ -383,6 +404,7 @@ async function synchronizeDatabase(client, original, current) {
     }
   }
   for (const collection of upsertOrder) {
+    if (requested && !requested.has(collection)) continue;
     const definition = tableByCollection.get(collection);
     const before = recordMap(definition, original[collection]);
     for (const record of current[collection] || []) {
@@ -715,15 +737,35 @@ export class PostgresStore {
   }
 
   async mutate(callback) {
+    return this.mutateCollections(null, callback);
+  }
+
+  async mutateCollections(collections, callback) {
+    const requested = collections == null
+      ? TABLES.map(definition => definition.collection)
+      : [...new Set(collections)];
+    if (!requested.length || requested.some(collection => !tableByCollection.has(collection))) {
+      throw new TypeError("PostgreSQL mutations require valid collections.");
+    }
+    const lockIds = requested.map(collection => DATA_LOCK_ID + TABLES.findIndex(definition => definition.collection === collection) + 1)
+      .sort((left, right) => left - right);
     for (let attempt = 1; attempt <= 3; attempt++) {
       const client = await this.pool.connect();
       try {
         await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-        if (this.advisoryLocks) await client.query("SELECT pg_advisory_xact_lock($1)", [DATA_LOCK_ID]);
-        const original = await loadDatabase(client);
+        if (this.advisoryLocks) await client.query(
+          `WITH legacy_lock AS MATERIALIZED (
+             SELECT pg_advisory_xact_lock_shared($1) AS locked
+           )
+           SELECT pg_advisory_xact_lock(lock_id)
+           FROM legacy_lock, unnest($2::bigint[]) AS locks(lock_id)
+           ORDER BY lock_id`,
+          [DATA_LOCK_ID, lockIds]
+        );
+        const original = await loadDatabase(client, requested);
         const current = structuredClone(original);
-        const result = await callback(current);
-        await synchronizeDatabase(client, original, current);
+        const result = await callback(scopedMutationView(current, requested));
+        await synchronizeDatabase(client, original, current, requested);
         await client.query("COMMIT");
         return result;
       } catch (error) {

@@ -12,11 +12,10 @@ function readCollections(store, collections, callback) {
     : store.read(callback);
 }
 
-function ensure(database) {
-  database.bans ||= [];
-  database.moderationActions ||= [];
-  database.notifications ||= [];
-  database.reports ||= [];
+function mutateCollections(store, collections, callback) {
+  return typeof store.mutateCollections === "function"
+    ? store.mutateCollections(collections, callback)
+    : store.mutate(callback);
 }
 
 function normalizedRole(user) {
@@ -118,7 +117,6 @@ export class ModerationService {
       } : null;
     } else {
       state = await readCollections(this.store, ["users", "bans"], database => {
-        ensure(database);
         const record = database.users.find(candidate => candidate.id === user.id);
         if (!record) return null;
         const ban = database.bans.find(candidate => candidate.userId === record.id && candidate.status === "active") || null;
@@ -132,8 +130,7 @@ export class ModerationService {
     }
     if (!state) return null;
     if (state.expired) {
-      state = await this.store.mutate(database => {
-        ensure(database);
+      state = await mutateCollections(this.store, ["users", "bans"], database => {
         expireBans(database, now, user.id);
         const record = database.users.find(candidate => candidate.id === user.id);
         if (!record) return null;
@@ -168,8 +165,7 @@ export class ModerationService {
   async dashboard(adminId, search = "") {
     const now = this.now();
     const query = String(search || "").trim().toLowerCase().slice(0, 100);
-    return this.store.mutate(database => {
-      ensure(database);
+    return mutateCollections(this.store, ["users", "bans", "reports", "moderationActions"], database => {
       expireBans(database, now);
       assertStaffRecord(database, adminId);
       const users = database.users.filter(user => !query || user.username?.toLowerCase().includes(query) || user.email.includes(query))
@@ -211,8 +207,7 @@ export class ModerationService {
   async warn(adminId, targetUserId, reason = "") {
     const now = this.now();
     const normalizedReason = String(reason || "").trim().slice(0, 1_000) || "Please review the BoardCalls community standards.";
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "bans", "moderationActions", "notifications"], database => {
       expireBans(database, now);
       const actor = assertStaffRecord(database, adminId);
       const target = database.users.find(user => user.id === targetUserId);
@@ -237,8 +232,7 @@ export class ModerationService {
     const now = this.now();
     const durationMs = durations[duration];
     const expiresAt = durationMs == null ? null : now + durationMs;
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "bans", "reports", "moderationActions", "notifications"], database => {
       expireBans(database, now);
       const actor = assertStaffRecord(database, adminId);
       const target = database.users.find(user => user.id === targetUserId);
@@ -273,8 +267,7 @@ export class ModerationService {
   async unban(adminId, targetUserId, reason = "") {
     const now = this.now();
     const normalizedReason = String(reason || "").trim().slice(0, 1_000) || "Suspension lifted by BoardCalls moderation.";
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "bans", "moderationActions", "notifications"], database => {
       expireBans(database, now);
       const actor = assertStaffRecord(database, adminId);
       const target = database.users.find(user => user.id === targetUserId);
@@ -300,8 +293,7 @@ export class ModerationService {
   async resolveReport(adminId, reportId, resolution) {
     const action = resolution === "dismiss" ? "dismissed" : "resolved";
     const now = this.now();
-    return this.store.mutate(database => {
-      ensure(database);
+    return mutateCollections(this.store, ["users", "reports", "moderationActions"], database => {
       assertStaffRecord(database, adminId);
       const report = database.reports.find(candidate => candidate.id === reportId);
       if (!report) throw new AccountError(404, "Report not found.", "REPORT_NOT_FOUND");
