@@ -9,7 +9,7 @@ class AppViewModelFactory(private val container: AppContainer) : ViewModelProvid
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = when {
         modelClass.isAssignableFrom(AuthenticationViewModel::class.java) -> {
-            AuthenticationViewModel(container.authenticationRepository) as T
+            AuthenticationViewModel(container.authenticationRepository, container.authApi) as T
         }
         modelClass.isAssignableFrom(MatchmakingViewModel::class.java) -> {
             MatchmakingViewModel(container.matchmakingRepository) as T

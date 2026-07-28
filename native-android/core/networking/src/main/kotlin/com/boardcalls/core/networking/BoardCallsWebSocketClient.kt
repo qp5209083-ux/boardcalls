@@ -5,6 +5,8 @@ import com.boardcalls.core.models.SocketStatus
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,8 +40,10 @@ class BoardCallsWebSocketClient(
         .build()
     private val mutableStatus = MutableStateFlow(SocketStatus.Disconnected)
     private val mutableEvents = MutableSharedFlow<SocketEvent>(extraBufferCapacity = EVENT_BUFFER_CAPACITY)
+    private val outbound = Channel<String>(OUTBOUND_QUEUE_CAPACITY, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var socket: WebSocket? = null
     private var reconnectJob: Job? = null
+    private var sendJob: Job? = null
     private var path: String? = null
     private var reconnectAttempt = 0
     private var closedByClient = false
@@ -53,20 +57,32 @@ class BoardCallsWebSocketClient(
         this.path = path
         reconnectAttempt = 0
         reconnectJob?.cancel()
+        sendJob?.cancel()
         socket?.close(NORMAL_CLOSE_CODE, "Replaced by client")
         socket = null
         open(path, reconnecting = false, generation = ++connectionGeneration)
+        sendJob = scope.launch {
+            for (payload in outbound) {
+                if (payload.length > MAX_PAYLOAD_SIZE) continue
+                socket?.send(payload)
+            }
+        }
     }
 
-    fun send(payload: String): Boolean = socket?.send(payload) == true
+    fun send(payload: String): Boolean {
+        if (payload.length > MAX_PAYLOAD_SIZE) return false
+        return outbound.trySend(payload).isSuccess
+    }
 
     fun disconnect() {
         closedByClient = true
         connectionGeneration++
         reconnectJob?.cancel()
-        reconnectJob = null
+        sendJob?.cancel()
+        sendJob = null
         socket?.close(NORMAL_CLOSE_CODE, "Client lifecycle stopped")
         socket = null
+        outbound.trySend(CLOSE_SENTINEL)
         mutableStatus.value = SocketStatus.Disconnected
     }
 
@@ -95,6 +111,10 @@ class BoardCallsWebSocketClient(
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (!isCurrent(generation, webSocket)) return
+            if (text.length > MAX_PAYLOAD_SIZE) {
+                webSocket.close(PAYLOAD_TOO_LARGE_CODE, "Payload exceeds maximum size")
+                return
+            }
             mutableEvents.tryEmit(SocketEvent.Text(text))
         }
 
@@ -120,14 +140,19 @@ class BoardCallsWebSocketClient(
         generation == connectionGeneration && webSocket === socket
 
     private fun scheduleReconnect(generation: Long) {
-        val reconnectPath = path ?: return
-        if (reconnectJob?.isActive == true) return
+        if (path == null || reconnectJob?.isActive == true) return
+        val policyResult = reconnectPolicy.delayMillis(reconnectAttempt)
+        if (!policyResult.shouldRetry) {
+            mutableStatus.value = SocketStatus.Disconnected
+            return
+        }
+        reconnectAttempt++
         mutableStatus.value = SocketStatus.Reconnecting
         reconnectJob = scope.launch {
-            delay(reconnectPolicy.delayMillis(reconnectAttempt++))
+            delay(policyResult.delayMs)
             if (!closedByClient && generation == connectionGeneration) {
                 reconnectJob = null
-                open(reconnectPath, reconnecting = true, generation = generation)
+                open(path!!, reconnecting = true, generation = generation)
             }
         }
     }
@@ -135,8 +160,13 @@ class BoardCallsWebSocketClient(
     private companion object {
         const val NORMAL_CLOSE_CODE = 1000
         const val REPLACED_CLOSE_CODE = 4001
+        const val PAYLOAD_TOO_LARGE_CODE = 4002
+        const val UNPARSEABLE_MESSAGE_CODE = 4003
         const val CONNECT_TIMEOUT_SECONDS = 10L
         const val PING_INTERVAL_SECONDS = 20L
         const val EVENT_BUFFER_CAPACITY = 32
+        const val OUTBOUND_QUEUE_CAPACITY = 64
+        const val MAX_PAYLOAD_SIZE = 256 * 1024
+        const val CLOSE_SENTINEL = ""
     }
 }

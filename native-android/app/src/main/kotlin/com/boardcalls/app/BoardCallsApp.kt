@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -29,51 +31,93 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.boardcalls.core.models.AuthenticationState
 import com.boardcalls.core.models.ConnectivityState
-import com.boardcalls.feature.authentication.LoginScreen
 import com.boardcalls.feature.authentication.AuthenticationViewModel
+import com.boardcalls.feature.authentication.LoginScreen
+import com.boardcalls.feature.authentication.OnboardingScreen
 import com.boardcalls.feature.game.GameScreen
 import com.boardcalls.feature.matchmaking.MatchmakingScreen
 import com.boardcalls.feature.matchmaking.MatchmakingViewModel
 import com.boardcalls.feature.profile.ProfileScreen
 import com.boardcalls.feature.settings.SettingsScreen
-import kotlinx.coroutines.delay
 
 private object Routes {
     const val Startup = "startup"
     const val Login = "login"
+    const val Onboarding = "onboarding"
     const val Home = "home"
     const val Matchmaking = "matchmaking"
     const val Game = "game"
     const val Profile = "profile"
     const val Settings = "settings"
 
-    val all = setOf(Startup, Login, Home, Matchmaking, Game, Profile, Settings)
+    val all = setOf(Startup, Login, Onboarding, Home, Matchmaking, Game, Profile, Settings)
 }
 
 @Composable
 fun BoardCallsApp(container: AppContainer, initialRoute: String? = null) {
     val navController = rememberNavController()
-    val viewModelFactory = AppViewModelFactory(container)
-    val route = initialRoute?.takeIf(Routes.all::contains) ?: Routes.Startup
+    val auth: AuthenticationViewModel = viewModel(factory = AppViewModelFactory(container))
+    val authState by auth.authState.collectAsStateWithLifecycle()
     val connectivity by container.connectivityObserver.state.collectAsStateWithLifecycle(ConnectivityState.Unavailable)
+    val route = initialRoute?.takeIf(Routes.all::contains) ?: Routes.Startup
+
+    LaunchedEffect(Unit) {
+        auth.initialize()
+    }
+
+    LaunchedEffect(authState) {
+        when (authState) {
+            is AuthenticationState.Unauthenticated -> {
+                container.webSocketClient.disconnect()
+                navController.navigate(Routes.Login) {
+                    popUpTo(0) { inclusive = true }
+                }
+            }
+            is AuthenticationState.Authenticated -> {
+                container.webSocketClient.connect("/api/social-realtime")
+                navController.navigate(Routes.Home) {
+                    popUpTo(0) { inclusive = true }
+                }
+            }
+            is AuthenticationState.NeedsOnboarding -> {
+                navController.navigate(Routes.Onboarding) {
+                    popUpTo(0) { inclusive = true }
+                }
+            }
+            else -> {}
+        }
+    }
+
     Scaffold { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             NavHost(navController = navController, startDestination = route) {
                 composable(Routes.Startup) {
-                    StartupScreen(hold = initialRoute == Routes.Startup) { navController.replaceWith(Routes.Login) }
+                    StartupScreen(authState)
                 }
                 composable(Routes.Login) {
-                    val authentication: AuthenticationViewModel = viewModel(factory = viewModelFactory)
-                    val session by authentication.session.collectAsStateWithLifecycle()
                     LoginScreen(
-                        hasStoredSession = session.authenticated,
-                        onOpenFoundation = { navController.replaceWith(Routes.Home) },
+                        authState = authState,
+                        googleClientId = auth.googleClientId(),
+                        onGoogleIdToken = { auth.onGoogleIdToken(it) },
                     )
                 }
-                composable(Routes.Home) { HomeScreen(navController) }
+                composable(Routes.Onboarding) {
+                    val user = (authState as? AuthenticationState.NeedsOnboarding)?.user
+                    OnboardingScreen(
+                        initialGender = user?.gender,
+                        onComplete = { username, gender ->
+                            auth.updateUsername(username)
+                            auth.updateGender(gender)
+                        },
+                    )
+                }
+                composable(Routes.Home) {
+                    HomeScreen(navController, auth)
+                }
                 composable(Routes.Matchmaking) {
-                    val matchmaking: MatchmakingViewModel = viewModel(factory = viewModelFactory)
+                    val matchmaking: MatchmakingViewModel = viewModel(factory = AppViewModelFactory(container))
                     val readiness by matchmaking.readiness.collectAsStateWithLifecycle()
                     MatchmakingScreen(
                         message = readiness.message,
@@ -100,13 +144,8 @@ fun BoardCallsApp(container: AppContainer, initialRoute: String? = null) {
     }
 }
 
-private fun NavHostController.replaceWith(route: String) {
-    navigate(route) { popUpTo(graph.startDestinationId) { inclusive = true } }
-}
-
 @Composable
-private fun StartupScreen(hold: Boolean, onReady: () -> Unit) {
-    if (!hold) LaunchedEffect(Unit) { delay(STARTUP_DELAY_MILLIS); onReady() }
+private fun StartupScreen(authState: AuthenticationState) {
     Box(Modifier.fillMaxSize().testTag("startup-screen"), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -119,32 +158,63 @@ private fun StartupScreen(hold: Boolean, onReady: () -> Unit) {
                 fontWeight = FontWeight.Black,
             )
             Text("BoardCalls", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black)
-            Text("Native foundation", color = MaterialTheme.colorScheme.primary)
+            when (authState) {
+                is AuthenticationState.Initializing -> CircularProgressIndicator(
+                    modifier = Modifier.padding(top = 16.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                is AuthenticationState.Authenticating -> {
+                    CircularProgressIndicator(modifier = Modifier.padding(top = 16.dp))
+                    Text("Signing in...", color = MaterialTheme.colorScheme.primary)
+                }
+                is AuthenticationState.Error -> Text(
+                    authState.message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+                else -> {}
+            }
         }
     }
 }
 
 @Composable
-private fun HomeScreen(navController: NavHostController) {
+private fun HomeScreen(navController: NavHostController, auth: AuthenticationViewModel) {
+    val authState by auth.authState.collectAsStateWithLifecycle()
+    val user = (authState as? AuthenticationState.Authenticated)?.user
+
     Column(
         Modifier.fillMaxSize().padding(24.dp).testTag("home-screen"),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Text("BoardCalls", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
-        Text("Native command center", color = MaterialTheme.colorScheme.primary)
+        user?.let {
+            Text("Welcome, ${it.username ?: "Player"}", color = MaterialTheme.colorScheme.primary)
+        }
         Card(
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         ) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Ready for the next move", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-                Text("Architecture, secure storage, connectivity, HTTP, and WebSocket foundations are active.")
+                Text("Ready to play", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                Text("Authentication, secure storage, and networking are active.")
                 Button(onClick = { navController.navigate(Routes.Matchmaking) }) { Text("Open matchmaking") }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             HomeCard("Profile", Modifier.weight(1f)) { navController.navigate(Routes.Profile) }
             HomeCard("Settings", Modifier.weight(1f)) { navController.navigate(Routes.Settings) }
+        }
+        Button(
+            onClick = { auth.signOut() },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
+        ) {
+            Text("Sign out")
         }
     }
 }
@@ -155,5 +225,3 @@ private fun HomeCard(label: String, modifier: Modifier, onClick: () -> Unit) {
         Text(label, modifier = Modifier.padding(vertical = 28.dp, horizontal = 16.dp), fontWeight = FontWeight.Bold)
     }
 }
-
-private const val STARTUP_DELAY_MILLIS = 700L
