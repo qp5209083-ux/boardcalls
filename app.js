@@ -68,6 +68,7 @@ const state = {
   gameId: null,
   opponent: null,
   matchRevision: -1,
+  matchSnapshotRevision: -1,
   matchRatingStart: null,
   ratingResult: null,
   matchPollTimer: null,
@@ -3511,9 +3512,12 @@ function messageTime(value) {
 function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   if (!match?.id) return;
   const sameMatch = state.gameId === match.id;
+  if (sameMatch && Number.isInteger(match.revision) && match.revision < state.matchSnapshotRevision) return;
   const previousHistoryLength = sameMatch ? state.game?.history?.length || 0 : 0;
-  const previousRevision = sameMatch ? state.matchRevision : -1;
+  const previousRevision = sameMatch ? state.matchSnapshotRevision : -1;
   const hadIncomingDrawOffer = state.incomingDrawOffer;
+  const hadPendingDrawOffer = state.drawOfferPending;
+  const previousMessageCount = sameMatch ? state.messages.length : 0;
   if (!sameMatch) clearBoardDrawings({ refresh: false });
   else if ((match.game?.history?.length || 0) !== previousHistoryLength) clearBoardDrawings({ refresh: false });
   if (!sameMatch) {
@@ -3537,7 +3541,8 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   state.opponent = match.opponent;
   state.setup = { ...state.setup, type: "online", minutes: match.minutes, mode: match.mode, rated: match.rated !== false };
   state.game = match.game;
-  state.matchRevision = match.revision;
+  state.matchSnapshotRevision = match.revision;
+  state.matchRevision = Number.isInteger(match.positionRevision) ? match.positionRevision : match.revision;
   state.clockSync = match.timing ? {
     turnDeadlineAt: match.timing.turnDeadlineAt,
     offsetMs: Number(match.timing.serverNow) - Date.now() + Math.max(0, Number(state.realtime.latency) || 0) / 2
@@ -3578,8 +3583,11 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
 
   if (state.incomingDrawOffer && !hadIncomingDrawOffer && state.game.status === "active") state.modal = "draw-response";
   const revisionChanged = previousRevision !== match.revision;
+  const metadataChanged = hadIncomingDrawOffer !== state.incomingDrawOffer
+    || hadPendingDrawOffer !== state.drawOfferPending
+    || previousMessageCount !== state.messages.length;
   const newestMove = sameMatch && state.game.history.length > previousHistoryLength ? state.game.history.at(-1) : null;
-  if (open || revisionChanged) {
+  if (open || revisionChanged || metadataChanged) {
     const needsFullRender = open || !sameMatch || hadIncomingDrawOffer !== state.incomingDrawOffer || state.game.status !== "active";
     if (needsFullRender) render();
     else renderGameLiveUpdate();

@@ -3,6 +3,10 @@ import { WebSocket, WebSocketServer } from "ws";
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const HEARTBEAT_MS = 30_000;
 const CLOCK_TICK_MS = 250;
+const MAX_BUFFERED_BYTES = 512 * 1024;
+const MAX_PENDING_MESSAGES = 32;
+const SOCKET_RATE_WINDOW_MS = 10_000;
+const MATCH_MESSAGE_TYPES = new Set(["ping", "move", "rematch-request", "rematch-response", "rematch-cancel", "call-ready", "call-state", "call-leave", "signal"]);
 
 function closeUpgrade(socket, status, message) {
   const body = String(message || "WebSocket connection rejected.");
@@ -17,8 +21,29 @@ function closeUpgrade(socket, status, message) {
 
 function send(socket, payload) {
   if (socket.readyState !== WebSocket.OPEN) return false;
+  if (socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+    socket.close(4008, "Real-time client is too slow.");
+    return false;
+  }
   socket.send(JSON.stringify(payload));
   return true;
+}
+
+function consumeSocketBudget(socket, scope, maximum, now = Date.now()) {
+  socket.rateBuckets ||= new Map();
+  if (socket.rateBuckets.size > 16) {
+    for (const [key, bucket] of socket.rateBuckets) if (bucket.expiresAt <= now) socket.rateBuckets.delete(key);
+  }
+  const current = socket.rateBuckets.get(scope);
+  const bucket = current && current.expiresAt > now ? current : { count: 0, expiresAt: now + SOCKET_RATE_WINDOW_MS };
+  bucket.count += 1;
+  socket.rateBuckets.set(scope, bucket);
+  return bucket.count <= maximum;
+}
+
+function rejectSocketFlood(socket) {
+  send(socket, { type: "error", code: "REALTIME_RATE_LIMITED", message: "Too many real-time requests." });
+  socket.close(4008, "Real-time rate limit exceeded.");
 }
 
 function shortText(value, maximum) {
@@ -73,7 +98,22 @@ export function createRealtimeService({
   const socketsByMatch = new Map();
   const socialSocketsByUser = new Map();
   const rematchTimers = new Map();
+  const userRateBudgets = new Map();
   const websocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
+
+  const userBudgetFor = userId => {
+    const now = Date.now();
+    if (userRateBudgets.size && userRateBudgets.size % 128 === 0) {
+      for (const [id, entry] of userRateBudgets) if (entry.expiresAt <= now) userRateBudgets.delete(id);
+    }
+    let budget = userRateBudgets.get(userId);
+    if (!budget) {
+      budget = { expiresAt: now + SOCKET_RATE_WINDOW_MS * 2 };
+      userRateBudgets.set(userId, budget);
+    }
+    budget.expiresAt = now + SOCKET_RATE_WINDOW_MS * 2;
+    return budget;
+  };
 
   const roomFor = matchId => {
     let room = socketsByMatch.get(matchId);
@@ -186,6 +226,11 @@ export function createRealtimeService({
     if (!message || typeof message.type !== "string") return;
 
     socket.isAlive = true;
+    const knownType = MATCH_MESSAGE_TYPES.has(message.type);
+    const operation = knownType ? message.type : "unknown";
+    const operationLimit = { ping: 30, move: 20, signal: 80, unknown: 10 }[operation] || 40;
+    if (!consumeSocketBudget(socket, `operation:${operation}`, operationLimit)) return rejectSocketFlood(socket);
+    if (!knownType) return send(socket, { type: "error", code: "INVALID_REALTIME_MESSAGE", message: "Unknown real-time message type." });
     if (message.type === "ping") {
       return send(socket, { type: "pong", sentAt: Number(message.sentAt) || 0, serverNow: Date.now() });
     }
@@ -197,6 +242,7 @@ export function createRealtimeService({
       socket.close(4003, "Account access restricted.");
       return;
     }
+    if (socket.cancelled || socket.replaced || socket.readyState !== WebSocket.OPEN) return;
 
     let match;
     try {
@@ -313,6 +359,32 @@ export function createRealtimeService({
     }
   };
 
+  const enqueueMessage = (socket, raw, handler) => {
+    if (!consumeSocketBudget(socket, "all", 120)
+      || !consumeSocketBudget(userBudgetFor(socket.user.id), "all", 160)
+      || (socket.pendingMessages || 0) >= MAX_PENDING_MESSAGES) {
+      rejectSocketFlood(socket);
+      return;
+    }
+    socket.pendingMessages = (socket.pendingMessages || 0) + 1;
+    socket.messageChain = (socket.messageChain || Promise.resolve())
+      .then(() => {
+        if (socket.cancelled || socket.replaced || socket.readyState !== WebSocket.OPEN) return;
+        return handler(socket, raw);
+      })
+      .catch(() => send(socket, { type: "error", code: "REALTIME_REQUEST_FAILED", message: "The real-time request failed." }))
+      .finally(() => { socket.pendingMessages = Math.max(0, (socket.pendingMessages || 1) - 1); });
+  };
+
+  const handleSocialMessage = async (socket, raw) => {
+    let message;
+    try { message = JSON.parse(raw.toString()); } catch { return; }
+    socket.isAlive = true;
+    if (!message || message.type !== "ping") return;
+    if (!consumeSocketBudget(socket, "operation:ping", 30)) return rejectSocketFlood(socket);
+    send(socket, { type: "pong", sentAt: Number(message.sentAt) || 0, serverNow: Date.now() });
+  };
+
   websocketServer.on("connection", async (socket, request, context) => {
     if (context.kind === "social") {
       socket.user = context.user;
@@ -323,6 +395,10 @@ export function createRealtimeService({
         sockets = new Set();
         socialSocketsByUser.set(socket.user.id, sockets);
       }
+      if (sockets.size >= 3) {
+        socket.close(4008, "Too many social connections.");
+        return;
+      }
       sockets.add(socket);
       let overview = null;
       try { overview = social ? await social.overview(socket.user.id) : null; } catch {}
@@ -330,13 +406,9 @@ export function createRealtimeService({
       broadcastSocialPresence(socket.user.id);
       broadcastOnlineCount();
       socket.on("pong", () => { socket.isAlive = true; });
-      socket.on("message", raw => {
-        let message;
-        try { message = JSON.parse(raw.toString()); } catch { return; }
-        socket.isAlive = true;
-        if (message?.type === "ping") send(socket, { type: "pong", sentAt: Number(message.sentAt) || 0, serverNow: Date.now() });
-      });
+      socket.on("message", raw => enqueueMessage(socket, raw, handleSocialMessage));
       socket.on("close", () => {
+        socket.cancelled = true;
         const current = socialSocketsByUser.get(socket.user.id);
         current?.delete(socket);
         if (!current?.size) socialSocketsByUser.delete(socket.user.id);
@@ -355,6 +427,7 @@ export function createRealtimeService({
     for (const existing of room) {
       if (existing.user.id === socket.user.id) {
         existing.replaced = true;
+        existing.cancelled = true;
         existing.close(4001, "Replaced by a newer match connection.");
       }
     }
@@ -372,8 +445,9 @@ export function createRealtimeService({
     broadcastPresence(socket.matchId);
 
     socket.on("pong", () => { socket.isAlive = true; });
-    socket.on("message", raw => { void handleMessage(socket, raw); });
+    socket.on("message", raw => enqueueMessage(socket, raw, handleMessage));
     socket.on("close", () => {
+      socket.cancelled = true;
       const currentRoom = socketsByMatch.get(socket.matchId);
       currentRoom?.delete(socket);
       if (!currentRoom?.size) socketsByMatch.delete(socket.matchId);

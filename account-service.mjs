@@ -148,19 +148,52 @@ const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const GOOGLE_ISSUERS = new Set(["accounts.google.com", "https://accounts.google.com"]);
 
 let googleJwksCache = null;
-export async function getGoogleJwks() {
-  if (googleJwksCache) return googleJwksCache;
-  const response = await fetch(GOOGLE_JWKS_URL);
-  if (!response.ok) throw new AccountError(502, "Could not verify Google identity.", "IDP_UNAVAILABLE");
-  googleJwksCache = (await response.json()).keys || [];
-  return googleJwksCache;
+let googleJwksInFlight = null;
+const googleUnknownKids = new Map();
+let googleJwksLastForcedAt = 0;
+const GOOGLE_UNKNOWN_KID_LIMIT = 128;
+const GOOGLE_FORCED_REFRESH_INTERVAL_MS = 10_000;
+
+export function googleJwksMaxAge(cacheControl) {
+  const value = String(cacheControl || "");
+  if (/\bno-store\b|\bno-cache\b/i.test(value)) return 0;
+  const match = /max-age=(\d+)/i.exec(value);
+  return match ? Math.min(Number(match[1]), 86_400) : 3_600;
+}
+
+export async function getGoogleJwks({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && googleJwksCache?.expiresAt > now) return googleJwksCache.keys;
+  if (googleJwksInFlight) return googleJwksInFlight;
+  googleJwksInFlight = (async () => {
+    const response = await fetch(GOOGLE_JWKS_URL, { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new AccountError(502, "Could not verify Google identity.", "IDP_UNAVAILABLE");
+    const payload = await response.json();
+    const keys = Array.isArray(payload.keys) ? payload.keys.filter(key => key?.kid && key.kty === "RSA") : [];
+    if (!keys.length) throw new AccountError(502, "Could not verify Google identity.", "IDP_UNAVAILABLE");
+    const maxAge = googleJwksMaxAge(response.headers.get("cache-control"));
+    googleJwksCache = { keys, expiresAt: Date.now() + maxAge * 1_000 };
+    for (const [kid, expiresAt] of googleUnknownKids) if (expiresAt <= Date.now()) googleUnknownKids.delete(kid);
+    return keys;
+  })();
+  try {
+    return await googleJwksInFlight;
+  } finally {
+    googleJwksInFlight = null;
+  }
 }
 
 function parseJwtPayload(token) {
   const parts = String(token || "").split(".");
   if (parts.length !== 3) throw new AccountError(400, "Invalid authentication token format.", "INVALID_CREDENTIALS");
-  const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
-  const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  } catch {
+    throw new AccountError(400, "Invalid authentication token format.", "INVALID_CREDENTIALS");
+  }
   const signature = Buffer.from(parts[2], "base64url");
   return { header, payload, signature, signedInput: `${parts[0]}.${parts[1]}` };
 }
@@ -180,16 +213,45 @@ function verifyJwtSignature({ signedInput, signature, header }, jwk) {
 export function verifyGoogleIdToken(idToken, clientId) {
   const parsed = parseJwtPayload(idToken);
   const { payload, header } = parsed;
+  const now = Math.floor(Date.now() / 1_000);
+  if (header.alg !== "RS256") throw new AccountError(401, "Unsupported Google token algorithm.", "INVALID_CREDENTIALS");
+  if (typeof header.kid !== "string" || !/^[a-z0-9_-]{1,128}$/i.test(header.kid)) {
+    throw new AccountError(401, "Invalid Google signing key identifier.", "INVALID_CREDENTIALS");
+  }
   if (payload.aud !== clientId) throw new AccountError(401, "Token audience mismatch.", "INVALID_CREDENTIALS");
   if (!GOOGLE_ISSUERS.has(payload.iss)) throw new AccountError(401, "Invalid token issuer.", "INVALID_CREDENTIALS");
+  if (!Number.isInteger(payload.exp) || payload.exp < now - 60) throw new AccountError(401, "Authentication token expired.", "INVALID_CREDENTIALS");
+  if (!Number.isInteger(payload.iat) || payload.iat > now + 60 || payload.iat < now - 7_200) throw new AccountError(401, "Invalid authentication token time.", "INVALID_CREDENTIALS");
   if (!payload.sub || !payload.email) throw new AccountError(401, "Incomplete identity token.", "INVALID_CREDENTIALS");
   if (payload.email_verified !== true) throw new AccountError(401, "Email not verified by Google.", "EMAIL_NOT_VERIFIED");
-  return function verify(keys) {
+  const verify = function verify(keys) {
     const key = keys.find(k => k.kid === header.kid);
     if (!key) throw new AccountError(502, "Could not verify token signature.", "IDP_UNAVAILABLE");
     verifyJwtSignature(parsed, key);
     return { sub: payload.sub, email: payload.email, name: payload.name || null };
   };
+  verify.keyId = header.kid;
+  return verify;
+}
+
+export async function verifyGoogleIdentity(idToken, clientId) {
+  const verify = verifyGoogleIdToken(idToken, clientId);
+  let keys = await getGoogleJwks();
+  if (keys.some(key => key.kid === verify.keyId)) return verify(keys);
+  if ((googleUnknownKids.get(verify.keyId) || 0) > Date.now()) {
+    throw new AccountError(401, "Unknown Google signing key.", "INVALID_CREDENTIALS");
+  }
+  if (Date.now() - googleJwksLastForcedAt < GOOGLE_FORCED_REFRESH_INTERVAL_MS) {
+    throw new AccountError(401, "Unknown Google signing key.", "INVALID_CREDENTIALS");
+  }
+  googleJwksLastForcedAt = Date.now();
+  keys = await getGoogleJwks({ force: true });
+  if (!keys.some(key => key.kid === verify.keyId)) {
+    while (googleUnknownKids.size >= GOOGLE_UNKNOWN_KID_LIMIT) googleUnknownKids.delete(googleUnknownKids.keys().next().value);
+    googleUnknownKids.set(verify.keyId, Date.now() + 60_000);
+    throw new AccountError(401, "Unknown Google signing key.", "INVALID_CREDENTIALS");
+  }
+  return verify(keys);
 }
 
 function publicUser(user) {
