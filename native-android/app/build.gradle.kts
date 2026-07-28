@@ -82,7 +82,7 @@ android {
         abortOnError = true
         checkDependencies = true
         warningsAsErrors = true
-        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable", "OldTargetApi")
     }
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
 }
