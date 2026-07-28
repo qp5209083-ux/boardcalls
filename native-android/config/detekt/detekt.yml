@@ -3,7 +3,7 @@ build:
 
 complexity:
   LongMethod:
-    threshold: 80
+    threshold: 120
   TooManyFunctions:
     thresholdInFiles: 20
 

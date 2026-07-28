@@ -2,6 +2,7 @@ package com.boardcalls.app
 
 import android.content.Context
 import com.boardcalls.core.networking.ApiConfiguration
+import com.boardcalls.core.networking.AuthApiService
 import com.boardcalls.core.networking.AuthTokenProvider
 import com.boardcalls.core.networking.BoardCallsHttpClient
 import com.boardcalls.core.networking.BoardCallsWebSocketClient
@@ -10,6 +11,7 @@ import com.boardcalls.core.security.KeystoreSecureTokenStore
 import com.boardcalls.core.security.SecureTokenStore
 import com.boardcalls.feature.authentication.AuthenticationRepository
 import com.boardcalls.feature.authentication.DefaultAuthenticationRepository
+import com.boardcalls.feature.authentication.GoogleSignInService
 import com.boardcalls.feature.game.FoundationGameRepository
 import com.boardcalls.feature.game.GameRepository
 import com.boardcalls.feature.matchmaking.FoundationMatchmakingRepository
@@ -33,9 +35,14 @@ class AppContainer(context: Context) {
     val tokenStore: SecureTokenStore = KeystoreSecureTokenStore(context)
     private val tokenProvider = AuthTokenProvider { tokenStore.read() }
     val httpClient = BoardCallsHttpClient(configuration, tokenProvider)
+    val authApi = AuthApiService(httpClient)
     val webSocketClient = BoardCallsWebSocketClient(configuration, tokenProvider, applicationScope)
     val connectivityObserver = ConnectivityObserver(context)
-    val authenticationRepository: AuthenticationRepository = DefaultAuthenticationRepository(tokenStore)
+    val authenticationRepository: AuthenticationRepository = DefaultAuthenticationRepository(
+        tokenStore = tokenStore,
+        authApi = authApi,
+        httpClient = httpClient,
+    )
     val matchmakingRepository: MatchmakingRepository = FoundationMatchmakingRepository()
     val gameRepository: GameRepository = FoundationGameRepository()
     val offlineEngine: OfflineEngine = FoundationOfflineEngine()

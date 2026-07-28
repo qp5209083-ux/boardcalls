@@ -1,5 +1,6 @@
 package com.boardcalls.core.networking
 
+import android.util.Log
 import com.boardcalls.core.models.ApiErrorPayload
 import com.boardcalls.core.models.AppError
 import java.io.IOException
@@ -22,17 +23,41 @@ class BoardCallsHttpClient(
     private val json: Json = defaultJson,
     client: OkHttpClient? = null,
 ) {
+    private val loggerTag = "BC-HTTP"
+
     private val client = client ?: OkHttpClient.Builder()
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            try {
+                Log.v(loggerTag, "${request.method} ${request.url.encodedPath}")
+            } catch (_: RuntimeException) { }
+            val response = chain.proceed(request)
+            if (response.code == 401 && request.header(TOKEN_HEADER) != null) {
+                try {
+                    Log.w(loggerTag, "Received 401 for ${request.method} ${request.url.encodedPath} - session rejected")
+                } catch (_: RuntimeException) { }
+                onSessionRejected?.invoke()
+            }
+            response
+        }
         .build()
+
+    var onSessionRejected: (() -> Unit)? = null
 
     suspend fun get(path: String): NetworkResult<String> = execute(path, "GET", null)
 
     suspend fun post(path: String, body: String = "{}"): NetworkResult<String> = execute(path, "POST", body)
+
+    suspend fun put(path: String, body: String): NetworkResult<String> = execute(path, "PUT", body)
+
+    suspend fun patch(path: String, body: String): NetworkResult<String> = execute(path, "PATCH", body)
+
+    suspend fun delete(path: String): NetworkResult<String> = execute(path, "DELETE", null)
 
     suspend fun execute(path: String, method: String, body: String?): NetworkResult<String> {
         val request = request(path, method, body)
@@ -54,7 +79,10 @@ class BoardCallsHttpClient(
             .url(url)
             .header("Accept", JSON_MEDIA_TYPE)
             .header("Origin", configuration.nativeOrigin)
-        tokenProvider.token()?.takeIf(String::isNotBlank)?.let { builder.header(TOKEN_HEADER, it) }
+        val token = tokenProvider.token()
+        if (!token.isNullOrBlank()) {
+            builder.header(TOKEN_HEADER, token)
+        }
         val requestBody = body?.toRequestBody(JSON_MEDIA_TYPE.toMediaType())
         return builder.method(method, requestBody).build()
     }
