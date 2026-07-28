@@ -10,14 +10,10 @@ function readCollections(store, collections, callback) {
     : store.read(callback);
 }
 
-function ensure(database) {
-  database.friendships ||= [];
-  database.friendRequests ||= [];
-  database.blocks ||= [];
-  database.notifications ||= [];
-  database.challenges ||= [];
-  database.bans ||= [];
-  database.moderationActions ||= [];
+function mutateCollections(store, collections, callback) {
+  return typeof store.mutateCollections === "function"
+    ? store.mutateCollections(collections, callback)
+    : store.mutate(callback);
 }
 
 function pair(left, right) {
@@ -115,7 +111,6 @@ export class SocialService {
 
   async overview(userId) {
     return readCollections(this.store, ["users", "friendships", "friendRequests", "blocks", "notifications", "challenges"], database => {
-      ensure(database);
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       const friendIds = database.friendships.filter(friendship => friendship.userIds?.includes(userId))
@@ -160,7 +155,6 @@ export class SocialService {
   async publicProfile(viewerId, inputUsername) {
     const username = String(inputUsername || "").trim().toLowerCase();
     return readCollections(this.store, ["users", "friendships", "friendRequests", "blocks", "games", "bans", "moderationActions"], database => {
-      ensure(database);
       database.games ||= [];
       const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);
       if (!target?.username) throw new AccountError(404, "Player not found.", "PLAYER_NOT_FOUND");
@@ -239,8 +233,7 @@ export class SocialService {
   async sendFriendRequest(userId, inputUsername) {
     const username = String(inputUsername || "").trim().toLowerCase();
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "blocks", "friendships", "friendRequests", "notifications"], database => {
       const sender = database.users.find(candidate => candidate.id === userId);
       const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);
       if (!target) throw new AccountError(404, "User not found.", "USER_NOT_FOUND");
@@ -268,13 +261,12 @@ export class SocialService {
   async respondFriendRequest(userId, requestId, action) {
     if (!['accept', 'decline', 'block'].includes(action)) throw new AccountError(400, "Choose a valid friend request action.", "INVALID_FRIEND_ACTION");
     if (action === "block") {
-      const request = await this.store.read(database => (database.friendRequests || []).find(candidate => candidate.id === requestId && candidate.toUserId === userId));
+      const request = await readCollections(this.store, ["friendRequests"], database => (database.friendRequests || []).find(candidate => candidate.id === requestId && candidate.toUserId === userId));
       if (!request) throw new AccountError(404, "Friend request not found.", "FRIEND_REQUEST_NOT_FOUND");
       return this.blockUser(userId, request.fromUserId);
     }
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "blocks", "friendships", "friendRequests", "notifications"], database => {
       const request = database.friendRequests.find(candidate => candidate.id === requestId && candidate.toUserId === userId && candidate.status === "pending");
       if (!request) throw new AccountError(404, "Friend request not found.", "FRIEND_REQUEST_NOT_FOUND");
       const sender = database.users.find(candidate => candidate.id === request.fromUserId);
@@ -298,8 +290,7 @@ export class SocialService {
   }
 
   async removeFriend(userId, friendId) {
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["friendships"], database => {
       const before = database.friendships.length;
       database.friendships = database.friendships.filter(friendship => !hasPair(friendship, userId, friendId));
       if (database.friendships.length === before) throw new AccountError(404, "Friend not found.", "FRIEND_NOT_FOUND");
@@ -311,8 +302,7 @@ export class SocialService {
 
   async blockUser(userId, blockedId) {
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "blocks", "friendships", "friendRequests", "challenges"], database => {
       const target = database.users.find(candidate => candidate.id === blockedId);
       if (!target || blockedId === userId) throw new AccountError(404, "User not found.", "USER_NOT_FOUND");
       if (!database.blocks.some(block => block.blockerId === userId && block.blockedId === blockedId)) {
@@ -335,14 +325,13 @@ export class SocialService {
 
   async blockByUsername(userId, inputUsername) {
     const username = String(inputUsername || "").trim().toLowerCase();
-    const blockedId = await this.store.read(database => database.users.find(candidate => candidate.username?.toLowerCase() === username)?.id || null);
+    const blockedId = await readCollections(this.store, ["users"], database => database.users.find(candidate => candidate.username?.toLowerCase() === username)?.id || null);
     if (!blockedId) throw new AccountError(404, "Player not found.", "PLAYER_NOT_FOUND");
     return this.blockUser(userId, blockedId);
   }
 
   async unblockUser(userId, blockedId) {
-    await this.store.mutate(database => {
-      ensure(database);
+    await mutateCollections(this.store, ["blocks"], database => {
       const before = database.blocks.length;
       database.blocks = database.blocks.filter(block => !(block.blockerId === userId && block.blockedId === blockedId));
       if (before === database.blocks.length) throw new AccountError(404, "Blocked user not found.", "BLOCK_NOT_FOUND");
@@ -352,8 +341,7 @@ export class SocialService {
   }
 
   async markNotificationsRead(userId, notificationId = null) {
-    await this.store.mutate(database => {
-      ensure(database);
+    await mutateCollections(this.store, ["notifications"], database => {
       for (const entry of database.notifications) {
         if (entry.userId === userId && (!notificationId || entry.id === notificationId)) entry.read = true;
       }
@@ -365,8 +353,7 @@ export class SocialService {
   async createChallenge(userId, friendId, inputSettings) {
     const settings = normalizeChallengeSettings(inputSettings);
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "friendships", "blocks", "challenges", "notifications"], database => {
       const challenger = database.users.find(candidate => candidate.id === userId);
       const target = database.users.find(candidate => candidate.id === friendId);
       if (!target || !database.friendships.some(friendship => hasPair(friendship, userId, friendId))) {
@@ -394,8 +381,7 @@ export class SocialService {
   async respondChallenge(userId, challengeId, action) {
     if (!['accept', 'decline'].includes(action)) throw new AccountError(400, "Choose a valid challenge response.", "INVALID_CHALLENGE_ACTION");
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["users", "friendships", "blocks", "challenges", "notifications"], database => {
       const challenge = database.challenges.find(candidate => candidate.id === challengeId && candidate.toUserId === userId);
       if (!challenge) throw new AccountError(404, "Challenge not found.", "CHALLENGE_NOT_FOUND");
       const challenger = database.users.find(candidate => candidate.id === challenge.fromUserId);
@@ -437,8 +423,7 @@ export class SocialService {
 
   async cancelChallenge(userId, challengeId) {
     const now = this.now();
-    const result = await this.store.mutate(database => {
-      ensure(database);
+    const result = await mutateCollections(this.store, ["challenges"], database => {
       const challenge = database.challenges.find(candidate => candidate.id === challengeId && candidate.fromUserId === userId && candidate.status === "pending");
       if (!challenge) throw new AccountError(404, "Challenge not found.", "CHALLENGE_NOT_FOUND");
       challenge.status = "cancelled";
@@ -457,8 +442,7 @@ export class SocialService {
       if (affected.length) await this.publish(affected, { type: "challenge-expired" });
       return expired.length;
     }
-    const affected = await this.store.mutate(database => {
-      ensure(database);
+    const affected = await mutateCollections(this.store, ["challenges", "notifications"], database => {
       const userIds = new Set();
       for (const challenge of database.challenges) {
         if (challenge.status !== "pending" || challenge.expiresAt > now) continue;

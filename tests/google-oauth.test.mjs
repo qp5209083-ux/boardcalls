@@ -224,6 +224,11 @@ test("unlinkProvider removes a linked provider", async t => {
   const app = await createTestService();
   t.after(() => app.close());
 
+  await app.accounts.signup({
+    email: "unlink@example.com",
+    password: "unlink-test-password",
+    gender: "male"
+  });
   const result = await app.accounts.oauthLogin({
     provider: "google",
     providerUserId: "unlink-test-user",

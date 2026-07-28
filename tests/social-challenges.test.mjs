@@ -65,12 +65,12 @@ test("friend and challenge activity is pushed live and creates the configured pr
   const incomingPush = nextUpdate(secondSocket, "friend-request");
   await request(app, "/api/friends", { method: "POST", cookie: first.cookie, body: { username: "SocialTwo" } });
   const incoming = await incomingPush;
-  assert.equal(incoming.overview.incomingRequests[0].player.username, "SocialOne");
+  assert.equal(incoming.overview.incomingRequests[0].player.username, "socialone");
 
   const acceptedPush = nextUpdate(firstSocket, "friend-request-accept");
   const accepted = await request(app, `/api/friend-requests/${incoming.overview.incomingRequests[0].id}/accept`, { method: "POST", cookie: second.cookie, body: {} });
   assert.equal(accepted.response.status, 200);
-  assert.equal((await acceptedPush).overview.friends[0].username, "SocialTwo");
+  assert.equal((await acceptedPush).overview.friends[0].username, "socialtwo");
 
   const challengePush = nextUpdate(secondSocket, "challenge-created");
   const challenged = await request(app, "/api/challenges", { method: "POST", cookie: first.cookie, body: { friendId: second.user.id, minutes: 3, mode: "call", rated: false, color: "w" } });

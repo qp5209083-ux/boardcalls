@@ -44,7 +44,7 @@ test("public profiles are shareable, privacy-filtered, and relationship-aware", 
   const guest = await request(app, "/api/public-profiles/PublicAlex");
   assert.equal(guest.response.status, 200);
   assert.equal(guest.payload.profile.relationship.status, "guest");
-  assert.equal(guest.payload.profile.username, "PublicAlex");
+  assert.equal(guest.payload.profile.username, "publicalex");
   const guestJSON = JSON.stringify(guest.payload.profile);
   assert.doesNotMatch(guestJSON, /alex\.public@|password|session|preferences|notifications|blockedUsers/i);
   assert.equal(Object.hasOwn(guest.payload.profile, "id"), false);

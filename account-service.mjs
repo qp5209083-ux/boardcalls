@@ -54,7 +54,7 @@ export function createEmptyDatabase() {
   return {
     version: 7,
     users: [], pending: [], sessions: [], resets: [], passwordChanges: [],
-    friendships: [], friendRequests: [], blocks: [], notifications: [], challenges: [],
+    identityProviders: [], friendships: [], friendRequests: [], blocks: [], notifications: [], challenges: [],
     conversations: [], directMessages: [], messageReads: [],
     games: [], practiceGames: [], reports: [], bans: [], moderationActions: []
   };
@@ -64,6 +64,12 @@ function readCollections(store, collections, callback) {
   return typeof store.readCollections === "function"
     ? store.readCollections(collections, callback)
     : store.read(callback);
+}
+
+function mutateCollections(store, collections, callback) {
+  return typeof store.mutateCollections === "function"
+    ? store.mutateCollections(collections, callback)
+    : store.mutate(callback);
 }
 
 function userPreferences(user) {
@@ -409,6 +415,10 @@ export class AccountStore {
     return result;
   }
 
+  async mutateCollections(_collections, callback) {
+    return this.mutate(callback);
+  }
+
   async read(callback) {
     await this.queue;
     return callback(structuredClone(this.data));
@@ -437,7 +447,7 @@ export class AccountService {
     const language = LANGUAGES.has(inputLanguage) ? inputLanguage : "en";
     const passwordHash = await hashPassword(password);
     const now = this.now();
-    const result = await this.store.mutate(database => {
+    const result = await mutateCollections(this.store, ["users", "pending", "sessions"], database => {
       if (database.users.some(user => user.email === email)) throw new AccountError(409, ACCOUNT_ERRORS.accountExists, "ACCOUNT_EXISTS");
       database.pending = database.pending.filter(record => record.email !== email);
       const user = {
@@ -479,7 +489,7 @@ export class AccountService {
     validateEmail(email);
     const now = this.now();
     try {
-      return await this.store.mutate(async database => {
+      return await mutateCollections(this.store, ["users", "sessions"], async database => {
         const user = database.users.find(candidate => candidate.email === email);
         this.logAuthEvent({ event: "login.lookup", found: Boolean(user), storageAvailable: true });
         if (!user) throw new AccountError(404, ACCOUNT_ERRORS.accountMissing, "ACCOUNT_NOT_FOUND");
@@ -507,7 +517,7 @@ export class AccountService {
       const user = await this.store.sessionUser(tokenHash, now);
       return user ? publicUser(user) : null;
     }
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users", "sessions"], database => {
       database.sessions = database.sessions.filter(session => session.expiresAt > now);
       const session = database.sessions.find(candidate => safeHexEqual(candidate.tokenHash, tokenHash));
       if (!session) return null;
@@ -525,17 +535,17 @@ export class AccountService {
       await this.store.deleteSession(tokenHash);
       return;
     }
-    await this.store.mutate(database => {
+    await mutateCollections(this.store, ["sessions"], database => {
       database.sessions = database.sessions.filter(session => !safeHexEqual(session.tokenHash, tokenHash));
     });
   }
 
   async updateUsername(userId, input) {
-    const user = await this.store.read(database => database.users.find(candidate => candidate.id === userId));
+    const user = await readCollections(this.store, ["users"], database => database.users.find(candidate => candidate.id === userId));
     if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
     const username = validateUsername(input, user.role, user.email);
     const now = this.now();
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users"], database => {
       if (database.users.some(user => user.id !== userId && user.username?.toLowerCase() === username.toLowerCase())) {
         throw new AccountError(409, "That username is already taken.", "USERNAME_TAKEN");
       }
@@ -550,7 +560,7 @@ export class AccountService {
   async updateAvatar(userId, dataUrl) {
     avatarBuffer(dataUrl);
     const now = this.now();
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users"], database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       user.avatar = dataUrl;
@@ -570,7 +580,7 @@ export class AccountService {
     for (const key of NOTIF_KEYS) {
       if (Object.hasOwn(input, key) && typeof input[key] !== "boolean") throw new AccountError(400, `${key} must be on or off.`, "INVALID_NOTIFICATION_PREFERENCE");
     }
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users"], database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       user.preferences = {
@@ -592,7 +602,7 @@ export class AccountService {
 
   async updateGender(userId, inputGender) {
     const gender = validateGender(inputGender);
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users"], database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       user.gender = gender;
@@ -605,7 +615,7 @@ export class AccountService {
     const raw = String(inputCountryCode || "").trim();
     const countryCode = raw ? normalizeCountryCode(raw) : null;
     if (raw && !countryCode) throw new AccountError(400, "Choose a valid country.", "INVALID_COUNTRY");
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users"], database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       user.countryCode = countryCode;
@@ -618,7 +628,7 @@ export class AccountService {
     const allowedCategories = new Set(["harassment", "username", "cheating", "other"]);
     const normalizedCategory = allowedCategories.has(category) ? category : "other";
     const now = this.now();
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users", "reports"], database => {
       database.reports ||= [];
       const reporter = database.users.find(user => user.id === reporterId);
       const target = database.users.find(user => user.id === targetUserId);
@@ -642,7 +652,7 @@ export class AccountService {
       throw new AccountError(400, "Completed game data is invalid.", "INVALID_GAME_RECORD");
     }
     const now = this.now();
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users", "games"], database => {
       database.games ||= [];
       const existing = database.games.find(game => game.id === input.id);
       if (existing) return { recorded: false, ratingResults: ratingResultsForRecord(existing) };
@@ -717,7 +727,7 @@ export class AccountService {
       ? input.status : replay.status;
     replay.winner = replay.status !== "active" && (input.winner === "w" || input.winner === "b") ? input.winner : null;
     const now = this.now();
-    return this.store.mutate(database => {
+    return mutateCollections(this.store, ["users", "practiceGames"], database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       database.practiceGames ||= [];
@@ -837,7 +847,7 @@ export class AccountService {
       return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
     }
     const now = this.now();
-    return this.store.mutate(async database => {
+    return mutateCollections(this.store, ["users", "resets"], async database => {
       const user = database.users.find(candidate => candidate.email === email);
       this.logAuthEvent({ event: "password-reset.lookup", found: Boolean(user), validEmail: true });
       if (!user) return { accepted: true, retryAfter: Math.ceil(CODE_COOLDOWN_MS / 1000) };
@@ -865,7 +875,7 @@ export class AccountService {
   async verifyPasswordReset({ email: inputEmail, code }) {
     const email = normalizeEmail(inputEmail);
     const now = this.now();
-    const result = await this.store.mutate(database => {
+    const result = await mutateCollections(this.store, ["resets"], database => {
       const record = database.resets.find(candidate => candidate.email === email);
       const problem = verifyCodeRecord(record, code, now);
       if (problem) {
@@ -885,7 +895,7 @@ export class AccountService {
     validatePassword(password);
     const passwordHash = await hashPassword(password);
     const now = this.now();
-    const result = await this.store.mutate(database => {
+    const result = await mutateCollections(this.store, ["users", "sessions", "resets"], database => {
       const record = database.resets.find(candidate => candidate.email === email);
       const problem = verifyProofRecord(record, proof, now);
       if (problem) return { problem };
@@ -910,7 +920,7 @@ export class AccountService {
 
   async requestPasswordChange(userId, currentPassword = null) {
     const now = this.now();
-    return this.store.mutate(async database => {
+    return mutateCollections(this.store, ["users", "passwordChanges"], async database => {
       const user = database.users.find(candidate => candidate.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       const recent = database.passwordChanges.find(record => record.userId === userId && record.expiresAt > now);
@@ -935,7 +945,7 @@ export class AccountService {
 
   async verifyPasswordChange({ userId, code }) {
     const now = this.now();
-    const result = await this.store.mutate(database => {
+    const result = await mutateCollections(this.store, ["passwordChanges"], database => {
       const record = database.passwordChanges.find(candidate => candidate.userId === userId);
       const problem = verifyCodeRecord(record, code, now);
       if (problem) {
@@ -955,7 +965,7 @@ export class AccountService {
     const passwordHash = await hashPassword(password);
     const now = this.now();
     const currentTokenHash = rawToken ? hashToken(rawToken) : null;
-    const result = await this.store.mutate(database => {
+    const result = await mutateCollections(this.store, ["users", "sessions", "passwordChanges"], database => {
       const record = database.passwordChanges.find(candidate => candidate.userId === userId);
       const problem = verifyProofRecord(record, proof, now);
       if (problem) return { problem };
@@ -978,7 +988,7 @@ export class AccountService {
     if (!providerUserId) throw new AccountError(400, "Provider identity is required.", "INVALID_CREDENTIALS");
     const normalizedEmail = email ? normalizeEmail(email) : null;
 
-    const result = await this.store.mutate(database => {
+    const result = await mutateCollections(this.store, ["users", "pending", "sessions", "identityProviders"], database => {
       const existingProvider = (database.identityProviders || []).find(
         p => p.provider === provider && p.providerUserId === providerUserId
       );
@@ -1032,13 +1042,13 @@ export class AccountService {
   }
 
   async getLinkedProviders(userId) {
-    const database = await this.store.read();
+    const database = await readCollections(this.store, ["identityProviders"], database => database);
     const providers = (database.identityProviders || []).filter(p => p.userId === userId);
     return providers.map(p => ({ provider: p.provider, email: p.email, createdAt: p.createdAt }));
   }
 
   async unlinkProvider(userId, provider) {
-    const result = await this.store.mutate(database => {
+    const result = await mutateCollections(this.store, ["users", "identityProviders"], database => {
       const user = database.users.find(u => u.id === userId);
       if (!user) throw new AccountError(404, "Account not found.", "ACCOUNT_NOT_FOUND");
       const hasPassword = user.passwordHash && user.passwordHash.length > 0;

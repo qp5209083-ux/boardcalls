@@ -5,6 +5,7 @@ import { createGame, playMove, resignGame, timeoutGame } from "./chess-engine.js
 
 const WAITING_TTL_MS = 30_000;
 const REMATCH_TTL_MS = 45_000;
+const COMPLETED_MATCH_TTL_MS = 10 * 60_000;
 const CHAT_BLOCKED_WORDS = ["idiot", "nazi", "racist", "fuck", "shit"];
 
 function matchError(status, message, code) {
@@ -42,10 +43,11 @@ function normalizeSettings(input = {}) {
 }
 
 export class MatchService {
-  constructor({ now = () => Date.now(), random = Math.random, rematchTtlMs = REMATCH_TTL_MS } = {}) {
+  constructor({ now = () => Date.now(), random = Math.random, rematchTtlMs = REMATCH_TTL_MS, completedMatchTtlMs = COMPLETED_MATCH_TTL_MS } = {}) {
     this.now = now;
     this.random = random;
     this.rematchTtlMs = Math.max(1_000, Number(rematchTtlMs) || REMATCH_TTL_MS);
+    this.completedMatchTtlMs = Math.max(1, Number(completedMatchTtlMs) || COMPLETED_MATCH_TTL_MS);
     this.waiting = new Map();
     this.matches = new Map();
     this.userMatches = new Map();
@@ -59,12 +61,41 @@ export class MatchService {
     }
   }
 
+  cleanupMatches(now = this.now()) {
+    const completed = [];
+    for (const match of this.matches.values()) {
+      if (match.game.status === "active") this.syncClock(match, now);
+      if (match.game.status !== "active" && !match.historyRecorded && !match.historyRecording) completed.push(match);
+    }
+    for (const request of this.rematchRequests.values()) {
+      if (request.status === "pending" && request.expiresAt <= now) this.expireRematch(request.id);
+      if (request.status !== "pending" && request.updatedAt + this.completedMatchTtlMs <= now) {
+        this.rematchRequests.delete(request.id);
+        if (this.rematchByMatch.get(request.previousMatchId) === request.id) this.rematchByMatch.delete(request.previousMatchId);
+      }
+    }
+    let removed = 0;
+    for (const [matchId, match] of this.matches) {
+      if (match.game.status === "active" || !match.historyRecorded || match.updatedAt + this.completedMatchTtlMs > now) continue;
+      const request = this.rematchRequests.get(this.rematchByMatch.get(matchId));
+      if (request?.status === "pending") continue;
+      this.matches.delete(matchId);
+      this.rematchByMatch.delete(matchId);
+      for (const player of Object.values(match.players)) {
+        if (this.userMatches.get(player.id) === matchId) this.userMatches.delete(player.id);
+      }
+      removed += 1;
+    }
+    return { completed, removed };
+  }
+
   activeMatchFor(userId) {
     const id = this.userMatches.get(userId);
     return id ? this.matches.get(id) || null : null;
   }
 
   createPrivateMatch(challenger, receiver, input = {}) {
+    this.cleanupMatches();
     if (!challenger?.id || !receiver?.id || challenger.id === receiver.id) {
       throw matchError(400, "Private match players are invalid.", "INVALID_PRIVATE_MATCH_PLAYERS");
     }
@@ -107,6 +138,7 @@ export class MatchService {
     if (!user.username) throw matchError(409, "Choose your BoardCalls username before joining matchmaking.", "USERNAME_REQUIRED");
     const settings = normalizeSettings(input);
     const now = this.now();
+    this.cleanupMatches(now);
     this.cleanupWaiting(now);
 
     const previous = this.activeMatchFor(user.id);
@@ -158,6 +190,7 @@ export class MatchService {
 
   status(user) {
     if (!user?.id) throw matchError(401, "Please log in to continue.", "AUTH_REQUIRED");
+    this.cleanupMatches();
     const match = this.activeMatchFor(user.id);
     if (match) {
       if (match.game.status !== "active") {
@@ -181,6 +214,7 @@ export class MatchService {
   }
 
   getForUser(matchId, userId) {
+    this.cleanupMatches();
     const match = this.matches.get(matchId);
     if (!match || !Object.values(match.players).some(player => player.id === userId)) {
       throw matchError(404, "Match not found.", "MATCH_NOT_FOUND");
@@ -317,9 +351,8 @@ export class MatchService {
     return match.players.w.id === userId ? "w" : match.players.b.id === userId ? "b" : null;
   }
 
-  syncClock(match) {
-    if (match.game.status !== "active") return this.now();
-    const now = this.now();
+  syncClock(match, now = this.now()) {
+    if (match.game.status !== "active") return now;
     const color = match.game.turn;
     const elapsed = Math.max(0, (now - match.turnStartedAt) / 1000);
     match.game.clocks[color] = Math.max(0, match.game.clocks[color] - elapsed);
