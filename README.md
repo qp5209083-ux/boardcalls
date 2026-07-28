@@ -8,7 +8,7 @@ Yes. Deploy BoardCalls as a **Node.js web service**, not a static site.
 
 The HTML, CSS, images, `app.js`, `chess-engine.js`, and `analysis-worker.js` are static assets, but `server.mjs` provides account/session APIs, password recovery, avatar storage, health checks, and move validation. Those features cannot run on static-only hosting.
 
-Supported runtime: Node.js 22 or newer.
+Supported runtime: Node.js 22.9.0 or newer with npm 11.16.0.
 
 ## Run locally
 
@@ -140,7 +140,7 @@ Estimated Game Ratings are calculated from actual accuracy, centipawn loss, clas
 Repository: `https://github.com/qp5209083-ux/boardcalls`
 
 1. In Render, keep or create a **Web Service** connected to the repository.
-2. Set the runtime to Node and use Node.js 22 or newer.
+2. Set the runtime to Node and use Node.js 22.9.0 or newer with npm 11.16.0.
 3. Use these service commands:
 
    | Setting | Value |

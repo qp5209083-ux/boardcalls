@@ -19,7 +19,7 @@
     "db:bootstrap-owner": "node scripts/bootstrap-owner.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.9.0"
   },
   "dependencies": {
     "@capacitor/app": "8.1.1",

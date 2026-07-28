@@ -40,7 +40,8 @@ Prior Android/APK implementation was removed entirely:
 
 ## Prerequisites
 
-- **Node.js**: 22 or newer
+- **Node.js**: 22.9.0 or newer
+- **npm**: 11.16.0
 - **JDK**: 17 or newer (OpenJDK recommended)
 - **Android Studio**: Hedgehog (2023.1) or newer
 - **Android SDK**: API 34+ with Build Tools 34+
