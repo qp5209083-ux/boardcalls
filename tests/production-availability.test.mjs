@@ -66,3 +66,17 @@ test("health stays lightweight and reports a stalled database without hanging th
   assert.equal(payload.databaseConnection, "unavailable");
   assert.ok(Date.now() - startedAt < 250);
 });
+
+test("Chessground browser assets are served from the existing asset boundary", async t => {
+  const app = await startAvailabilityServer();
+  t.after(() => app.close());
+  const [index, adapter, chessground, styles] = await Promise.all([
+    fetch(`${app.baseURL}/`),
+    fetch(`${app.baseURL}/assets/chessground/boardcalls-adapter.js`),
+    fetch(`${app.baseURL}/assets/chessground/chessground.js`),
+    fetch(`${app.baseURL}/assets/chessground/chessground.base.css`)
+  ]);
+  assert.deepEqual([index.status, adapter.status, chessground.status, styles.status], [200, 200, 200, 200]);
+  assert.match(await index.text(), /assets\/chessground\/chessground\.base\.css/);
+  assert.match(await adapter.text(), /import \{ Chessground \} from "\.\/chessground\.js"/);
+});

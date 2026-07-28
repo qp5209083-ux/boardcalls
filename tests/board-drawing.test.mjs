@@ -136,6 +136,7 @@ test("beginBoardDrawing is RMB-only and rejects left-click and draw mode", async
   );
   assert.match(drawingStartHandler, /desktopBoardDrawingAvailable\(event\.pointerType\)/);
   assert.match(drawingStartHandler, /event\.pointerType === "mouse" && event\.button === 2/);
+  assert.match(drawingStartHandler, /drawingSquareAtPoint\(event\.clientX, event\.clientY\)/, "Chessground hit testing feeds the existing drawing controller");
   assert.doesNotMatch(drawingStartHandler, /drawModePress|boardDrawMode/);
   assert.doesNotMatch(drawingStartHandler, /pathMode|pathWaypoints/);
 });
