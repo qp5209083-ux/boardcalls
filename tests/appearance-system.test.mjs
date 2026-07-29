@@ -54,8 +54,17 @@ test("BoardCalls Red is the default board and legacy green preferences migrate s
 
 test("six distinct per-piece SVG sets are available with safe legacy fallback", async () => {
   assert.equal(DEFAULT_PIECE_SET, "classic-realistic");
-  assert.deepEqual(pieceSets.map(set => set.id), ["classic-realistic", "minimal", "tournament", "luxury", "futuristic", "heritage"]);
+  assert.deepEqual(pieceSets.map(set => set.id), ["classic-realistic", "minimal", "tournament", "luxury", "heritage", "futuristic"]);
+  assert.deepEqual(pieceSets.map(set => set.name), [
+    "BoardCalls Classic",
+    "Modern Minimal",
+    "Tournament Bold",
+    "Scandinavian Line",
+    "Ancient Heritage",
+    "Geometric"
+  ]);
   assert.deepEqual(PIECE_ROLES, ["pawn", "knight", "bishop", "rook", "queen", "king"]);
+  assert.equal(PIECE_ROLES.length * 2, 12, "each six-role set renders white and black variants");
   assert.equal(normalizePieceSet("luxury"), "luxury");
   assert.equal(normalizePieceSet("heritage"), "heritage");
   assert.equal(normalizePieceSet("staunton"), "classic-realistic");
@@ -73,8 +82,13 @@ test("six distinct per-piece SVG sets are available with safe legacy fallback", 
       assert.ok(details.size > 150);
       assert.match(source, /viewBox="0 0 100 100"/);
       assert.doesNotMatch(source, /<text|<image|data:/i);
+      assert.doesNotMatch(source, /<linearGradient|<radialGradient|<filter|<metadata/i);
       roleSources.get(role).push(source);
     }
+  }
+  for (const role of PIECE_ROLES) {
+    const scandinavian = await readFile(new URL(`../assets/chesspieces/luxury/${role}.svg`, import.meta.url), "utf8");
+    assert.match(scandinavian, /fill="none"/, `Scandinavian ${role} must retain its line-led identity`);
   }
   for (const sources of roleSources.values()) assert.equal(new Set(sources).size, 6);
   const rootAssets = await readdir(new URL("../assets/chesspieces/", import.meta.url), { withFileTypes: true });
@@ -108,6 +122,9 @@ test("quick theme, board, and piece switching avoid the full renderer and Chessg
     assert.doesNotMatch(block, /\brender\(\)/);
     assert.doesNotMatch(block, /destroyChessgrounds|syncChessgroundBoards/);
   }
+  assert.doesNotMatch(piecesBlock, /premove|drag|clock|WebSocket|state\.game|gameState/i);
+  assert.match(piecesBlock, /applyPieceSetPreference/);
+  assert.match(app, /function applyPieceSetPreference[\s\S]*localStorage\.setItem\("boardcall:piece-set"/);
   assert.match(themeBlock, /applyThemePreference\(next\)/);
   assert.match(themeBlock, /body: \{ theme: next \}/);
   assert.match(piecesBlock, /applyPieceSetPreference\(next\)/);
@@ -143,7 +160,7 @@ test("settings preview and mobile selectors remain lightweight, accessible, and 
   assert.match(styles, /\.public-appearance-controls \{ position: fixed/);
   assert.match(styles, /\.theme-logo-dark \{ visibility: hidden/);
   assert.match(styles, /data-theme="dark"\] \.theme-logo-dark \{ visibility: visible/);
-  assert.match(styles, /@media \(max-width: 390px\)[\s\S]*\.piece-set-gallery \{ grid-template-columns: 1fr/);
+  assert.match(styles, /@media \(max-width: 620px\)[\s\S]*\.piece-set-gallery \{ grid-template-columns: 1fr/);
   assert.match(styles, /\.settings-layout \{ grid-template-columns: 1fr/);
   assert.match(styles, /overflow-x: clip/);
   assert.match(styles, /@media \(forced-colors: active\)/);

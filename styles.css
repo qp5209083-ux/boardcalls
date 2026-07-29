@@ -592,14 +592,14 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-primary);
 .piece-set-piece.white {
   --piece-fill:var(--piece-white-fill);
   --piece-edge:var(--piece-white-edge);
-  filter:drop-shadow(0 3px 2px rgba(33,17,19,.32));
+  filter:drop-shadow(0 1.5px 1px rgba(33,17,19,.28));
 }
 .boardcalls-chessground cg-board piece.black,
 .boardcalls-chessground piece.ghost.black,
 .piece-set-piece.black {
   --piece-fill:var(--piece-black-fill);
   --piece-edge:var(--piece-black-edge);
-  filter:drop-shadow(0 3px 2px rgba(30,10,13,.42));
+  filter:drop-shadow(0 1.5px 1px rgba(30,10,13,.34));
 }
 .board-keyboard-grid { z-index: 12; pointer-events: none; }
 .board-keyboard-square { min-width: 0; min-height: 0; padding: 0; border: 0; outline: 0; background: transparent; pointer-events: none; }
