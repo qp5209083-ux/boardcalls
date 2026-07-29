@@ -7,7 +7,7 @@ import com.boardcalls.core.networking.SocialSocket
 import com.boardcalls.feature.authentication.AuthenticationRepository
 import com.boardcalls.feature.game.GameRepository
 import com.boardcalls.feature.matchmaking.MatchmakingRepository
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
 
 interface AppDependencies {
     val configuration: ApiConfiguration
@@ -15,6 +15,6 @@ interface AppDependencies {
     val authenticationRepository: AuthenticationRepository
     val matchmakingRepository: MatchmakingRepository
     val gameRepository: GameRepository
-    val connectivityState: StateFlow<ConnectivityState>
+    val connectivityState: Flow<ConnectivityState>
     val socialSocket: SocialSocket
 }
