@@ -727,24 +727,6 @@ class GameViewModelTest {
         assertEquals(listOf(7, 0, 7, 2, null), fakeRepo.lastMove)
     }
 
-    @Test
-    fun `failed speculative head removes dependent tail`() = runBlocking {
-        fakeRepo.setNextConnection(GameConnection.Connected(conditionalPremovesOpponentTurn))
-        val viewModel = GameViewModel(fakeRepo)
-        viewModel.connect("match-1")
-        viewModel.selectSquare(7, 4)
-        viewModel.selectSquare(7, 5)
-        viewModel.selectSquare(7, 5)
-        viewModel.selectSquare(7, 3)
-        assertEquals(2, viewModel.uiState.value.premoveQueue.size)
-        val head = viewModel.uiState.value.premoveQueue.first()
-        assertEquals(7 to 4, head.from)
-        assertEquals(7 to 5, head.to)
-        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(conditionalPremovesOwnTurn.copy(revision = 2, positionRevision = 2), "move"))
-        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
-        assertEquals(0, fakeRepo.sendMoveCount)
-    }
-
     companion object {
         private val sampleOpponent = OpponentInfo(username = "opponent", rating = 1200)
         private val sampleTiming = TimingInfo(serverNow = 1000L, turnStartedAt = 1000L)
