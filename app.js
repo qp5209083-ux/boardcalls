@@ -11,6 +11,7 @@
   playMove,
   premoveMovesFor,
   resignGame,
+  speculativePremoveMovesFor,
   timeoutGame,
   toAlgebraic
 } from "./chess-engine.js";
@@ -1487,7 +1488,7 @@ function allBoardMoves(game, color, { premove = false } = {}) {
   for (let row = 0; row < 8; row += 1) {
     for (let col = 0; col < 8; col += 1) {
       if (game.board[row][col]?.color !== color) continue;
-      moves.push(...(premove ? premoveMovesFor(game, row, col) : legalMovesFor(game, row, col)));
+      moves.push(...(premove ? speculativePremoveMovesFor(game, row, col) : legalMovesFor(game, row, col)));
     }
   }
   return moves;
@@ -3877,6 +3878,7 @@ function projectedPremoveGame() {
     projected.turn = state.playerColor;
     projected.status = "active";
     projected.winner = null;
+    if (projected.board[queued.to.row]?.[queued.to.col]?.color === state.playerColor) projected.board[queued.to.row][queued.to.col] = null;
     if (!playMove(projected, queued)) break;
   }
   projected.turn = state.playerColor;
@@ -3892,10 +3894,11 @@ function rebuildPremoveQueueFrom(game, queue) {
     projected.turn = state.playerColor;
     projected.status = "active";
     projected.winner = null;
-    const legalForQueue = premoveMovesFor(projected, queued.from.row, queued.from.col).find(move =>
+    const legalForQueue = speculativePremoveMovesFor(projected, queued.from.row, queued.from.col).find(move =>
       move.to.row === queued.to.row && move.to.col === queued.to.col && (move.promotion || null) === (queued.promotion || null)
     );
     if (!legalForQueue) continue;
+    if (projected.board[queued.to.row][queued.to.col]?.color === state.playerColor) projected.board[queued.to.row][queued.to.col] = null;
     const record = playMove(projected, legalForQueue);
     if (!record) continue;
     rebuilt.push(queued);
@@ -4002,7 +4005,7 @@ function handleSquare(row, col) {
     const projectedPiece = projected.board[row]?.[col];
     if (projectedPiece?.color === state.playerColor) {
       state.premoveSelection = { row, col };
-      state.premoveLegal = premoveMovesFor(projected, row, col);
+      state.premoveLegal = speculativePremoveMovesFor(projected, row, col);
     } else {
       state.premoveSelection = null;
       state.premoveLegal = [];
@@ -4324,7 +4327,14 @@ async function openPracticeReview(gameId) {
 }
 
 app.addEventListener("contextmenu", event => {
-  if (desktopBoardDrawingAvailable(event.pointerType) && event.target.closest(".chess-board")) event.preventDefault();
+  if (event.target.closest(".chess-board")) {
+    event.preventDefault();
+    if (state.view === "game" && state.premoves.length) {
+      clearPremove();
+      renderGameLiveUpdate();
+      toast(t("toast.premovesCleared", "Premoves cleared"));
+    }
+  }
 });
 app.addEventListener("pointerdown", clearBoardDrawingsOnPrimaryPointer);
 app.addEventListener("pointerdown", beginBoardDrawing);
@@ -4348,6 +4358,19 @@ document.addEventListener("keydown", event => {
     toast(t("toast.premovesCleared", "Premoves cleared"));
   }
 });
+
+function handleRightClickBoard(event) {
+  if (event.button !== 2) return;
+  const board = event.target.closest(".chess-board");
+  if (!board || state.view !== "game" || !state.premoves.length) return;
+  event.preventDefault();
+  clearPieceDrag();
+  clearPremove();
+  renderGameLiveUpdate();
+  toast(t("toast.premovesCleared", "Premoves cleared"));
+}
+
+app.addEventListener("pointerdown", handleRightClickBoard);
 
 app.addEventListener("click", async event => {
   if (Date.now() < dragRuntime.suppressClickUntil && event.target.closest("[data-square]")) {

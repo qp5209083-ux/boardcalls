@@ -97,3 +97,50 @@ test("application exposes queue undo and transform-based drag cleanup", async ()
   assert.match(source, /translate3d\(\$\{dragRuntime\.x\}px, \$\{dragRuntime\.y\}px, 0\)/);
   assert.match(source, /lostpointercapture", clearPieceDrag/);
 });
+
+test("application supports conditional premoves onto friendly-occupied squares", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  assert.match(source, /speculativePremoveMovesFor/);
+  assert.match(source, /import \{[\s\S]*speculativePremoveMovesFor[\s\S]*\} from/);
+  const appQueue = source.slice(source.indexOf("function rebuildPremoveQueueFrom"), source.indexOf("function rebuildPremoveTailAfterHeadDrop"));
+  assert.match(appQueue, /speculativePremoveMovesFor/, "rebuild uses speculative moves");
+  const projected = source.slice(source.indexOf("function projectedPremoveGame"), source.indexOf("function rebuildPremoveQueueFrom"));
+  assert.match(projected, /projected\.board\[queued\.to\.row\]\?\.\[queued\.to\.col\]\?\.color === state\.playerColor/, "projection clears friendly piece at destination");
+  const allMoves = source.slice(source.indexOf("function allBoardMoves"), source.indexOf("function chessgroundAnimationDuration"));
+  assert.match(allMoves, /speculativePremoveMovesFor/, "Chessground destinations use speculative moves");
+});
+
+test("right-click clears premoves and prevents context menu on the board", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  assert.match(source, /function handleRightClickBoard/);
+  assert.match(source, /event\.button !== 2/);
+  assert.match(source, /\.closest\("\.chess-board"\)/);
+  assert.match(source, /clearPieceDrag\(\)[\s\S]{0,60}clearPremove\(\)/, "RMB clears drag and premoves");
+});
+
+test("right-click context menu stays intact outside the board", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const ctxSection = source.slice(source.indexOf("addEventListener(\"contextmenu\""), source.indexOf("addEventListener(\"pointerdown\", clearBoardDrawingsOnPrimaryPointer)"));
+  assert.match(ctxSection, /\.chess-board/, "contextmenu checked only inside chess-board");
+});
+
+test("no duplicate lostpointercapture listener exists", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const lpc = source.match(/lostpointercapture/g);
+  assert.ok(lpc);
+  assert.equal(lpc.length, 1, "single lostpointercapture registration");
+});
+
+test("conditional premove source uses speculativePremoveMovesFor in handleSquare", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const handleSquare = source.slice(source.indexOf("function handleSquare"), source.indexOf("function clearPieceDrag"));
+  assert.match(handleSquare, /speculativePremoveMovesFor/, "off-turn selection uses speculative moves");
+  assert.match(handleSquare, /legalMovesFor\(state\.game/, "normal moves still use strict legalMovesFor");
+});
+
+test("attemptPremove still uses strict legalMovesFor for execution", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const attempt = source.slice(source.indexOf("async function attemptPremove"), source.indexOf("function choosePromotion"));
+  assert.match(attempt, /legalMovesFor\(state\.game/, "execution validation remains strict");
+  assert.doesNotMatch(attempt, /speculativePremoveMovesFor/, "queue-entry lenient function not used at execution");
+});

@@ -593,6 +593,155 @@ class GameViewModelTest {
         assertTrue(viewModel.uiState.value.actionState is GameActionState.Resigning)
     }
 
+    @Test
+    fun `conditional king premove onto friendly knight square is accepted off-turn`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(conditionalPremovesOpponentTurn))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 4)
+        viewModel.selectSquare(7, 5)
+        val queued = viewModel.uiState.value.premoveQueue.singleOrNull()
+        assertEquals(7 to 4, queued?.from)
+        assertEquals(7 to 5, queued?.to)
+        assertEquals(0, fakeRepo.sendMoveCount)
+    }
+
+    @Test
+    fun `normal on-turn king move onto friendly square remains illegal`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(conditionalPremovesOwnTurn))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 4)
+        assertEquals(emptySet<Any>(), viewModel.uiState.value.legalSquares)
+        assertNull(viewModel.uiState.value.premoveQueue.firstOrNull())
+    }
+
+    @Test
+    fun `conditional king premove executes when friendly knight is captured and king move is legal`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(conditionalPremovesOpponentTurn))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 4)
+        viewModel.selectSquare(7, 5)
+        val boardAfterCapture = conditionalBoard.map { it.toMutableList() }.toMutableList()
+        boardAfterCapture[7][5] = null
+        val afterCapture = conditionalPremovesOwnTurn.copy(
+            game = conditionalGameState.copy(board = boardAfterCapture),
+            revision = 2,
+            positionRevision = 2,
+        )
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(afterCapture, "move"))
+        assertEquals(1, fakeRepo.sendMoveCount)
+        assertEquals(listOf(7, 4, 7, 5, null), fakeRepo.lastMove)
+    }
+
+    @Test
+    fun `conditional king premove is discarded when friendly knight remains`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(conditionalPremovesOpponentTurn))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 4)
+        viewModel.selectSquare(7, 5)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(conditionalPremovesOwnTurn.copy(revision = 2, positionRevision = 2), "move"))
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
+        assertEquals(0, fakeRepo.sendMoveCount)
+    }
+
+    @Test
+    fun `conditional premove discarded when another friendly piece occupies destination after opponent move`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(conditionalPremovesOpponentTurn))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 4)
+        viewModel.selectSquare(7, 5)
+        val boardWithOtherPiece = conditionalBoard.map { it.toMutableList() }.toMutableList()
+        boardWithOtherPiece[7][5] = Piece("q", "w")
+        val afterOpponent = conditionalPremovesOwnTurn.copy(
+            game = conditionalGameState.copy(board = boardWithOtherPiece),
+            revision = 2,
+            positionRevision = 2,
+        )
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(afterOpponent, "move"))
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
+        assertEquals(0, fakeRepo.sendMoveCount)
+    }
+
+    @Test
+    fun `knight premove onto friendly occupied destination accepted at queue time`() {
+        val whiteNf5 = conditionalBoard.map { it.toMutableList() }.toMutableList()
+        whiteNf5[6][5] = Piece("n", "w")
+        val snap = conditionalPremovesOpponentTurn.copy(
+            game = conditionalGameState.copy(board = whiteNf5),
+        )
+        fakeRepo.setNextConnection(GameConnection.Connected(snap))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(6, 5)
+        viewModel.selectSquare(7, 5)
+        assertEquals(1, viewModel.uiState.value.premoveQueue.size)
+        assertEquals(6 to 5, viewModel.uiState.value.premoveQueue.first().from)
+        assertEquals(7 to 5, viewModel.uiState.value.premoveQueue.first().to)
+    }
+
+    @Test
+    fun `speculative sliding premove through currently occupied path discarded if path stays blocked`() = runBlocking {
+        val rank8Empty = conditionalBoard.map { it.toMutableList() }.toMutableList()
+        for (c in 1..3) rank8Empty[7][c] = null
+        rank8Empty[7][0] = Piece("r", "w")
+        rank8Empty[7][1] = Piece("n", "w")
+        val snap = conditionalPremovesOpponentTurn.copy(game = conditionalGameState.copy(board = rank8Empty))
+        fakeRepo.setNextConnection(GameConnection.Connected(snap))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 0)
+        viewModel.selectSquare(7, 2)
+        assertEquals(1, viewModel.uiState.value.premoveQueue.size)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(
+            snap.copy(game = snap.game.copy(turn = "w"), revision = 2, positionRevision = 2), "move"
+        ))
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
+        assertEquals(0, fakeRepo.sendMoveCount)
+    }
+
+    @Test
+    fun `speculative sliding premove executes when path becomes clear`() = runBlocking {
+        val rank8Empty = conditionalBoard.map { it.toMutableList() }.toMutableList()
+        for (c in 1..3) rank8Empty[7][c] = null
+        rank8Empty[7][0] = Piece("r", "w")
+        rank8Empty[7][1] = Piece("n", "w")
+        val snap = conditionalPremovesOpponentTurn.copy(game = conditionalGameState.copy(board = rank8Empty))
+        fakeRepo.setNextConnection(GameConnection.Connected(snap))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 0)
+        viewModel.selectSquare(7, 2)
+        val boardAfterClear = rank8Empty.map { it.toMutableList() }.toMutableList()
+        boardAfterClear[7][1] = null
+        val afterOpponent = snap.copy(
+            game = snap.game.copy(board = boardAfterClear, turn = "w"),
+            revision = 2,
+            positionRevision = 2,
+        )
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(afterOpponent, "move"))
+        assertEquals(1, fakeRepo.sendMoveCount)
+        assertEquals(listOf(7, 0, 7, 2, null), fakeRepo.lastMove)
+    }
+
+    @Test
+    fun `failed speculative head removes dependent tail and preserves independent items`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(conditionalPremovesOpponentTurn))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 4)
+        viewModel.selectSquare(7, 5)
+        viewModel.selectSquare(7, 3)
+        viewModel.selectSquare(7, 1)
+        assertEquals(2, viewModel.uiState.value.premoveQueue.size)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(conditionalPremovesOwnTurn.copy(revision = 2, positionRevision = 2), "move"))
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
+        assertEquals(0, fakeRepo.sendMoveCount)
+    }
+
     companion object {
         private val sampleOpponent = OpponentInfo(username = "opponent", rating = 1200)
         private val sampleTiming = TimingInfo(serverNow = 1000L, turnStartedAt = 1000L)
@@ -622,6 +771,20 @@ class GameViewModelTest {
             positionRevision = 1,
         )
         private val opponentTurnSnapshot = sampleSnapshot.copy(game = sampleGameState.copy(turn = "b"))
+
+        private val conditionalBoard: List<List<Piece?>> = List(8) { row ->
+            List(8) { col ->
+                when (row to col) {
+                    7 to 4 -> Piece("k", "w")
+                    7 to 5 -> Piece("n", "w")
+                    0 to 0 -> Piece("k", "b")
+                    else -> null
+                }
+            }
+        }
+        private val conditionalGameState = sampleGameState.copy(board = conditionalBoard, turn = "b")
+        private val conditionalPremovesOpponentTurn = sampleSnapshot.copy(game = conditionalGameState)
+        private val conditionalPremovesOwnTurn = sampleSnapshot.copy(game = conditionalGameState.copy(turn = "w"))
 
         private fun gameWithPawnAt(row: Int, col: Int, color: String): GameState {
             val board = List(8) { MutableList<Piece?>(8) { null } }

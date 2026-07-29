@@ -24,14 +24,30 @@ object ChessRules {
 
     fun premoveMovesFor(game: GameState, row: Int, col: Int): List<ChessMove> {
         val piece = game.board.getPiece(row, col) ?: return emptyList()
-        val moves = pseudoMovesFor(game, row, col).toMutableList()
+        val permissiveBoard = game.board.mapIndexed { r, rowArr ->
+            rowArr.mapIndexed { c, cell ->
+                if (cell != null && cell.color == piece.color && cell.type != "k" && !(r == row && c == col)) null else cell
+            }
+        }
+        val moves = pseudoMovesFor(game.copy(board = permissiveBoard), row, col).toMutableList()
         if (piece.type == "p") {
             val direction = if (piece.color == "w") -1 else 1
             val promotionRow = if (piece.color == "w") 0 else 7
             for (dc in listOf(-1, 1)) {
                 val toRow = row + direction
                 val toCol = col + dc
-                if (!inside(toRow, toCol) || game.board.getPiece(toRow, toCol) != null) continue
+                if (!inside(toRow, toCol)) continue
+                val target = game.board.getPiece(toRow, toCol)
+                if (target != null) {
+                    if (target.color == piece.color && target.type != "k") {
+                        if (toRow == promotionRow) {
+                            for (promotion in listOf("q", "r", "b", "n")) moves += ChessMove(row, col, toRow, toCol, promotion = promotion)
+                        } else {
+                            moves += ChessMove(row, col, toRow, toCol)
+                        }
+                    }
+                    continue
+                }
                 if (toRow == promotionRow) {
                     for (promotion in listOf("q", "r", "b", "n")) {
                         moves += ChessMove(row, col, toRow, toCol, promotion = promotion)
