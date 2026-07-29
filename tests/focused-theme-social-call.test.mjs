@@ -3,21 +3,37 @@ import { readFile, stat } from "node:fs/promises";
 import test from "node:test";
 import { languageOptions, translate } from "../i18n.js";
 
-test("the supplied light and dark BoardCalls logo assets are theme-aware on every app shell", async () => {
-  const [app, styles, index, themeInit, light, dark] = await Promise.all([
+test("the supplied red light and dark BoardCalls logos are optimized and theme-aware on every app shell", async () => {
+  const [app, styles, index, themeInit, manifest, vectorIcon, light, dark, lightWeb, darkWeb, pwaIcon] = await Promise.all([
     readFile(new URL("../app.js", import.meta.url), "utf8"),
     readFile(new URL("../styles.css", import.meta.url), "utf8"),
     readFile(new URL("../index.html", import.meta.url), "utf8"),
     readFile(new URL("../theme-init.js", import.meta.url), "utf8"),
+    readFile(new URL("../manifest.webmanifest", import.meta.url), "utf8"),
+    readFile(new URL("../assets/boardcall-app-icon.svg", import.meta.url), "utf8"),
     stat(new URL("../assets/boardcalls-logo-light.jpg", import.meta.url)),
-    stat(new URL("../assets/boardcalls-logo-dark.jpg", import.meta.url))
+    stat(new URL("../assets/boardcalls-logo-dark.jpg", import.meta.url)),
+    stat(new URL("../assets/boardcalls-logo-light-192.webp", import.meta.url)),
+    stat(new URL("../assets/boardcalls-logo-dark-192.webp", import.meta.url)),
+    stat(new URL("../assets/boardcalls-app-icon-512.png", import.meta.url))
   ]);
   assert.ok(light.size > 100_000);
   assert.ok(dark.size > 100_000);
+  assert.ok(lightWeb.size < light.size / 10);
+  assert.ok(darkWeb.size < dark.size / 10);
+  assert.ok(pwaIcon.size > 50_000);
   for (const source of [app, index]) {
-    assert.match(source, /boardcalls-logo-light\.jpg/);
-    assert.match(source, /boardcalls-logo-dark\.jpg/);
+    assert.match(source, /boardcalls-logo-light-192\.webp/);
+    assert.match(source, /boardcalls-logo-dark-192\.webp/);
   }
+  assert.match(index, /manifest\.webmanifest/);
+  assert.match(index, /id="app-favicon"/);
+  assert.match(app, /querySelector\("#app-favicon"\)[\s\S]*boardcalls-logo-/);
+  assert.match(themeInit, /querySelector\("#app-favicon"\)[\s\S]*boardcalls-logo-/);
+  assert.match(manifest, /boardcalls-app-icon-192\.png/);
+  assert.match(manifest, /boardcalls-app-icon-512\.png/);
+  assert.match(vectorIcon, /#b95255/);
+  assert.doesNotMatch(vectorIcon, /#00aa62|#078b5c/);
   assert.match(styles, /:root\[data-theme="dark"\] \.theme-logo-light/);
   assert.match(styles, /:root\[data-theme="dark"\] \.theme-logo-dark/);
   assert.match(themeInit, /prefers-color-scheme: dark/);

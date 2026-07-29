@@ -6,14 +6,15 @@
     <meta name="theme-color" content="#faf7f6" />
     <meta name="description" content="BoardCalls — competitive chess with chat, voice, and optional video." />
     <title>BoardCalls — Play. Talk. Improve.</title>
-    <link rel="icon" type="image/jpeg" media="(prefers-color-scheme: light)" href="/assets/boardcalls-logo-light.jpg" />
-    <link rel="icon" type="image/jpeg" media="(prefers-color-scheme: dark)" href="/assets/boardcalls-logo-dark.jpg" />
+    <link id="app-favicon" rel="icon" type="image/webp" href="/assets/boardcalls-logo-light-64.webp" />
+    <link rel="apple-touch-icon" href="/assets/boardcalls-app-icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <script src="/theme-init.js"></script>
     <link rel="stylesheet" href="/assets/chessground/chessground.base.css" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div id="app"><main class="boot-shell"><section class="boot-card" role="status" aria-live="polite"><div class="boot-brand"><span class="brand-mark theme-logo" aria-hidden="true"><img class="theme-logo-light" src="/assets/boardcalls-logo-light.jpg" alt=""><img class="theme-logo-dark" src="/assets/boardcalls-logo-dark.jpg" alt=""></span><span>Board<i>Calls</i></span></div><span class="boot-spinner" aria-hidden="true"></span><div><h1 id="boot-title">Loading BoardCalls...</h1><p id="boot-message">Preparing your board and secure session.</p></div><button id="boot-retry" class="boot-retry" type="button" hidden>Retry</button></section></main></div>
+    <div id="app"><main class="boot-shell"><section class="boot-card" role="status" aria-live="polite"><div class="boot-brand"><span class="brand-mark theme-logo" aria-hidden="true"><img class="theme-logo-light" src="/assets/boardcalls-logo-light-192.webp" alt="" width="192" height="192"><img class="theme-logo-dark" src="/assets/boardcalls-logo-dark-192.webp" alt="" width="192" height="192"></span><span>Board<i>Calls</i></span></div><span class="boot-spinner" aria-hidden="true"></span><div><h1 id="boot-title">Loading BoardCalls...</h1><p id="boot-message">Preparing your board and secure session.</p></div><button id="boot-retry" class="boot-retry" type="button" hidden>Retry</button></section></main></div>
     <div id="toast-region" class="toast-region" aria-live="polite"></div>
     <script src="/boot.js" defer></script>
     <script type="module" src="/app.js"></script>
