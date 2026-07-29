@@ -95,7 +95,7 @@ fun LoginScreen(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("google-sign-in-button"),
                     enabled = authState !is AuthenticationState.Authenticating,
                 ) {
                     if (authState is AuthenticationState.Authenticating) {

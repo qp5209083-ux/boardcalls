@@ -26,13 +26,18 @@ sealed interface SocketEvent {
     data class Failure(val error: AppError) : SocketEvent
 }
 
+interface SocialSocket {
+    fun connect(path: String)
+    fun disconnect()
+}
+
 class BoardCallsWebSocketClient(
     private val configuration: ApiConfiguration,
     private val tokenProvider: AuthTokenProvider,
     private val scope: CoroutineScope,
     private val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
     client: OkHttpClient? = null,
-) {
+) : SocialSocket {
     private val client = client ?: OkHttpClient.Builder()
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -52,7 +57,7 @@ class BoardCallsWebSocketClient(
     val status: StateFlow<SocketStatus> = mutableStatus.asStateFlow()
     val events: SharedFlow<SocketEvent> = mutableEvents.asSharedFlow()
 
-    fun connect(path: String) {
+    override fun connect(path: String) {
         closedByClient = false
         this.path = path
         reconnectAttempt = 0
@@ -74,7 +79,7 @@ class BoardCallsWebSocketClient(
         return outbound.trySend(payload).isSuccess
     }
 
-    fun disconnect() {
+    override fun disconnect() {
         closedByClient = true
         connectionGeneration++
         reconnectJob?.cancel()
