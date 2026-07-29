@@ -13,7 +13,7 @@ data class ChessMove(
     val castle: String? = null,
 )
 
-@Suppress("CyclomaticComplexMethod", "ComplexCondition")
+@Suppress("CyclomaticComplexMethod", "ComplexCondition", "TooManyFunctions")
 object ChessRules {
     fun legalMovesFor(game: GameState, row: Int, col: Int): List<ChessMove> {
         val piece = game.board.getPiece(row, col) ?: return emptyList()
@@ -48,6 +48,24 @@ object ChessRules {
         legalMovesFor(game, premove.from.first, premove.from.second).find { move ->
             move.toRow == premove.to.first && move.toCol == premove.to.second && move.promotion == premove.promotion
         }
+
+    fun projectPremove(game: GameState, premove: QueuedPremove, playerColor: String): GameState? {
+        val move = premoveMovesFor(game.copy(turn = playerColor, status = "active", winner = null), premove.from.first, premove.from.second)
+            .find { it.toRow == premove.to.first && it.toCol == premove.to.second && it.promotion == premove.promotion }
+            ?: return null
+        return game.copy(
+            board = boardAfterMove(game.board, move),
+            turn = playerColor,
+            status = "active",
+            winner = null,
+        )
+    }
+
+    fun projectedGame(game: GameState, queue: List<QueuedPremove>, playerColor: String): GameState {
+        var projected = game.copy(turn = playerColor, status = "active", winner = null)
+        for (queued in queue) projected = projectPremove(projected, queued, playerColor) ?: break
+        return projected.copy(turn = playerColor, status = "active", winner = null)
+    }
 
     private fun pseudoMovesFor(game: GameState, row: Int, col: Int): List<ChessMove> {
         val board = game.board

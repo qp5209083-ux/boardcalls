@@ -27,6 +27,7 @@ import { boardToFen, destroyChessgrounds, keyToSquare, squareToKey, syncChessgro
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
 const applicationStartedAt = Date.now();
+let premoveSequence = 0;
 const nativeConfig = window.__BOARDCALL_NATIVE_CONFIG__ || {};
 const apiOrigin = typeof nativeConfig.apiOrigin === "string" ? nativeConfig.apiOrigin.replace(/\/$/, "") : "";
 const publicOrigin = typeof nativeConfig.publicOrigin === "string" ? nativeConfig.publicOrigin.replace(/\/$/, "") : window.location.origin;
@@ -34,6 +35,7 @@ function getApiBaseUrl() { if (apiOrigin) return apiOrigin; if (nativeConfig.isN
 const STARTING_RATING = 400;
 const THEME_MODES = new Set(["system", "light", "dark", "midnight"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
+const PREMOVE_QUEUE_CAP = 100;
 const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
 const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "system";
 const initialBoardTheme = (() => {
@@ -221,6 +223,9 @@ const dragRuntime = {
   sourcePiece: null,
   ghost: null,
   moved: false,
+  frame: 0,
+  x: 0,
+  y: 0,
   suppressClickUntil: 0
 };
 
@@ -1465,7 +1470,7 @@ function gameView() {
       ${playerRow(state.playerColor, false)}
     </aside>
     ${mobileCallStageHTML()}
-    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>${t("game.undo","Undo")}</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? t("game.drawOffered","Draw offered") : `½ ${t("game.offerDraw")}`}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="cancel-premove">${t("game.clearPremoves2", "Clear premoves ({count})", { count: state.premoves.length })}</button>` : ""}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} ${t("game.resign")}</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="${t("game.flipBoard","Flip board")}">${icon("rotate",15)}</button></div></section>
+    <section class="board-wrap"><div class="turn-banner">${turnBannerContentHTML()}</div>${boardHTML(state.game.board)}<div class="board-actions">${state.setup.type === "practice" ? `<button class="btn btn-light btn-sm" data-action="practice-undo" ${!state.practice.setup.allowUndo || state.game.history.length < 2 ? "disabled" : ""}>${t("game.undo","Undo")}</button>` : `<button class="btn btn-light btn-sm" data-action="offer-draw" ${state.drawOfferPending ? "disabled" : ""}>${state.drawOfferPending ? t("game.drawOffered","Draw offered") : `½ ${t("game.offerDraw")}`}</button>`}${state.premoves.length ? `<button class="btn btn-light btn-sm" data-action="undo-premove">${t("game.undoPremove", "Undo premove")}</button><button class="btn btn-light btn-sm" data-action="cancel-premove">${t("game.clearPremoves2", "Clear premoves ({count})", { count: state.premoves.length })}</button>` : ""}<button class="btn btn-danger btn-sm" data-action="resign">${icon("flag",14)} ${t("game.resign")}</button><button class="btn btn-light btn-icon btn-sm" data-action="flip-board" aria-label="${t("game.flipBoard","Flip board")}">${icon("rotate",15)}</button></div></section>
     ${gamePanelHTML()}${state.setup.type !== "practice" && state.setup.mode === "call" ? '<audio id="remote-call-audio" class="visually-hidden" autoplay playsinline webkit-playsinline></audio>' : ""}
   </div>`);
 }
@@ -3848,6 +3853,24 @@ function clearPremove() {
   state.premoveLegal = [];
 }
 
+function undoLastPremove() {
+  state.premoves = state.premoves.slice(0, -1);
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+}
+
+function makeQueuedPremove(move) {
+  const order = ++premoveSequence;
+  return {
+    id: `premove-${order}`,
+    order,
+    from: { ...move.from },
+    to: { ...move.to },
+    promotion: move.promotion || null,
+    queuedAtRevision: state.matchRevision,
+  };
+}
+
 function projectedPremoveGame() {
   const projected = structuredClone(state.game);
   for (const queued of state.premoves) {
@@ -3862,12 +3885,41 @@ function projectedPremoveGame() {
   return projected;
 }
 
+function rebuildPremoveQueueFrom(game, queue) {
+  const projected = structuredClone(game);
+  const rebuilt = [];
+  for (const queued of queue) {
+    projected.turn = state.playerColor;
+    projected.status = "active";
+    projected.winner = null;
+    const legalForQueue = premoveMovesFor(projected, queued.from.row, queued.from.col).find(move =>
+      move.to.row === queued.to.row && move.to.col === queued.to.col && (move.promotion || null) === (queued.promotion || null)
+    );
+    if (!legalForQueue) continue;
+    const record = playMove(projected, legalForQueue);
+    if (!record) continue;
+    rebuilt.push(queued);
+  }
+  return rebuilt;
+}
+
+function rebuildPremoveTailAfterHeadDrop(tail = state.premoves) {
+  // Dependency policy: replay remaining queued moves from the latest authoritative
+  // position. Moves whose source no longer exists, whose geometry is impossible,
+  // or whose promotion no longer matches are dropped. Independent later moves that
+  // still replay from that projected position are preserved in original FIFO order.
+  state.premoves = rebuildPremoveQueueFrom(state.game, tail);
+  state.premoveSelection = null;
+  state.premoveLegal = [];
+}
+
 function queuePremove(move) {
   if (state.user.preferences?.premove === false) {
     toast(t("toast.premoveDisabled", "Premove is disabled in Settings."));
     return;
   }
-  state.premoves = [{ from: { ...move.from }, to: { ...move.to }, promotion: move.promotion || null }];
+  if (state.premoves.length >= PREMOVE_QUEUE_CAP) state.premoves.shift();
+  state.premoves = [...state.premoves, makeQueuedPremove(move)];
   state.premoveSelection = null;
   state.premoveLegal = [];
   state.promotion = null;
@@ -3934,18 +3986,6 @@ function handleSquare(row, col) {
       toast(t("toast.premoveDisabled", "Premove is disabled in Settings."));
       return;
     }
-    const clickedQueuedSquare = state.premoves.some(move =>
-      (move.from.row === row && move.from.col === col) || (move.to.row === row && move.to.col === col)
-    );
-    if (clickedQueuedSquare) {
-      const projection = projectedPremoveGame();
-      if (!projection.board[row][col] || projection.board[row][col]?.color !== state.playerColor) {
-        clearPremove();
-        renderGameLiveUpdate();
-        toast(t("toast.premovesCleared", "Premoves cleared"));
-        return;
-      }
-    }
     const destinationMoves = state.premoveLegal.filter(move => move.to.row === row && move.to.col === col);
     if (state.premoveSelection && destinationMoves.length) {
       if (destinationMoves.some(move => move.promotion)) {
@@ -3995,6 +4035,7 @@ function handleSquare(row, col) {
 }
 
 function clearPieceDrag() {
+  if (dragRuntime.frame) cancelAnimationFrame(dragRuntime.frame);
   dragRuntime.ghost?.remove();
   if (dragRuntime.sourcePiece) dragRuntime.sourcePiece.style.opacity = "";
   dragRuntime.pointerId = null;
@@ -4002,6 +4043,17 @@ function clearPieceDrag() {
   dragRuntime.sourcePiece = null;
   dragRuntime.ghost = null;
   dragRuntime.moved = false;
+  dragRuntime.frame = 0;
+}
+
+function schedulePieceDragFrame(x, y) {
+  dragRuntime.x = x;
+  dragRuntime.y = y;
+  if (dragRuntime.frame) return;
+  dragRuntime.frame = requestAnimationFrame(() => {
+    dragRuntime.frame = 0;
+    if (dragRuntime.ghost) dragRuntime.ghost.style.transform = `translate3d(${dragRuntime.x}px, ${dragRuntime.y}px, 0) translate(-50%, -50%) scale(1.08)`;
+  });
 }
 
 function beginPieceDrag(event) {
@@ -4015,6 +4067,8 @@ function beginPieceDrag(event) {
   dragRuntime.from = { row, col };
   dragRuntime.startX = event.clientX;
   dragRuntime.startY = event.clientY;
+  dragRuntime.x = event.clientX;
+  dragRuntime.y = event.clientY;
   dragRuntime.sourcePiece = pieceElement;
   square.setPointerCapture?.(event.pointerId);
 }
@@ -4031,8 +4085,7 @@ function movePieceDrag(event) {
     document.body.append(dragRuntime.ghost);
     dragRuntime.sourcePiece.style.opacity = ".22";
   }
-  dragRuntime.ghost.style.left = `${event.clientX}px`;
-  dragRuntime.ghost.style.top = `${event.clientY}px`;
+  schedulePieceDragFrame(event.clientX, event.clientY);
 }
 
 function finishPieceDrag(event) {
@@ -4096,7 +4149,7 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
     } catch (error) {
       state.game = previousGame;
       state.moveSubmitting = false;
-      clearPremove();
+      rebuildPremoveTailAfterHeadDrop();
       toast(error.message || "The server rejected that move");
       renderGameLiveUpdate();
     }
@@ -4186,7 +4239,7 @@ async function attemptPremove() {
     move.to.row === queued.to.row && move.to.col === queued.to.col && (move.promotion || null) === (queued.promotion || null)
   );
   if (!legal) {
-    clearPremove();
+    rebuildPremoveTailAfterHeadDrop(state.premoves.slice(1));
     renderGameLiveUpdate();
     toast(t("toast.premoveCancelledPositionChanged", "Premove cancelled because the position changed"));
     return;
@@ -4282,6 +4335,7 @@ document.addEventListener("pointerup", finishBoardDrawing);
 document.addEventListener("pointerup", finishPieceDrag);
 document.addEventListener("pointercancel", cancelBoardDrawing);
 document.addEventListener("pointercancel", clearPieceDrag);
+document.addEventListener("lostpointercapture", clearPieceDrag);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && ["game", "review"].includes(state.view) && state.boardDrawings.length) {
     clearBoardDrawings();
@@ -4436,6 +4490,7 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "cancel-premove") { clearPremove(); renderGameLiveUpdate(); toast(t("toast.premovesCleared", "Premoves cleared")); return; }
+  if (action === "undo-premove") { undoLastPremove(); renderGameLiveUpdate(); return; }
   if (action === "choose-practice-bot") {
     state.practice.bot = practiceBots.find(bot => bot.id === actionEl.dataset.botId) || practiceBots[2];
     state.modal = "practice-setup";

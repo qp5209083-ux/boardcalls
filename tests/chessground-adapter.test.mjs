@@ -71,15 +71,29 @@ test("application separates harmless updates from explicit premove reset conditi
   assert.doesNotMatch(snapshot, /metadataChanged[\s\S]{0,160}clearPremove\(/);
 });
 
-test("application replaces, executes, and clears one queued premove through authoritative paths", async () => {
+test("application appends, executes, and preserves queued premove tails through authoritative paths", async () => {
   const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const makeQueued = source.slice(source.indexOf("function makeQueuedPremove"), source.indexOf("function projectedPremoveGame"));
   const queue = source.slice(source.indexOf("function queuePremove"), source.indexOf("const publicRoutes"));
   const attempt = source.slice(source.indexOf("async function attemptPremove"), source.indexOf("function choosePromotion"));
   const practice = source.slice(source.indexOf("async function playPracticeBotMove"), source.indexOf("function startPracticeGame"));
   const commit = source.slice(source.indexOf("async function commitPlayerMove"), source.indexOf("async function attemptPremove"));
-  assert.match(queue, /state\.premoves = \[\{ from:/, "a new premove replaces the old one");
+  assert.match(source, /const PREMOVE_QUEUE_CAP = 100/);
+  assert.match(queue, /state\.premoves = \[\.\.\.state\.premoves, makeQueuedPremove\(move\)\]/, "new premoves append to the queue");
+  assert.match(makeQueued, /id: `premove-\$\{order\}`/);
   assert.match(attempt, /legalMovesFor\(state\.game, queued\.from\.row, queued\.from\.col\)/, "execution revalidates on the authoritative board");
   assert.match(attempt, /state\.premoves\.shift\(\);\s*await commitPlayerMove\(legal, \{ fromPremove: true \}\)/, "queued premove is cleared before submission");
+  assert.match(attempt, /rebuildPremoveTailAfterHeadDrop\(state\.premoves\.slice\(1\)\)/, "illegal heads rebuild dependent tail state");
   assert.match(practice, /void attemptPremove\(\)/, "bot moves use the same premove attempt path");
   assert.match(commit, /fromPremove && state\.setup\.type === "online"[\s\S]*sendRealtimeMove\(wireMove, clientMoveId, expectedPositionRevision\)/, "online premoves submit before local mutation");
+  assert.match(commit, /rebuildPremoveTailAfterHeadDrop\(\)/, "server rejection rebuilds the remaining queue");
+});
+
+test("application exposes queue undo and transform-based drag cleanup", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  assert.match(source, /function undoLastPremove\(\)/);
+  assert.match(source, /data-action="undo-premove"/);
+  assert.match(source, /requestAnimationFrame\(\(\) => \{/);
+  assert.match(source, /translate3d\(\$\{dragRuntime\.x\}px, \$\{dragRuntime\.y\}px, 0\)/);
+  assert.match(source, /lostpointercapture", clearPieceDrag/);
 });

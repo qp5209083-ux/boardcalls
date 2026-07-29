@@ -194,7 +194,7 @@ class NativeEmulatorUiTest {
     }
 
     @Test
-    fun gameTapPremoveQueuesReplacesCancelsAndExecutesAfterAuthoritativeMove() {
+    fun gameTapPremoveQueuesMultipleUndoClearAndExecutesOnePerTurn() {
         val waiting = activeSnapshot.copy(game = activeSnapshot.game.copy(turn = "b"))
         val repo = FakeGameRepository(waiting)
         val viewModel = GameViewModel(repo)
@@ -210,18 +210,25 @@ class NativeEmulatorUiTest {
 
         composeRule.onNodeWithTag("square-6-1").performClick()
         composeRule.onNodeWithTag("square-5-1").performClick()
-        composeRule.runOnIdle { assertEquals(6 to 1, viewModel.uiState.value.queuedPremove?.from) }
+        composeRule.onNodeWithTag("square-6-2").performClick()
+        composeRule.onNodeWithTag("square-5-2").performClick()
+        composeRule.onNodeWithTag("premove-queue").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(3, viewModel.uiState.value.premoveQueue.size) }
 
-        composeRule.onNodeWithTag("square-5-1").performClick()
-        composeRule.runOnIdle { assertEquals(null, viewModel.uiState.value.queuedPremove) }
+        composeRule.onNodeWithTag("undo-premove-button").performClick()
+        composeRule.runOnIdle { assertEquals(2, viewModel.uiState.value.premoveQueue.size) }
+        composeRule.onNodeWithTag("clear-premoves-button").performClick()
+        composeRule.runOnIdle { assertEquals(0, viewModel.uiState.value.premoveQueue.size) }
 
         composeRule.onNodeWithTag("square-6-2").performClick()
         composeRule.onNodeWithTag("square-5-2").performClick()
+        composeRule.onNodeWithTag("square-6-3").performClick()
+        composeRule.onNodeWithTag("square-5-3").performClick()
         composeRule.runOnIdle { repo.applySnapshot(activeSnapshot.copy(revision = 2, positionRevision = 2)) }
         composeRule.runOnIdle {
             assertEquals(1, repo.sendMoveCount)
             assertEquals(listOf(6, 2, 5, 2), repo.lastMove?.take(4))
-            assertEquals(null, viewModel.uiState.value.queuedPremove)
+            assertEquals(1, viewModel.uiState.value.premoveQueue.size)
         }
     }
 

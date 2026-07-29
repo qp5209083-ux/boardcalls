@@ -414,7 +414,7 @@ class GameViewModelTest {
         viewModel.connect("match-1")
         viewModel.selectSquare(6, 0)
         viewModel.selectSquare(5, 0)
-        val queued = viewModel.uiState.value.queuedPremove
+        val queued = viewModel.uiState.value.premoveQueue.singleOrNull()
         assertEquals(6 to 0, queued?.from)
         assertEquals(5 to 0, queued?.to)
         assertEquals(0, fakeRepo.sendMoveCount)
@@ -422,7 +422,7 @@ class GameViewModelTest {
     }
 
     @Test
-    fun `second premove replaces first`() {
+    fun `second premove appends after first`() {
         fakeRepo.setNextConnection(GameConnection.Connected(opponentTurnSnapshot))
         val viewModel = GameViewModel(fakeRepo)
         viewModel.connect("match-1")
@@ -430,10 +430,56 @@ class GameViewModelTest {
         viewModel.selectSquare(5, 0)
         viewModel.selectSquare(6, 1)
         viewModel.selectSquare(5, 1)
-        val queued = viewModel.uiState.value.queuedPremove
-        assertEquals(6 to 1, queued?.from)
-        assertEquals(5 to 1, queued?.to)
+        val queue = viewModel.uiState.value.premoveQueue
+        assertEquals(2, queue.size)
+        assertEquals(6 to 0, queue[0].from)
+        assertEquals(6 to 1, queue[1].from)
         assertEquals(0, fakeRepo.sendMoveCount)
+    }
+
+    @Test
+    fun `undo last premove removes only queue tail`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(opponentTurnSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(6, 0)
+        viewModel.selectSquare(5, 0)
+        viewModel.selectSquare(6, 1)
+        viewModel.selectSquare(5, 1)
+        viewModel.undoLastPremove()
+        val queue = viewModel.uiState.value.premoveQueue
+        assertEquals(1, queue.size)
+        assertEquals(6 to 0, queue.first().from)
+    }
+
+    @Test
+    fun `projected board supports moved piece follow-up and executes one per turn`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(opponentTurnSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(7, 6)
+        viewModel.selectSquare(5, 5)
+        viewModel.selectSquare(5, 5)
+        viewModel.selectSquare(3, 4)
+        assertEquals(listOf(7 to 6, 5 to 5), viewModel.uiState.value.premoveQueue.map { it.from })
+
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(sampleSnapshot.copy(revision = 2, positionRevision = 2), "move"))
+        assertEquals(1, fakeRepo.sendMoveCount)
+        assertEquals(1, viewModel.uiState.value.premoveQueue.size)
+        assertEquals(5 to 5, viewModel.uiState.value.premoveQueue.first().from)
+
+        val boardAfterFirst = sampleGameState.board.map { it.toMutableList() }.toMutableList()
+        boardAfterFirst[7][6] = null
+        boardAfterFirst[5][5] = Piece("n", "w")
+        val waitingAfterAck = sampleSnapshot.copy(
+            game = sampleGameState.copy(board = boardAfterFirst, turn = "b"),
+            revision = 3,
+            positionRevision = 3,
+        )
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(waitingAfterAck, "ack"))
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(waitingAfterAck.copy(game = waitingAfterAck.game.copy(turn = "w"), revision = 4, positionRevision = 4), "move"))
+        assertEquals(2, fakeRepo.sendMoveCount)
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
     }
 
     @Test
@@ -443,8 +489,8 @@ class GameViewModelTest {
         viewModel.connect("match-1")
         viewModel.selectSquare(6, 0)
         viewModel.selectSquare(5, 0)
-        viewModel.selectSquare(5, 0)
-        assertNull(viewModel.uiState.value.queuedPremove)
+        viewModel.clearPremoves()
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
     }
 
     @Test
@@ -457,7 +503,7 @@ class GameViewModelTest {
         val playerTurn = sampleSnapshot.copy(revision = 2, positionRevision = 2)
         fakeRepo.emitEvent(GameEvent.SnapshotUpdate(playerTurn, "move"))
         fakeRepo.emitEvent(GameEvent.SnapshotUpdate(playerTurn, "duplicate"))
-        assertNull(viewModel.uiState.value.queuedPremove)
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
         assertEquals(1, fakeRepo.sendMoveCount)
         assertEquals(listOf(6, 0, 5, 0, null), fakeRepo.lastMove)
     }
@@ -473,7 +519,7 @@ class GameViewModelTest {
         board[6][0] = null
         val invalid = sampleSnapshot.copy(game = sampleGameState.copy(board = board), revision = 2, positionRevision = 2)
         fakeRepo.emitEvent(GameEvent.SnapshotUpdate(invalid, "move"))
-        assertNull(viewModel.uiState.value.queuedPremove)
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
         assertEquals(0, fakeRepo.sendMoveCount)
     }
 
@@ -485,7 +531,7 @@ class GameViewModelTest {
         viewModel.selectSquare(6, 0)
         viewModel.selectSquare(5, 0)
         fakeRepo.emitEvent(GameEvent.SnapshotUpdate(sampleSnapshot.copy(revision = 2, positionRevision = 2), "stale"))
-        assertNotNull(viewModel.uiState.value.queuedPremove)
+        assertTrue(viewModel.uiState.value.premoveQueue.isNotEmpty())
         assertEquals(0, fakeRepo.sendMoveCount)
     }
 
@@ -497,7 +543,7 @@ class GameViewModelTest {
         viewModel.selectSquare(6, 0)
         viewModel.selectSquare(5, 0)
         fakeRepo.emitEvent(GameEvent.SnapshotUpdate(sampleSnapshot.copy(game = sampleGameState.copy(status = "timeout"), revision = 2, positionRevision = 2), "timeout"))
-        assertNull(viewModel.uiState.value.queuedPremove)
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
     }
 
     @Test
@@ -508,7 +554,7 @@ class GameViewModelTest {
         viewModel.selectSquare(6, 0)
         viewModel.selectSquare(5, 0)
         fakeRepo.setConnection(GameConnection.Disconnected)
-        assertNull(viewModel.uiState.value.queuedPremove)
+        assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
     }
 
     @Test
@@ -519,10 +565,10 @@ class GameViewModelTest {
         viewModel.selectSquare(6, 0)
         viewModel.selectSquare(5, 0)
         fakeRepo.setPendingMove(PendingMove("move-1", 6, 1, 5, 1))
-        assertNotNull(viewModel.uiState.value.queuedPremove)
+        assertTrue(viewModel.uiState.value.premoveQueue.isNotEmpty())
         assertNotNull(viewModel.uiState.value.pendingMove)
         viewModel.selectSquare(6, 1)
-        assertEquals(6 to 0, viewModel.uiState.value.queuedPremove?.from)
+        assertEquals(6 to 0, viewModel.uiState.value.premoveQueue.firstOrNull()?.from)
     }
 
     @Test
@@ -533,7 +579,7 @@ class GameViewModelTest {
         viewModel.connect("match-1")
         viewModel.selectSquare(1, 0)
         viewModel.selectSquare(0, 0)
-        assertEquals("q", viewModel.uiState.value.queuedPremove?.promotion)
+        assertEquals("q", viewModel.uiState.value.premoveQueue.firstOrNull()?.promotion)
         fakeRepo.emitEvent(GameEvent.SnapshotUpdate(snap.copy(game = snap.game.copy(turn = "w"), revision = 2, positionRevision = 2), "move"))
         assertEquals("q", fakeRepo.lastPromotion)
     }
