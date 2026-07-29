@@ -7,6 +7,7 @@ import com.boardcalls.core.models.GameErrorCodes
 import com.boardcalls.core.models.GameStatus
 import com.boardcalls.core.models.MatchSnapshot
 import com.boardcalls.core.models.RematchRequestView
+import com.boardcalls.core.models.SocketStatus
 import com.boardcalls.core.models.gameProtocolJson
 import com.boardcalls.core.networking.BoardCallsHttpClient
 import com.boardcalls.core.networking.BoardCallsWebSocketClient
@@ -117,24 +118,35 @@ class DefaultGameRepository(
 
     private var currentMatchId: String? = null
     private var job: Job? = null
+    private var statusJob: Job? = null
     private var moveRequestCounter = 0L
+    private var isReconnecting = false
+    private var previousSocketStatus: SocketStatus? = null
 
     override fun connect(matchId: String) {
         if (currentMatchId == matchId && _connectionState.value is GameConnection.Connected) return
         disconnect()
         currentMatchId = matchId
+        isReconnecting = false
+        previousSocketStatus = null
         _connectionState.value = GameConnection.Connecting
         webSocketClient.connect("/api/realtime?matchId=$matchId")
         job = scope.launch { processWebSocketEvents() }
+        statusJob = scope.launch { observeSocketStatus() }
     }
 
     override fun disconnect() {
         job?.cancel()
         job = null
+        statusJob?.cancel()
+        statusJob = null
         currentMatchId = null
         _connectionState.value = GameConnection.Disconnected
+        _lastSnapshot.value = null
         _pendingMove.value = null
         _actionState.value = GameActionState.None
+        isReconnecting = false
+        previousSocketStatus = null
         webSocketClient.disconnect()
     }
 
@@ -239,6 +251,25 @@ class DefaultGameRepository(
         }.toString())
     }
 
+    private suspend fun observeSocketStatus() {
+        webSocketClient.status.collect { status ->
+            val prev = previousSocketStatus
+            previousSocketStatus = status
+            when {
+                status == SocketStatus.Reconnecting -> {
+                    isReconnecting = true
+                    _connectionState.value = GameConnection.Reconnecting
+                }
+                status == SocketStatus.Disconnected && prev != null && currentMatchId != null && !isReconnecting -> {
+                    _connectionState.value = GameConnection.Disconnected
+                }
+                status == SocketStatus.Disconnected && currentMatchId == null -> {
+                    _connectionState.value = GameConnection.Disconnected
+                }
+            }
+        }
+    }
+
     private suspend fun processWebSocketEvents() {
         webSocketClient.events.collect { event ->
             when (event) {
@@ -263,6 +294,10 @@ class DefaultGameRepository(
             when (type) {
                 "ready" -> {
                     val ready = json.decodeFromJsonElement<com.boardcalls.core.models.ReadyPayload>(root)
+                    if (isReconnecting) {
+                        clearPendingActions()
+                        isReconnecting = false
+                    }
                     applySnapshot(ready.match)
                     _connectionState.value = GameConnection.Connected(ready.match)
                 }
@@ -280,7 +315,11 @@ class DefaultGameRepository(
                 }
                 "error" -> {
                     val error = json.decodeFromJsonElement<ErrorPayload>(root)
-                    if (error.requestId != null && _pendingMove.value?.requestId == error.requestId) {
+                    if (isReconnecting) {
+                        isReconnecting = false
+                        clearPendingActions()
+                        fetchSnapshotViaHttp(error.match)
+                    } else if (error.requestId != null && _pendingMove.value?.requestId == error.requestId) {
                         _pendingMove.value = null
                         val errorMatch = error.match
                         if (error.code == GameErrorCodes.STALE_MATCH_REVISION && errorMatch != null) {
@@ -329,9 +368,38 @@ class DefaultGameRepository(
 
     private fun applySnapshot(snapshot: MatchSnapshot) {
         val current = _lastSnapshot.value
-        if (current != null && snapshot.revision < current.revision) return
+        if (current != null && current.id == snapshot.id) {
+            if (snapshot.revision < current.revision) return
+            if (snapshot.revision == current.revision && snapshot.positionRevision <= current.positionRevision) return
+        }
         _lastSnapshot.value = snapshot
         _connectionState.value = GameConnection.Connected(snapshot)
+    }
+
+    private fun clearPendingActions() {
+        _pendingMove.value = null
+        _actionState.value = GameActionState.None
+    }
+
+    private suspend fun fetchSnapshotViaHttp(fallbackMatch: MatchSnapshot?) {
+        if (fallbackMatch != null && fallbackMatch.revision >= (_lastSnapshot.value?.revision ?: -1)) {
+            applySnapshot(fallbackMatch)
+            _gameEvents.emit(GameEvent.SnapshotUpdate(fallbackMatch, "reconnect-fallback"))
+            return
+        }
+        val matchId = currentMatchId ?: return
+        val result = httpClient.get("/api/matches/$matchId")
+        if (result is NetworkResult.Success) {
+            val snapshot = tryParseSnapshot(result.value)
+            if (snapshot != null) {
+                applySnapshot(snapshot)
+                _gameEvents.emit(GameEvent.SnapshotUpdate(snapshot, "reconnect-http"))
+            }
+        }
+        val current = _lastSnapshot.value
+        if (current != null) {
+            _connectionState.value = GameConnection.Connected(current)
+        }
     }
 
     private suspend fun parseSnapshotEvent(responseBody: String, cause: String) {

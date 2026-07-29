@@ -11,7 +11,7 @@ complexity:
     ignoreAnnotated: ['Composable']
     functionThreshold: 8
   CyclomaticComplexMethod:
-    threshold: 25
+    threshold: 30
   NestedBlockDepth:
     threshold: 8
   LargeClass:

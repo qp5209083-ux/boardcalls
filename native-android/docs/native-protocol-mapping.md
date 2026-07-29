@@ -16,7 +16,7 @@ Error responses are mapped via `errorMessage()` helper extracting from `AppError
 
 | Backend route | Native action | Notes |
 |---|---|---|
-| `GET /api/matches/{matchId}` | `MatchSnapshot` fetch on connect/refresh | Not yet implemented in repository |
+| `GET /api/matches/{matchId}` | HTTP fallback during reconnect recovery | Called when `error` event arrives during reconnection instead of `ready` |
 | `POST /api/matches/{matchId}/move` | `GameRepository.sendMove(...)` | Requires `clientMoveId`, `expectedPositionRevision` |
 | `POST /api/matches/{matchId}/resign` | `GameRepository.resign()` | Returns updated `MatchSnapshot` |
 | `POST /api/matches/{matchId}/draw` | `GameRepository.offerDraw()`, `acceptDraw()`, `declineDraw()` | Action in body `{action}` |
@@ -33,12 +33,69 @@ Error responses are mapped via `errorMessage()` helper extracting from `AppError
 
 | Server event | Native handling | Payload |
 |---|---|---|
-| `ready` | Sets connection state, extracts `MatchSnapshot` | `{type:"ready",match:{...},serverNow}` |
+| `ready` | Sets connection state, extracts `MatchSnapshot`. On reconnect: clears pending actions first. | `{type:"ready",match:{...},serverNow}` |
 | `pong` | Logged, ignored | `{type:"pong"}` |
-| `match-snapshot` | Updates `lastSnapshot` if revision > current | `{type:"match-snapshot",cause,requestId,match:{...}}` |
-| `error` | Sets connection error state | `{type:"error",status?,requestId?,match?}` |
+| `match-snapshot` | Updates `lastSnapshot` if revision > current and same match ID | `{type:"match-snapshot",cause,requestId,match:{...}}` |
+| `error` | On reconnect: triggers HTTP fallback fetch. Otherwise: emits error event. | `{type:"error",status?,requestId?,match?}` |
 | `peer-presence` | Updates peer presence state | `{type:"peer-presence",online}` |
 | `rematch-*` | Updates rematch state | Per event type |
+
+## Reconnect State Recovery
+
+The `DefaultGameRepository` implements server-authoritative reconnect recovery:
+
+### Reconnect Sequence
+
+1. **WebSocket disconnects** (unexpected): `BoardCallsWebSocketClient` sets status to `Reconnecting` and schedules auto-reconnect with exponential backoff (500ms initial, 2x multiplier, 8s max, 10 max attempts).
+
+2. **Status observer** (`observeSocketStatus()`): Detects `SocketStatus.Reconnecting` from the WebSocket client's status flow. Sets `isReconnecting = true` and `_connectionState = GameConnection.Reconnecting`.
+
+3. **WebSocket reconnects**: Server sends `ready` event with authoritative `MatchSnapshot`.
+
+4. **Ready handler** (`handleTextEvent` for `"ready"`): Checks `isReconnecting` flag. If true:
+   - Clears pending move and action state
+   - Resets `isReconnecting = false`
+   - Applies the authoritative snapshot via `applySnapshot()`
+   - Sets `_connectionState = GameConnection.Connected`
+
+5. **HTTP fallback**: If an `error` event arrives during reconnection instead of `ready`, the repository fetches `GET /api/matches/{matchId}` for the authoritative state. If the error event includes a `match` field with a valid snapshot, that is used first.
+
+### Revision Reconciliation
+
+- `applySnapshot()` checks both `revision` (metadata counter) and `positionRevision` (board position counter) independently
+- A snapshot is rejected if `revision < current.revision` (stale metadata)
+- A snapshot is rejected if `revision == current.revision && positionRevision <= current.positionRevision`
+- Snapshots from different matches (different `id`) are always accepted (no revision filter across matches)
+- `_lastSnapshot` is cleared on explicit `disconnect()` to prevent stale cross-match filtering
+
+### Pending Action Recovery
+
+On reconnect detection:
+- `_pendingMove` is cleared (moves cannot survive disconnect)
+- `_actionState` is reset to `GameActionState.None`
+- The UI only restores interaction after the authoritative `ready` snapshot is applied
+- No uncertain requests are replayed automatically
+
+### Lifecycle Handling
+
+- **Disconnect/reconnect**: Auto-reconnect with exponential backoff in WebSocket client; state recovery on `ready` event
+- **App background/foreground**: WebSocket client continues reconnecting; on resume the `ready` event restores state
+- **Process recreation**: ViewModel recreated, `connect(matchId)` called with match ID from navigation args; fresh WebSocket connection
+- **Logout**: `ViewModel.onCleared()` calls `repository.disconnect()` → cancels all jobs, clears state, disconnects WebSocket
+
+### Prevention of Duplicates
+
+- `connect()` guards against duplicate calls (same match ID + already connected → no-op)
+- `disconnect()` cancels `job`, `statusJob`, and all pending state
+- `statusJob` is a single coroutine; status flow uses `distinctUntilChanged` semantics via `StateFlow`
+- `isReconnecting` flag prevents double-processing
+- `connectionGeneration` in WebSocket client ensures outdated socket callbacks are ignored
+
+### Limitations
+
+- No automatic move retry on reconnect (moves use `clientMoveId` for idempotency, but retry is a UI-level decision)
+- No call-readiness re-announcement (Call Mode is not yet implemented)
+- Auth token changes during an active connection are not detected (requires WebSocket restart)
 
 ## Model Mapping
 
@@ -46,46 +103,41 @@ Error responses are mapped via `errorMessage()` helper extracting from `AppError
 ```kotlin
 @Serializable
 data class GameState(
-    val board: List<List<Piece?>>,  // 8x8, null = empty
+    val board: Board,               // 8x8, null = empty
     val turn: String,               // "w" or "b"
-    val clocks: Map<String, Long>,  // "w" -> ms, "b" -> ms
+    val clocks: Map<String, Double>,// "w" -> ms, "b" -> ms
     val status: String,             // "active", "checkmate", "resigned", "timeout", "draw", "stalemate"
-    val lastMove: Move?,
-    val winner: String?,            // "w" or "b" when terminal
-    val moveCount: Int,
-    val positionRevision: Int
+    val lastMove: MoveCoord?,
+    val winner: String?,
+    val positionRevision: Int,      // (not used directly; MatchSnapshot has its own)
 )
 ```
-
-Backend board array is row-major with `"wK"` (white king), `"bP"` (black pawn), etc. Empty squares are `null`. Parsed by `parseBoard` algebraic helper.
 
 ### `MatchSnapshot`
 ```kotlin
 @Serializable
 data class MatchSnapshot(
-    val id: String,                // UUID
-    val revision: Int,
-    val mode: String,              // "chat" or "call"
-    val game: GameState?,
-    val players: List<PlayerInfo>,
-    @SerialName("timeControl") val timeControl: TimeControl,
-    val chat: List<ChatMessage>,
-    val drawOffer: String?,        // player ID who offered
-    val rematch: RematchState?,
-    val createdAt: String?         // ISO-8601
+    val id: String,                 // UUID
+    val playerColor: String,
+    val opponent: OpponentInfo,
+    val minutes: Int,
+    val mode: String,
+    val revision: Int,              // metadata revision (bumped on every change)
+    val positionRevision: Int,      // board position revision
+    val timing: TimingInfo,
+    val game: GameState,
+    val messages: List<ChatMessage>,
+    val drawOffer: Boolean,
+    val drawOfferPending: Boolean,
 )
 ```
 
 ### Algebraic Helpers (verified)
 | Helper | Input/Output | Test coverage |
 |---|---|---|
-| `parseSquare("e4")` | `Pair(4, 3)` | 4 cases |
-| `formatSquare(4, 3)` | `"e4"` | 4 cases |
-| `parseBoard([...])` | `List<List<Piece?>>` | 6 cases |
-| `getSquareColor(0,0)` | `"dark"` | 4 cases |
-| `movesEqual(a,b)` | Boolean | 2 cases |
-| `combineError`, `combineErrors` | `Result<T>` | 4 cases |
-| `toPiece("wK")` | `Piece(Color.WHITE, PieceType.KING)` | 2+2 cases |
+| `toAlgebraic(4, 3)` | `"e4"` | 4 cases |
+| `fromAlgebraic("e4")` | `AlgebraicCoord(4, 3)` | 4 cases |
+| `GameStatus.isTerminated(status)` | boolean | tested via VM result dialogs |
 
 ## Error Codes
 
@@ -108,4 +160,4 @@ data class MatchSnapshot(
 |---|---|---|
 | `:core:models` | 56 | Serialization, deserialization, algebraic helpers, error codes, edge cases |
 | `:feature:matchmaking` | 23 | Queue join/leave/status, error handling (13 repo + 10 VM) |
-| `:feature:game` | 50 | Moves, resign, draw, rematch, clocks, reconnection, state management (15 repo + 35 VM) |
+| `:feature:game` | 66 | Moves, resign, draw, rematch, clocks, reconnection state machine, HTTP fallback, revision reconciliation, lifecycle (31 repo + 35 VM) |

@@ -5,13 +5,16 @@ import com.boardcalls.core.models.GameState
 import com.boardcalls.core.models.MatchSnapshot
 import com.boardcalls.core.models.OpponentInfo
 import com.boardcalls.core.models.Piece
+import com.boardcalls.core.models.SocketStatus
 import com.boardcalls.core.models.TimingInfo
 import com.boardcalls.core.models.gameProtocolJson
 import com.boardcalls.core.networking.AuthTokenProvider
 import com.boardcalls.core.networking.BoardCallsHttpClient
 import com.boardcalls.core.networking.BoardCallsWebSocketClient
+import com.boardcalls.core.networking.SocketEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -20,6 +23,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.encodeToString
 import okhttp3.OkHttpClient
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -34,6 +39,7 @@ class GameRepositoryTest {
 
     private lateinit var httpServer: MockWebServer
     private lateinit var wsServer: MockWebServer
+    private lateinit var webSocketClient: BoardCallsWebSocketClient
     private lateinit var repository: DefaultGameRepository
     private val testScope = CoroutineScope(UnconfinedTestDispatcher())
 
@@ -51,8 +57,9 @@ class GameRepositoryTest {
         )
         val tokenProvider = AuthTokenProvider { null }
         val httpClient = BoardCallsHttpClient(config, tokenProvider, client = OkHttpClient())
-        val webSocketClient = BoardCallsWebSocketClient(config, tokenProvider, testScope, client = OkHttpClient())
+        webSocketClient = BoardCallsWebSocketClient(config, tokenProvider, testScope, client = OkHttpClient())
         repository = DefaultGameRepository(webSocketClient, httpClient, testScope, gameProtocolJson)
+        wsServer.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {}))
     }
 
     @After
@@ -76,10 +83,11 @@ class GameRepositoryTest {
     }
 
     @Test
-    fun `disconnect resets state and clears pending move`() {
+    fun `disconnect resets state and clears last snapshot`() {
         reflectConnected(sampleSnapshot)
         repository.disconnect()
         assertTrue(repository.connectionState.value is GameConnection.Disconnected)
+        assertNull(repository.lastSnapshot.value)
         assertNull(repository.pendingMove.value)
         assertEquals(GameActionState.None, repository.actionState.value)
     }
@@ -195,6 +203,209 @@ class GameRepositoryTest {
         assertEquals(GameActionState.None, repository.actionState.value)
     }
 
+    @Test
+    fun `reconnecting status sets reconnecting state`() {
+        repository.connect("match-1")
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        assertTrue(repository.connectionState.value is GameConnection.Reconnecting)
+    }
+
+    @Test
+    fun `ready event after reconnect clears pending move`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setRepositoryPendingMove(PendingMove("move-1", 6, 0, 4, 0))
+        assertNotNull(repository.pendingMove.value)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 2, positionRevision = 2)))
+        assertNull(repository.pendingMove.value)
+    }
+
+    @Test
+    fun `ready event after reconnect clears action state`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setRepositoryActionState(GameActionState.Resigning)
+        assertEquals(GameActionState.Resigning, repository.actionState.value)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 2, positionRevision = 2)))
+        assertEquals(GameActionState.None, repository.actionState.value)
+    }
+
+    @Test
+    fun `ready event after reconnect applies snapshot`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        val updated = sampleSnapshot.copy(revision = 2, positionRevision = 2)
+        emitReadJson(mkReady(updated))
+        assertEquals(2, repository.lastSnapshot.value?.revision)
+        val conn = repository.connectionState.value
+        assertTrue(conn is GameConnection.Connected)
+        assertEquals(2, (conn as GameConnection.Connected).snapshot.revision)
+    }
+
+    @Test
+    fun `ready event with stale revision is rejected`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot.copy(revision = 5, positionRevision = 5))
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 3, positionRevision = 3)))
+        assertEquals(5, repository.lastSnapshot.value?.revision)
+    }
+
+    @Test
+    fun `ready event with equal revision and lower positionRevision is rejected`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot.copy(revision = 5, positionRevision = 5))
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 5, positionRevision = 3)))
+        assertEquals(5, repository.lastSnapshot.value?.revision)
+        assertEquals(5, repository.lastSnapshot.value?.positionRevision)
+    }
+
+    @Test
+    fun `ready event with equal revision and higher positionRevision is accepted`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot.copy(revision = 5, positionRevision = 5))
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 5, positionRevision = 6)))
+        assertEquals(6, repository.lastSnapshot.value?.positionRevision)
+    }
+
+    @Test
+    fun `ready event from different match overwrites snapshot`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot.copy(revision = 10))
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        val newMatch = sampleSnapshot.copy(id = "match-2", revision = 1, positionRevision = 1)
+        emitReadJson(mkReady(newMatch))
+        assertEquals("match-2", repository.lastSnapshot.value?.id)
+    }
+
+    @Test
+    fun `multiple reconnecting events do not cause duplicate processing`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 2, positionRevision = 2)))
+        val conn = repository.connectionState.value
+        assertTrue(conn is GameConnection.Connected)
+    }
+
+    @Test
+    fun `ready event without reconnect does not clear pending move`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        repository.sendMove(6, 0, 4, 0, null)
+        assertNotNull(repository.pendingMove.value)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 1, positionRevision = 1)))
+        assertNotNull(repository.pendingMove.value)
+    }
+
+    @Test
+    fun `error during reconnect triggers HTTP fallback`() = runTest {
+        httpServer.enqueue(MockResponse().setResponseCode(200).setBody(
+            gameProtocolJson.encodeToString(sampleSnapshot.copy(revision = 2, positionRevision = 2))
+        ))
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson("""{"type":"error","message":"rejected","code":"AUTH_REQUIRED"}""")
+        val latest = repository.lastSnapshot.first { it?.revision == 2 }
+        assertEquals(2, latest?.revision)
+    }
+
+    @Test
+    fun `error during reconnect with valid match fallback uses it`() {
+        val fallbackMatch = sampleSnapshot.copy(revision = 2, positionRevision = 2)
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        val errorJson = """{"type":"error","message":"match error","code":"MATCH_ERROR","match":${gameProtocolJson.encodeToString(fallbackMatch)}}"""
+        emitReadJson(errorJson)
+        assertEquals(2, repository.lastSnapshot.value?.revision)
+    }
+
+    @Test
+    fun `pending move cleared before ready event during reconnect`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setRepositoryPendingMove(PendingMove("m1", 6, 0, 4, 0))
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 2, positionRevision = 2)))
+        assertNull(repository.pendingMove.value)
+    }
+
+    @Test
+    fun `action state cleared before ready event during reconnect`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setRepositoryActionState(GameActionState.OfferingDraw)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        emitReadJson(mkReady(sampleSnapshot.copy(revision = 2, positionRevision = 2)))
+        assertEquals(GameActionState.None, repository.actionState.value)
+    }
+
+    @Test
+    fun `disconnect during reconnect cancels everything`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        repository.disconnect()
+        assertTrue(repository.connectionState.value is GameConnection.Disconnected)
+        assertNull(repository.lastSnapshot.value)
+    }
+
+    @Test
+    fun `ready event after reconnect with completed game applies snapshot`() {
+        repository.connect("match-1")
+        startConnected(sampleSnapshot)
+        setWebSocketStatus(SocketStatus.Reconnecting)
+        val completed = sampleSnapshot.copy(
+            revision = 2, positionRevision = 2,
+            game = sampleSnapshot.game.copy(status = "checkmate", winner = "w"),
+        )
+        emitReadJson(mkReady(completed))
+        assertEquals("checkmate", repository.lastSnapshot.value?.game?.status)
+    }
+
+    private fun setWebSocketStatus(status: SocketStatus) {
+        val statusField = BoardCallsWebSocketClient::class.java.getDeclaredField("mutableStatus")
+        statusField.isAccessible = true
+        val mutableStatus = statusField.get(webSocketClient) as MutableStateFlow<SocketStatus>
+        mutableStatus.value = status
+    }
+
+    private fun startConnected(snapshot: MatchSnapshot) {
+        val field = DefaultGameRepository::class.java.getDeclaredField("isReconnecting")
+        field.isAccessible = true
+        field.set(repository, false)
+        reflectConnected(snapshot)
+    }
+
+    private fun setRepositoryPendingMove(pm: PendingMove) {
+        val field = DefaultGameRepository::class.java.getDeclaredField("_pendingMove")
+        field.isAccessible = true
+        val flow = field.get(repository) as MutableStateFlow<PendingMove?>
+        flow.value = pm
+    }
+
+    private fun setRepositoryActionState(state: GameActionState) {
+        val field = DefaultGameRepository::class.java.getDeclaredField("_actionState")
+        field.isAccessible = true
+        val flow = field.get(repository) as MutableStateFlow<GameActionState>
+        flow.value = state
+    }
+
+    private fun emitReadJson(text: String) {
+        val eventsField = BoardCallsWebSocketClient::class.java.getDeclaredField("mutableEvents")
+        eventsField.isAccessible = true
+        val mutableEvents = eventsField.get(webSocketClient) as MutableSharedFlow<SocketEvent>
+        mutableEvents.tryEmit(SocketEvent.Text(text))
+    }
+
     private fun reflectConnected(snapshot: MatchSnapshot) {
         val connectionField = DefaultGameRepository::class.java.getDeclaredField("_connectionState")
         connectionField.isAccessible = true
@@ -225,5 +436,10 @@ class GameRepositoryTest {
             revision = 1,
             positionRevision = 1,
         )
+
+        private fun mkReady(snapshot: MatchSnapshot): String {
+            val matchJson = gameProtocolJson.encodeToString(snapshot)
+            return """{"type":"ready","match":$matchJson,"serverNow":1000}"""
+        }
     }
 }
