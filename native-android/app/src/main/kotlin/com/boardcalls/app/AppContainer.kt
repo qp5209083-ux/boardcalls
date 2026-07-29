@@ -12,9 +12,9 @@ import com.boardcalls.core.security.SecureTokenStore
 import com.boardcalls.feature.authentication.AuthenticationRepository
 import com.boardcalls.feature.authentication.DefaultAuthenticationRepository
 import com.boardcalls.feature.authentication.GoogleSignInService
-import com.boardcalls.feature.game.FoundationGameRepository
+import com.boardcalls.feature.game.DefaultGameRepository
 import com.boardcalls.feature.game.GameRepository
-import com.boardcalls.feature.matchmaking.FoundationMatchmakingRepository
+import com.boardcalls.feature.matchmaking.DefaultMatchmakingRepository
 import com.boardcalls.feature.matchmaking.MatchmakingRepository
 import com.boardcalls.feature.notifications.FoundationNotificationGateway
 import com.boardcalls.feature.notifications.NotificationGateway
@@ -43,8 +43,8 @@ class AppContainer(context: Context) {
         authApi = authApi,
         httpClient = httpClient,
     )
-    val matchmakingRepository: MatchmakingRepository = FoundationMatchmakingRepository()
-    val gameRepository: GameRepository = FoundationGameRepository()
+    val matchmakingRepository: MatchmakingRepository = DefaultMatchmakingRepository(httpClient)
+    val gameRepository: GameRepository = DefaultGameRepository(webSocketClient, httpClient, applicationScope)
     val offlineEngine: OfflineEngine = FoundationOfflineEngine()
     val notificationGateway: NotificationGateway = FoundationNotificationGateway()
 }

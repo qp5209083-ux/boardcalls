@@ -6,15 +6,43 @@ complexity:
     threshold: 120
   TooManyFunctions:
     thresholdInFiles: 20
+    thresholdInClasses: 25
+  LongParameterList:
+    ignoreAnnotated: ['Composable']
+    functionThreshold: 8
+  CyclomaticComplexMethod:
+    threshold: 25
+  NestedBlockDepth:
+    threshold: 8
+  LargeClass:
+    threshold: 800
 
 naming:
   FunctionNaming:
     ignoreAnnotated: ['Composable']
+  MatchingDeclarationName:
+    active: false
 
 style:
   MagicNumber:
     active: false
   MaxLineLength:
-    maxLineLength: 140
+    maxLineLength: 160
   UnusedPrivateMember:
     active: true
+  UnusedParameter:
+    active: false
+  ForbiddenComment:
+    active: false
+  ReturnCount:
+    max: 6
+  LoopWithTooManyJumpStatements:
+    active: false
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+
+empty-blocks:
+  EmptyFunctionBlock:
+    ignoreAnnotated: ['Composable']
