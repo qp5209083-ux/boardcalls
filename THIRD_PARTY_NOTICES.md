@@ -14,4 +14,4 @@ The complete GPLv3 license is packaged alongside the engine as `stockfish/Copyin
 
 ## BoardCalls chess piece sprites
 
-The six SVG chess piece sprite sheets under `assets/chesspieces/` are original BoardCalls project assets. They do not include third-party artwork or font outlines and therefore add no new third-party licence obligation. See `assets/chesspieces/README.md` for the sprite layout and asset inventory.
+The five SVG chess piece sprite sheets under `assets/chesspieces/` are original BoardCalls project assets. Supplied chess imagery was used as visual direction only; the shipped vectors do not embed third-party artwork, raster sheets, or font outlines and therefore add no new third-party licence obligation. See `assets/chesspieces/README.md` for the sprite layout and asset inventory.
