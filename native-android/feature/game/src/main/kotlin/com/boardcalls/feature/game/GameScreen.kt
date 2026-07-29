@@ -35,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,9 +49,11 @@ private val lightSquare = Color(0xFFF0D9B5)
 private val darkSquare = Color(0xFFB58863)
 private val selectedColor = Color(0x808291E8)
 private val legalDotColor = Color(0x408291E8)
+private val premoveColor = Color(0x80F5A623)
 private val lastMoveColor = Color(0x80FFFF00)
 
 @Composable
+@Suppress("LongMethod")
 fun GameScreen(
     viewModel: GameViewModel,
     onLeave: () -> Unit,
@@ -103,6 +107,7 @@ fun GameScreen(
                     playerColor = snapshot.playerColor,
                     selectedSquare = state.selectedSquare,
                     legalSquares = state.legalSquares,
+                    queuedPremove = state.queuedPremove,
                     lastMoveFrom = state.lastMoveFrom,
                     lastMoveTo = state.lastMoveTo,
                     inCheck = snapshot.game.status == GameStatus.ACTIVE && isInCheck(snapshot),
@@ -210,6 +215,7 @@ private fun BoardGrid(
     playerColor: String,
     selectedSquare: Pair<Int, Int>?,
     legalSquares: Set<Pair<Int, Int>>,
+    queuedPremove: QueuedPremove?,
     lastMoveFrom: Pair<Int, Int>?,
     lastMoveTo: Pair<Int, Int>?,
     inCheck: Boolean,
@@ -224,6 +230,7 @@ private fun BoardGrid(
                 for (col in cols) {
                     val isLight = (row + col) % 2 == 0
                     val bgColor = when {
+                        queuedPremove?.from == (row to col) || queuedPremove?.to == (row to col) -> premoveColor
                         selectedSquare?.first == row && selectedSquare?.second == col -> selectedColor
                         lastMoveFrom?.first == row && lastMoveFrom?.second == col -> lastMoveColor
                         lastMoveTo?.first == row && lastMoveTo?.second == col -> lastMoveColor
@@ -236,6 +243,10 @@ private fun BoardGrid(
                             .aspectRatio(1f)
                             .background(bgColor)
                             .testTag("square-$row-$col")
+                            .semantics {
+                                if (queuedPremove?.from == (row to col)) contentDescription = "queued premove from"
+                                if (queuedPremove?.to == (row to col)) contentDescription = "queued premove to"
+                            }
                             .clickable { onSquareClick(row, col) },
                         contentAlignment = Alignment.Center,
                     ) {

@@ -3,6 +3,7 @@ package com.boardcalls.app
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -193,6 +194,38 @@ class NativeEmulatorUiTest {
     }
 
     @Test
+    fun gameTapPremoveQueuesReplacesCancelsAndExecutesAfterAuthoritativeMove() {
+        val waiting = activeSnapshot.copy(game = activeSnapshot.game.copy(turn = "b"))
+        val repo = FakeGameRepository(waiting)
+        val viewModel = GameViewModel(repo)
+
+        composeRule.setContent { BoardCallsTheme { GameScreen(viewModel, onLeave = {}) } }
+        composeRule.runOnIdle { viewModel.connect("match-1") }
+
+        composeRule.onNodeWithTag("square-6-0").performClick()
+        composeRule.onNodeWithTag("square-5-0").performClick()
+        composeRule.onNodeWithContentDescription("queued premove from").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("queued premove to").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(0, repo.sendMoveCount) }
+
+        composeRule.onNodeWithTag("square-6-1").performClick()
+        composeRule.onNodeWithTag("square-5-1").performClick()
+        composeRule.runOnIdle { assertEquals(6 to 1, viewModel.uiState.value.queuedPremove?.from) }
+
+        composeRule.onNodeWithTag("square-5-1").performClick()
+        composeRule.runOnIdle { assertEquals(null, viewModel.uiState.value.queuedPremove) }
+
+        composeRule.onNodeWithTag("square-6-2").performClick()
+        composeRule.onNodeWithTag("square-5-2").performClick()
+        composeRule.runOnIdle { repo.applySnapshot(activeSnapshot.copy(revision = 2, positionRevision = 2)) }
+        composeRule.runOnIdle {
+            assertEquals(1, repo.sendMoveCount)
+            assertEquals(listOf(6, 2, 5, 2), repo.lastMove?.take(4))
+            assertEquals(null, viewModel.uiState.value.queuedPremove)
+        }
+    }
+
+    @Test
     fun completedGameStateRendersResultDialog() {
         val completed = activeSnapshot.copy(
             game = activeSnapshot.game.copy(status = "checkmate", winner = "w"),
@@ -352,6 +385,7 @@ private class FakeGameRepository(private val initialSnapshot: MatchSnapshot) : G
 
     var lastMove: List<Any?>? = null
     var lastPromotion: String? = null
+    var sendMoveCount = 0
     var drawOffered = false
     var drawAccepted = false
     var drawDeclined = false
@@ -367,6 +401,7 @@ private class FakeGameRepository(private val initialSnapshot: MatchSnapshot) : G
     }
 
     override fun sendMove(fromRow: Int, fromCol: Int, toRow: Int, toCol: Int, promotion: String?) {
+        sendMoveCount++
         lastMove = listOf(fromRow, fromCol, toRow, toCol, promotion)
         lastPromotion = promotion
         pendingMove.value = PendingMove("move-1", fromRow, fromCol, toRow, toCol, promotion)
