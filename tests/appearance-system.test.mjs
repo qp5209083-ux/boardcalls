@@ -126,14 +126,20 @@ test("settings preview and mobile selectors remain lightweight, accessible, and 
 });
 
 test("native Android receives the red brand palette while web-only piece preferences stay isolated", async () => {
-  const [theme, settings, buildScript] = await Promise.all([
+  const [theme, settings, buildScript, manifest, ...launcherStats] = await Promise.all([
     readFile(new URL("../native-android/app/src/main/kotlin/com/boardcalls/app/BoardCallsTheme.kt", import.meta.url), "utf8"),
     readFile(new URL("../native-android/feature/settings/src/main/kotlin/com/boardcalls/feature/settings/SettingsScreen.kt", import.meta.url), "utf8"),
-    readFile(new URL("../scripts/build-android-web.mjs", import.meta.url), "utf8")
+    readFile(new URL("../scripts/build-android-web.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../native-android/app/src/main/AndroidManifest.xml", import.meta.url), "utf8"),
+    ...["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"].map((density) =>
+      stat(new URL(`../native-android/app/src/main/res/mipmap-${density}/ic_launcher.png`, import.meta.url))
+    )
   ]);
   assert.match(theme, /primary = Color\(0xFF9B3537\)/);
   assert.match(theme, /primary = Color\(0xFFE38A86\)/);
   assert.doesNotMatch(settings, /pieceSet|piece set/i);
   assert.match(buildScript, /"piece-sets\.js"/);
   assert.match(buildScript, /cp\(resolve\(root, "assets"\)/);
+  assert.match(manifest, /android:icon="@mipmap\/ic_launcher"/);
+  assert.ok(launcherStats.every(({ size }) => size > 0));
 });
