@@ -34,6 +34,7 @@ const root = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const assetsRoot = join(root, "assets");
 const publicFiles = new Set([
   "index.html",
+  "manifest.webmanifest",
   "styles.css",
   "theme-init.js",
   "i18n.js",
@@ -56,6 +57,7 @@ const mime = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".json": "application/json; charset=utf-8"
 };
 

@@ -52,13 +52,16 @@ test("BoardCalls Red is the default board and legacy green preferences migrate s
   assert.ok(boardThemes.some(theme => theme.id === "classic-green"), "classic green remains an optional board, not a brand token");
 });
 
-test("six complete scalable piece sprites are available with safe fallback", async () => {
-  assert.equal(DEFAULT_PIECE_SET, "staunton");
-  assert.deepEqual(pieceSets.map(set => set.id), ["classic", "modern", "staunton", "minimal", "tournament", "neo"]);
-  assert.equal(normalizePieceSet("neo"), "neo");
-  assert.equal(normalizePieceSet("invalid"), "staunton");
+test("five complete scalable piece sprites are available with safe legacy fallback", async () => {
+  assert.equal(DEFAULT_PIECE_SET, "classic-realistic");
+  assert.deepEqual(pieceSets.map(set => set.id), ["classic-realistic", "minimal", "tournament", "luxury", "futuristic"]);
+  assert.equal(normalizePieceSet("luxury"), "luxury");
+  assert.equal(normalizePieceSet("staunton"), "classic-realistic");
+  assert.equal(normalizePieceSet("neo"), "futuristic");
+  assert.equal(normalizePieceSet("invalid"), "classic-realistic");
   for (const set of pieceSets) {
-    const asset = new URL(`../assets/chesspieces/${set.id}.svg`, import.meta.url);
+    assert.equal(set.sprite, `/assets/chesspieces/${set.id}.svg`);
+    const asset = new URL(`..${set.sprite}`, import.meta.url);
     const [source, details] = await Promise.all([readFile(asset, "utf8"), stat(asset)]);
     assert.ok(details.size > 500);
     assert.match(source, /viewBox="0 0 100 600"/);
@@ -111,7 +114,10 @@ test("settings preview and mobile selectors remain lightweight, accessible, and 
   assert.match(app, /class="appearance-mini-board"/);
   assert.doesNotMatch(app.slice(app.indexOf("function appearancePreviewHTML"), app.indexOf("function settingsContent")), /boardcalls-chessground/);
   assert.match(app, /class="piece-set-gallery" role="radiogroup"/);
-  assert.match(app, /data-action="set-piece-set"[\s\S]*role="radio" aria-checked=/);
+  assert.match(app, /data-action="set-piece-set"[\s\S]*role="radio"[\s\S]*aria-checked=/);
+  assert.match(app, /\["king","w"\][\s\S]*\["pawn","w"\][\s\S]*\["king","b"\][\s\S]*\["pawn","b"\]/);
+  assert.match(app, /\["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"\]/);
+  assert.match(app, /style\.setProperty\("--piece-sprite"/);
   assert.match(styles, /@media \(max-width: 390px\)[\s\S]*\.piece-set-gallery \{ grid-template-columns: 1fr/);
   assert.match(styles, /\.settings-layout \{ grid-template-columns: 1fr/);
   assert.match(styles, /overflow-x: clip/);
@@ -120,14 +126,20 @@ test("settings preview and mobile selectors remain lightweight, accessible, and 
 });
 
 test("native Android receives the red brand palette while web-only piece preferences stay isolated", async () => {
-  const [theme, settings, buildScript] = await Promise.all([
+  const [theme, settings, buildScript, manifest, ...launcherStats] = await Promise.all([
     readFile(new URL("../native-android/app/src/main/kotlin/com/boardcalls/app/BoardCallsTheme.kt", import.meta.url), "utf8"),
     readFile(new URL("../native-android/feature/settings/src/main/kotlin/com/boardcalls/feature/settings/SettingsScreen.kt", import.meta.url), "utf8"),
-    readFile(new URL("../scripts/build-android-web.mjs", import.meta.url), "utf8")
+    readFile(new URL("../scripts/build-android-web.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../native-android/app/src/main/AndroidManifest.xml", import.meta.url), "utf8"),
+    ...["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"].map((density) =>
+      stat(new URL(`../native-android/app/src/main/res/mipmap-${density}/ic_launcher.png`, import.meta.url))
+    )
   ]);
   assert.match(theme, /primary = Color\(0xFF9B3537\)/);
   assert.match(theme, /primary = Color\(0xFFE38A86\)/);
   assert.doesNotMatch(settings, /pieceSet|piece set/i);
   assert.match(buildScript, /"piece-sets\.js"/);
   assert.match(buildScript, /cp\(resolve\(root, "assets"\)/);
+  assert.match(manifest, /android:icon="@mipmap\/ic_launcher"/);
+  assert.ok(launcherStats.every(({ size }) => size > 0));
 });

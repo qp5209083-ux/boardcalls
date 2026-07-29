@@ -22,7 +22,7 @@ import {
 } from "./board-drawing.js";
 import { detectPreferredLocale, directionForLocale, languageOptions, normalizeLocale, translate } from "./i18n.js";
 import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
-import { pieceSets, DEFAULT_PIECE_SET, normalizePieceSet } from "./piece-sets.js";
+import { pieceSets, DEFAULT_PIECE_SET, normalizePieceSet, pieceSetFor } from "./piece-sets.js";
 import { boardToFen, destroyChessgrounds, keyToSquare, squareToKey, syncChessground } from "./assets/chessground/boardcalls-adapter.js";
 
 const app = document.querySelector("#app");
@@ -299,7 +299,7 @@ function passwordInput({ id, name = "password", autocomplete, placeholder = "", 
 }
 
 function brandMark() {
-  return `<span class="brand-mark theme-logo" aria-hidden="true"><img class="theme-logo-light" src="/assets/boardcalls-logo-light.jpg" alt=""><img class="theme-logo-dark" src="/assets/boardcalls-logo-dark.jpg" alt=""></span>`;
+  return `<span class="brand-mark theme-logo" aria-hidden="true"><img class="theme-logo-light" src="/assets/boardcalls-logo-light-192.webp" alt="" width="192" height="192"><img class="theme-logo-dark" src="/assets/boardcalls-logo-dark-192.webp" alt="" width="192" height="192"></span>`;
 }
 
 function brandLogo(_light = false, large = false) {
@@ -360,6 +360,7 @@ function applyThemePreference(inputMode, { persist = true } = {}) {
   document.documentElement.dataset.theme = resolved === "midnight" ? "dark" : resolved;
   document.documentElement.dataset.themeVariant = resolved;
   document.documentElement.style.colorScheme = resolved === "light" ? "light" : "dark";
+  document.querySelector("#app-favicon")?.setAttribute("href", `/assets/boardcalls-logo-${resolved === "light" ? "light" : "dark"}-64.webp`);
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "midnight" ? "#0c090a" : resolved === "dark" ? "#151112" : "#faf7f6");
   if (persist) {
     try { localStorage.setItem("boardcall:theme", mode); } catch {}
@@ -415,10 +416,11 @@ function applyBoardThemePreference(inputTheme, { persist = true } = {}) {
 }
 
 function applyPieceSetPreference(inputSet, { persist = true } = {}) {
-  const pieceSet = normalizePieceSet(inputSet);
-  document.documentElement.dataset.pieceSet = pieceSet;
+  const selected = pieceSetFor(inputSet);
+  document.documentElement.dataset.pieceSet = selected.id;
+  document.documentElement.style.setProperty("--piece-sprite", `url("${selected.sprite}")`);
   if (persist) {
-    try { localStorage.setItem("boardcall:piece-set", pieceSet); } catch {}
+    try { localStorage.setItem("boardcall:piece-set", selected.id); } catch {}
   }
 }
 
@@ -436,16 +438,21 @@ function syncBoardThemeControls(boardTheme = normalizeBoardTheme(state.user.pref
 }
 
 function syncPieceSetControls(pieceSet = normalizePieceSet(state.user.preferences?.pieceSet)) {
-  const selected = pieceSets.find(set => set.id === pieceSet) || pieceSets.find(set => set.id === DEFAULT_PIECE_SET);
+  const selected = pieceSetFor(pieceSet);
+  pieceSet = selected.id;
   document.querySelectorAll("[data-piece-set-choice]").forEach(card => {
     const active = card.dataset.pieceSetChoice === pieceSet;
     card.classList.toggle("selected", active);
     card.setAttribute("aria-checked", String(active));
+    card.tabIndex = active ? 0 : -1;
     const check = card.querySelector(".piece-set-check");
     if (check) check.innerHTML = active ? icon("check", 13) : "";
   });
-  document.querySelectorAll(".appearance-mini-board").forEach(preview => { preview.dataset.previewPieceSet = pieceSet; });
-  document.querySelectorAll("[data-current-piece-set]").forEach(element => { element.textContent = selected?.name || "Staunton"; });
+  document.querySelectorAll(".appearance-mini-board").forEach(preview => {
+    preview.dataset.previewPieceSet = selected.id;
+    preview.style.setProperty("--piece-sprite", `url("${selected.sprite}")`);
+  });
+  document.querySelectorAll("[data-current-piece-set]").forEach(element => { element.textContent = selected.name; });
 }
 
 function applyPieceAnimationPreference(inputMode) {
@@ -2380,10 +2387,12 @@ function boardThemeGalleryHTML(selectedTheme) {
 function pieceSetGalleryHTML(selectedSet) {
   return `<div class="piece-set-gallery" role="radiogroup" aria-label="${t("pieces.label", "Pieces")}">${pieceSets.map(set => {
     const selected = selectedSet === set.id;
-    const preview = [["king","w"],["queen","w"],["knight","w"],["king","b"],["queen","b"],["knight","b"]]
+    const preview = [["king","w"],["queen","w"],["rook","w"],["bishop","w"],["knight","w"],["pawn","w"],["king","b"],["queen","b"],["rook","b"],["bishop","b"],["knight","b"],["pawn","b"]]
       .map(([role,color]) => pieceSetPieceHTML(role, color))
       .join("");
-    return `<button type="button" class="piece-set-card ${selected ? "selected" : ""}" data-action="set-piece-set" data-piece-set-choice="${set.id}" data-preview-piece-set="${set.id}" role="radio" aria-checked="${selected}"><span class="piece-set-card-head"><span><strong>${t(`pieces.${set.id}`, set.name)}</strong><small>${t(`pieces.${set.id}Desc`, set.description)}</small></span><span class="piece-set-check">${selected ? icon("check", 13) : ""}</span></span><span class="piece-set-preview" aria-hidden="true">${preview}</span></button>`;
+    const name = t(`pieces.${set.id}`, set.name);
+    const description = t(`pieces.${set.id}Desc`, set.description);
+    return `<button type="button" class="piece-set-card ${selected ? "selected" : ""}" style="--piece-sprite:url('${set.sprite}')" data-action="set-piece-set" data-piece-set-choice="${set.id}" data-preview-piece-set="${set.id}" role="radio" aria-label="${escapeHTML(`${name}. ${description}`)}" aria-checked="${selected}" tabindex="${selected ? "0" : "-1"}"><span class="piece-set-card-head"><span><strong>${escapeHTML(name)}</strong><small>${escapeHTML(description)}</small></span><span class="piece-set-check">${selected ? icon("check", 13) : ""}</span></span><span class="piece-set-preview" aria-hidden="true">${preview}</span></button>`;
   }).join("")}</div>`;
 }
 
@@ -2397,8 +2406,8 @@ function appearancePreviewHTML(selectedBoardTheme, selectedPieceSet) {
     return `<i class="${(Math.floor(index / 4) + index) % 2 ? "dark" : ""}">${piece ? pieceSetPieceHTML(piece[0], piece[1]) : ""}</i>`;
   }).join("");
   const boardName = boardThemes.find(theme => theme.id === selectedBoardTheme)?.name || "BoardCalls Red";
-  const pieceName = pieceSets.find(set => set.id === selectedPieceSet)?.name || "Staunton";
-  return `<section class="appearance-preview" aria-label="${t("settings.appearancePreview", "Appearance preview")}" aria-live="polite"><div class="appearance-preview-head"><div><h3>${t("settings.appearancePreview", "Appearance preview")}</h3><p>${t("settings.appearancePreviewDesc", "Updates immediately without starting another game board.")}</p></div><span class="appearance-mode-badge">${icon(resolvedTheme() === "dark" ? "moon" : "sun", 13)} <span data-current-theme>${resolvedTheme() === "dark" ? t("theme.dark", "Dark") : t("theme.light", "Light")}</span></span></div><div class="appearance-preview-content"><div class="appearance-mini-board" data-preview-theme="${selectedBoardTheme}" data-preview-piece-set="${selectedPieceSet}" aria-hidden="true">${board}</div><div class="appearance-preview-summary"><span><i class="accent-swatch" aria-hidden="true"></i><strong>${t("settings.redAccent", "BoardCalls red accent")}</strong></span><span>${icon("sparkles",15)} <strong data-current-board-theme>${escapeHTML(boardName)}</strong></span><span>${icon("swords",15)} <strong data-current-piece-set>${escapeHTML(pieceName)}</strong></span></div></div></section>`;
+  const selectedPieces = pieceSetFor(selectedPieceSet);
+  return `<section class="appearance-preview" aria-label="${t("settings.appearancePreview", "Appearance preview")}" aria-live="polite"><div class="appearance-preview-head"><div><h3>${t("settings.appearancePreview", "Appearance preview")}</h3><p>${t("settings.appearancePreviewDesc", "Updates immediately without starting another game board.")}</p></div><span class="appearance-mode-badge">${icon(resolvedTheme() === "dark" ? "moon" : "sun", 13)} <span data-current-theme>${resolvedTheme() === "dark" ? t("theme.dark", "Dark") : t("theme.light", "Light")}</span></span></div><div class="appearance-preview-content"><div class="appearance-mini-board" style="--piece-sprite:url('${selectedPieces.sprite}')" data-preview-theme="${selectedBoardTheme}" data-preview-piece-set="${selectedPieces.id}" aria-hidden="true">${board}</div><div class="appearance-preview-summary"><span><i class="accent-swatch" aria-hidden="true"></i><strong>${t("settings.redAccent", "BoardCalls red accent")}</strong></span><span>${icon("sparkles",15)} <strong data-current-board-theme>${escapeHTML(boardName)}</strong></span><span>${icon("swords",15)} <strong data-current-piece-set>${escapeHTML(selectedPieces.name)}</strong></span></div></div></section>`;
 }
 
 function settingsContent() {
@@ -4453,6 +4462,18 @@ document.addEventListener("pointercancel", cancelBoardDrawing);
 document.addEventListener("pointercancel", clearPieceDrag);
 document.addEventListener("lostpointercapture", clearPieceDrag);
 document.addEventListener("keydown", event => {
+  const pieceCard = event.target.closest?.("[data-piece-set-choice]");
+  if (pieceCard && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+    const cards = [...pieceCard.closest('[role="radiogroup"]')?.querySelectorAll("[data-piece-set-choice]") || []];
+    if (!cards.length) return;
+    event.preventDefault();
+    const current = cards.indexOf(pieceCard);
+    const direction = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : -1;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? cards.length - 1 : (current + direction + cards.length) % cards.length;
+    cards[next].focus();
+    cards[next].click();
+    return;
+  }
   if (event.key === "Escape" && ["game", "review"].includes(state.view) && state.boardDrawings.length) {
     clearBoardDrawings();
     toast(t("toast.drawingsCleared", "Drawings cleared"));
