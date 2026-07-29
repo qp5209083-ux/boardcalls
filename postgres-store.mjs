@@ -19,7 +19,8 @@ const MIGRATIONS = [
   { version: 8, name: "lowercase-username-enforcement", file: "008_lowercase_username_enforcement.sql" },
   { version: 9, name: "oauth-identity-providers", file: "009_oauth_identity_providers.sql" },
   { version: 10, name: "red-appearance-and-piece-sets", file: "010_red_appearance_and_piece_sets.sql" },
-  { version: 11, name: "professional-piece-assets", file: "011_professional_piece_assets.sql" }
+  { version: 11, name: "professional-piece-assets", file: "011_professional_piece_assets.sql" },
+  { version: 12, name: "remove-piece-set-preference", file: "012_remove_piece_set_preference.sql" }
 ];
 const DATA_LOCK_ID = 2_024_070_190;
 
@@ -457,7 +458,7 @@ export function mergeLegacyDatabase(database, legacyInput) {
       countryCode: normalizeCountryCode(source.countryCode), gender: ["male", "female"].includes(source.gender) ? source.gender : null,
       rating: storedRating(source.rating), wins: Math.max(0, Number(source.wins) || 0),
       losses: Math.max(0, Number(source.losses) || 0), role: "user", accountStatus: "active",
-      preferences: source.preferences || { premove: true, theme: "system", boardTheme: "boardcall-red", pieceSet: "classic-realistic", language: "en", pieceAnimation: "fast" }
+      preferences: Object.fromEntries(Object.entries(source.preferences || { premove: true, theme: "system", boardTheme: "boardcall-red", language: "en", pieceAnimation: "fast" }).filter(([key]) => key !== "pieceSet"))
     };
     database.users.push(user);
     usersById.set(id, user); usersByEmail.set(email, user);

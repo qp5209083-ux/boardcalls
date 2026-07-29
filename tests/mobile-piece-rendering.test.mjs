@@ -14,7 +14,7 @@ test("pawn glyphs force text presentation so mobile browsers honor the game-stat
 
 test("board orientation never changes the per-piece asset or finish assigned to either pawn", async () => {
   const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
-  assert.match(css, /\.piece-set-piece\.pawn\s*\{\s*--piece-image:var\(--piece-pawn-image\)/);
+  assert.match(css, /\.chess-piece-icon\.pawn\s*\{\s*--piece-image:var\(--piece-pawn-image\)/);
   assert.match(css, /cg-board piece\.white,[\s\S]*--piece-fill:var\(--piece-white-fill\)/);
   assert.match(css, /cg-board piece\.black,[\s\S]*--piece-fill:var\(--piece-black-fill\)/);
   assert.match(css, /piece::before[\s\S]*background:\s*var\(--piece-edge\)/);

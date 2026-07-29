@@ -22,7 +22,6 @@ const webFiles = [
   "theme-init.js",
   "i18n.js",
   "board-themes.js",
-  "piece-sets.js",
   "boot.js",
   "app.js",
   "board-drawing.js",
