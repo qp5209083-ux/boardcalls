@@ -20,7 +20,8 @@ test("mobile navigation exposes Settings and all account destinations through th
 
 test("mobile header keeps the notification bell visible", () => {
   assert.match(appSource, /class="btn btn-light btn-icon notification-bell" data-action="notifications"/);
-  assert.match(stylesSource, /\.top-actions \.btn:not\(\.notification-bell\) \{ display: none; \}/);
+  assert.match(stylesSource, /\.top-actions \.btn:not\(\.notification-bell\):not\(\.theme-toggle\) \{ display: none; \}/);
+  assert.match(appSource, /data-action="toggle-theme"/);
   assert.doesNotMatch(stylesSource, /\.top-actions \.btn \{ display: none; \}/);
 });
 

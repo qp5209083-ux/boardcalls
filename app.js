@@ -6,7 +6,6 @@
   fromAlgebraic,
   isInCheck,
   legalMovesFor,
-  pieceSymbols,
   playCoordinateMove,
   playMove,
   premoveMovesFor,
@@ -23,6 +22,7 @@ import {
 } from "./board-drawing.js";
 import { detectPreferredLocale, directionForLocale, languageOptions, normalizeLocale, translate } from "./i18n.js";
 import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
+import { pieceSets, DEFAULT_PIECE_SET, normalizePieceSet } from "./piece-sets.js";
 import { boardToFen, destroyChessgrounds, keyToSquare, squareToKey, syncChessground } from "./assets/chessground/boardcalls-adapter.js";
 
 const app = document.querySelector("#app");
@@ -36,11 +36,15 @@ function getApiBaseUrl() { if (apiOrigin) return apiOrigin; if (nativeConfig.isN
 const STARTING_RATING = 400;
 const THEME_MODES = new Set(["system", "light", "dark", "midnight"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
+const PIECE_ROLE_NAMES = Object.freeze({ p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" });
 const PREMOVE_QUEUE_CAP = 100;
 const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
 const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "system";
 const initialBoardTheme = (() => {
   try { return normalizeBoardTheme(localStorage.getItem("boardcall:board-theme")); } catch { return DEFAULT_BOARD_THEME; }
+})();
+const initialPieceSet = (() => {
+  try { return normalizePieceSet(localStorage.getItem("boardcall:piece-set")); } catch { return DEFAULT_PIECE_SET; }
 })();
 let localLanguageExplicit = (() => {
   try { return localStorage.getItem("boardcall:language") !== null; } catch { return false; }
@@ -54,7 +58,7 @@ const initialSoundEnabled = (() => {
 
 const state = {
   view: "welcome",
-  user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, boardTheme: initialBoardTheme, language: initialLanguage, pieceAnimation: "fast" } },
+  user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, boardTheme: initialBoardTheme, pieceSet: initialPieceSet, language: initialLanguage, pieceAnimation: "fast" } },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
   playerColor: "w",
@@ -281,7 +285,9 @@ const iconPaths = {
   skipBack: '<path d="M19 20 9 12l10-8v16zM5 19V5"/>',
   skipForward: '<path d="m5 4 10 8-10 8zM19 5v14"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
-  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>'
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>',
+  moon: '<path d="M21 12.8A8.7 8.7 0 1 1 11.2 3 6.8 6.8 0 0 0 21 12.8z"/>'
 };
 
 function icon(name, size = 20) {
@@ -354,11 +360,41 @@ function applyThemePreference(inputMode, { persist = true } = {}) {
   document.documentElement.dataset.theme = resolved === "midnight" ? "dark" : resolved;
   document.documentElement.dataset.themeVariant = resolved;
   document.documentElement.style.colorScheme = resolved === "light" ? "light" : "dark";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "midnight" ? "#030806" : resolved === "dark" ? "#081b16" : "#f7faf8");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "midnight" ? "#0c090a" : resolved === "dark" ? "#151112" : "#faf7f6");
   if (persist) {
     try { localStorage.setItem("boardcall:theme", mode); } catch {}
   }
   window.dispatchEvent(new CustomEvent("boardcall:theme", { detail: { mode, resolved } }));
+}
+
+function resolvedTheme() {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+function themeToggleHTML() {
+  const dark = resolvedTheme() === "dark";
+  const label = dark ? t("theme.switchToLight", "Switch to light mode") : t("theme.switchToDark", "Switch to dark mode");
+  return `<button type="button" class="btn btn-icon theme-toggle" data-action="toggle-theme" aria-label="${label}" aria-pressed="${dark}" title="${label}">${icon(dark ? "sun" : "moon", 19)}</button>`;
+}
+
+function syncThemeToggleControls() {
+  const dark = resolvedTheme() === "dark";
+  const label = dark ? t("theme.switchToLight", "Switch to light mode") : t("theme.switchToDark", "Switch to dark mode");
+  const theme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "system";
+  document.querySelectorAll('[data-action="toggle-theme"]').forEach(button => {
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", label);
+    button.setAttribute("aria-pressed", String(dark));
+    button.innerHTML = icon(dark ? "sun" : "moon", 19);
+  });
+  document.querySelectorAll(".appearance-mode-badge").forEach(element => {
+    element.innerHTML = `${icon(dark ? "moon" : "sun", 13)} <span data-current-theme>${dark ? t("theme.dark", "Dark") : t("theme.light", "Light")}</span>`;
+  });
+  document.querySelectorAll("[data-current-theme]").forEach(element => {
+    element.textContent = dark ? t("theme.dark", "Dark") : t("theme.light", "Light");
+  });
+  const themeSetting = document.querySelector("#theme-setting");
+  if (themeSetting) themeSetting.value = theme;
 }
 
 function applyLanguagePreference(inputLocale, { persist = true } = {}) {
@@ -376,6 +412,40 @@ function applyBoardThemePreference(inputTheme, { persist = true } = {}) {
   if (persist) {
     try { localStorage.setItem("boardcall:board-theme", boardTheme); } catch {}
   }
+}
+
+function applyPieceSetPreference(inputSet, { persist = true } = {}) {
+  const pieceSet = normalizePieceSet(inputSet);
+  document.documentElement.dataset.pieceSet = pieceSet;
+  if (persist) {
+    try { localStorage.setItem("boardcall:piece-set", pieceSet); } catch {}
+  }
+}
+
+function syncBoardThemeControls(boardTheme = normalizeBoardTheme(state.user.preferences?.boardTheme)) {
+  const selected = boardThemes.find(theme => theme.id === boardTheme) || boardThemes.find(theme => theme.id === DEFAULT_BOARD_THEME);
+  document.querySelectorAll("[data-board-theme-choice]").forEach(card => {
+    const active = card.dataset.boardThemeChoice === boardTheme;
+    card.classList.toggle("selected", active);
+    card.setAttribute("aria-checked", String(active));
+    const check = card.querySelector(".board-theme-check");
+    if (check) check.innerHTML = active ? icon("check", 13) : "";
+  });
+  document.querySelectorAll(".appearance-mini-board").forEach(preview => { preview.dataset.previewTheme = boardTheme; });
+  document.querySelectorAll("[data-current-board-theme]").forEach(element => { element.textContent = selected?.name || "BoardCalls Red"; });
+}
+
+function syncPieceSetControls(pieceSet = normalizePieceSet(state.user.preferences?.pieceSet)) {
+  const selected = pieceSets.find(set => set.id === pieceSet) || pieceSets.find(set => set.id === DEFAULT_PIECE_SET);
+  document.querySelectorAll("[data-piece-set-choice]").forEach(card => {
+    const active = card.dataset.pieceSetChoice === pieceSet;
+    card.classList.toggle("selected", active);
+    card.setAttribute("aria-checked", String(active));
+    const check = card.querySelector(".piece-set-check");
+    if (check) check.innerHTML = active ? icon("check", 13) : "";
+  });
+  document.querySelectorAll(".appearance-mini-board").forEach(preview => { preview.dataset.previewPieceSet = pieceSet; });
+  document.querySelectorAll("[data-current-piece-set]").forEach(element => { element.textContent = selected?.name || "Staunton"; });
 }
 
 function applyPieceAnimationPreference(inputMode) {
@@ -646,9 +716,10 @@ async function refreshAccountData({ rerender = true } = {}) {
 
 function applyUser(user) {
   if (!user) return;
-  const theme = THEME_MODES.has(user.preferences?.theme) ? user.preferences.theme : "light";
+  const theme = THEME_MODES.has(user.preferences?.theme) ? user.preferences.theme : "system";
   const language = normalizeLocale(user.preferences?.language || initialLanguage);
   const boardTheme = normalizeBoardTheme(user.preferences?.boardTheme || initialBoardTheme);
+  const pieceSet = normalizePieceSet(user.preferences?.pieceSet || initialPieceSet);
   const pieceAnimation = PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast";
   state.user = {
     id: user.id,
@@ -664,12 +735,16 @@ function applyUser(user) {
     accountStatus: ["suspended", "permanently_banned"].includes(user.accountStatus) ? user.accountStatus : "active",
     suspension: user.suspension || null,
     createdAt: Number(user.createdAt) || null,
-    preferences: { premove: user.preferences?.premove !== false, theme, boardTheme, language, pieceAnimation }
+    preferences: { premove: user.preferences?.premove !== false, theme, boardTheme, pieceSet, language, pieceAnimation }
   };
   applyThemePreference(theme);
   applyLanguagePreference(language);
   applyBoardThemePreference(boardTheme);
+  applyPieceSetPreference(pieceSet);
   applyPieceAnimationPreference(pieceAnimation);
+  syncThemeToggleControls();
+  syncBoardThemeControls(boardTheme);
+  syncPieceSetControls(pieceSet);
 }
 
 function authFeedback() {
@@ -785,7 +860,7 @@ function authVisual() {
   return `<section class="auth-visual">
     ${brandLogo(true, true)}
     <div class="hero-copy">
-      <div class="eyebrow" style="color:#6be5b6">${t("hero.eyebrow", "Chess, in good company")}</div>
+      <div class="eyebrow" style="color:#f2aaa6">${t("hero.eyebrow", "Chess, in good company")}</div>
       <h1>${t("hero.title", "Play sharp. Stay connected.")}</h1>
       <p>${t("hero.body", "Competitive chess meets the way you like to communicate—chat quietly, talk it out, or turn on the camera.")}</p>
       <div class="hero-pills"><span class="hero-pill">${icon("shield",15)} Fair play</span><span class="hero-pill">${icon("phone",15)} Call mode</span><span class="hero-pill">${icon("barChart",15)} Smart review</span></div>
@@ -1084,7 +1159,7 @@ function shell(content) {
       <div class="nav-spacer"></div>
       <div class="sidebar-rating"><small>${t("profile.rating", "Rating")}</small><strong>${state.user.rating.toLocaleString()}</strong><div class="rating-progress"><span></span></div></div>
     </aside>
-    <header class="app-topbar"><div class="page-title"><h1>${escapeHTML(title)}${state.view === "home" ? ownerBadge(state.user.role) : ""}</h1><p>${escapeHTML(subtitle)}</p></div><div class="top-actions"><span class="online-dot" title="${t("shell.online", "Online")}"></span><button class="btn btn-light btn-icon notification-bell" data-action="notifications" aria-label="${t("shell.notifications", "Notifications")}">${icon("bell",18)}${state.unreadNotifications ? `<span>${Math.min(99,state.unreadNotifications)}</span>` : ""}</button><button class="btn btn-light btn-sm desktop-only" data-view="profile">${avatar(state.user.username)} ${identityLabel(state.user.username, state.user.role)}</button></div></header>
+    <header class="app-topbar"><div class="page-title"><h1>${escapeHTML(title)}${state.view === "home" ? ownerBadge(state.user.role) : ""}</h1><p>${escapeHTML(subtitle)}</p></div><div class="top-actions"><span class="online-dot" title="${t("shell.online", "Online")}"></span>${themeToggleHTML()}<button class="btn btn-light btn-icon notification-bell" data-action="notifications" aria-label="${t("shell.notifications", "Notifications")}">${icon("bell",18)}${state.unreadNotifications ? `<span>${Math.min(99,state.unreadNotifications)}</span>` : ""}</button><button class="btn btn-light btn-sm desktop-only" data-view="profile">${avatar(state.user.username)} ${identityLabel(state.user.username, state.user.role)}</button></div></header>
     <main class="content ${state.view === "game" ? "game-content" : ""}">${content}</main>${incomingChallengeAlertHTML()}
     <nav class="mobile-nav" aria-label="Mobile navigation">${mobileNavItems.map(([view, ico, label]) => `<button class="${activeNav(view) ? "active" : ""}" aria-label="${label}" data-view="${view}">${icon(ico,18)}<span>${label}</span>${view === "friends" && state.chatUnread ? `<b class="mobile-nav-badge">${Math.min(99,state.chatUnread)}</b>` : ""}</button>`).join("")}<button class="${mobileMoreActive ? "active" : ""}" aria-label="${t("common.more", "More")}" data-action="open-mobile-menu">${icon("more",18)}<span>${t("common.more", "More")}</span>${state.unreadNotifications ? `<b class="mobile-nav-badge">${Math.min(99,state.unreadNotifications)}</b>` : ""}</button></nav>
   </div>${state.modal ? modalView() : ""}${state.resultVisible ? resultOverlay() : ""}`;
@@ -1101,7 +1176,7 @@ function homeView() {
     ? onlineFriends.slice(0, 2).map(friend => `<div class="friend-row">${profileAvatar(friend.username, "", friend.avatar)}<span class="status online"></span><div class="grow">${profileName(friend.username)}<div class="muted" style="font-size:10px">${friend.rating} · ${t("common.online", "Online")}</div></div><button class="btn btn-light btn-sm" data-profile="${escapeHTML(friend.username)}">${t("nav.profile", "Profile")}</button></div>`).join("")
     : `<div class="empty-state" style="padding:22px 10px">${icon("users",28)}<h3 style="margin:10px 0 4px;color:var(--ink)">${t("nav.friends", "Friends")}</h3><p>${t("friends.add", "Add a registered player by username.")}</p><button class="btn btn-light btn-sm" data-view="friends">${state.friends.length ? t("nav.friends", "Friends") : t("friends.add", "Add friend")}</button></div>`;
   return shell(`<section class="home-hero">
-    <div class="home-hero-copy"><div class="eyebrow" style="color:#5ee2af">${t("home.boardReady", "Your board is ready")}</div><h2>${t("home.heroTitle", "Every great game starts with a call.")}</h2><p>${t("home.heroBody", "Match with a player near your rating, choose chat or call mode, and make the first move.")}</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} ${t("nav.play", "Play online")}</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} ${t("nav.friends", "Play with a friend")}</button></div></div>${miniBoard()}
+    <div class="home-hero-copy"><div class="eyebrow" style="color:#f2aaa6">${t("home.boardReady", "Your board is ready")}</div><h2>${t("home.heroTitle", "Every great game starts with a call.")}</h2><p>${t("home.heroBody", "Match with a player near your rating, choose chat or call mode, and make the first move.")}</p><div class="hero-quick-actions"><button class="btn btn-primary" data-action="quick-match">${icon("swords",18)} ${t("nav.play", "Play online")}</button><button class="btn btn-light" data-action="friend-setup">${icon("users",18)} ${t("nav.friends", "Play with a friend")}</button></div></div>${miniBoard()}
   </section>
   <div class="home-grid">
     <div class="stack">
@@ -1158,7 +1233,7 @@ function matchmakingOverlay() {
     <div class="matchmaking-avatars">${avatar(state.user.username, "lg")}${avatar(t("setup.registeredPlayer", "Registered player"), "lg dark", null)}</div>
     <h2>${t("setup.waitingForPlayer", "Waiting for a real player…")}</h2>
     <p class="muted">${t("setup.searchingFor", "Searching for a signed-in BoardCalls member who chose the same {n}-minute game.", { n: state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes })}</p>
-    <div class="row" style="justify-content:center"><span class="spinner" style="border-color:#d7e7e1;border-top-color:var(--green)"></span><small class="muted">${t("setup.noComputerAdded", "No computer opponent will be added")}</small></div>
+    <div class="row" style="justify-content:center"><span class="spinner" style="border-color:var(--accent-soft);border-top-color:var(--accent-primary)"></span><small class="muted">${t("setup.noComputerAdded", "No computer opponent will be added")}</small></div>
     <button class="btn btn-ghost btn-sm" data-action="cancel-match">${t("setup.cancel", "Cancel")}</button>
   </div></div>`;
 }
@@ -1181,6 +1256,12 @@ function visibleClock(color) {
 
 function opponent() { return state.opponent || { username: t("game.opponent","Opponent"), avatar: null, rating: "—" }; }
 
+function pieceSetPieceHTML(roleOrType, color = "w", extraClass = "") {
+  const role = PIECE_ROLE_NAMES[roleOrType] || roleOrType;
+  const colorName = color === "b" || color === "black" ? "black" : "white";
+  return `<span class="piece-set-piece ${role} ${colorName} ${extraClass}" aria-hidden="true"></span>`;
+}
+
 function playerRow(color, isOpponent = false) {
   const data = isOpponent ? opponent() : state.user;
   const game = state.game;
@@ -1188,7 +1269,7 @@ function playerRow(color, isOpponent = false) {
   const caps = capturedPieces(game.history)[color];
   return `<div class="card player-card" data-player-color="${color}">
     ${isOpponent && state.setup.type !== "practice" ? profileAvatar(data.username, "dark", data.avatar) : avatar(data.username, isOpponent ? "dark" : "", data.avatar)}
-    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? `<span class="badge" style="margin-left:4px">${t("game.youBadge", "You")}</span>` : ""}</strong><small>${data.rating} · ${color === "w" ? t("game.white","White") : t("game.black","Black")}</small><div class="captured">${caps.map(piece => pieceSymbols[`${piece.color}${piece.type}`]).join("") || "&nbsp;"}</div></div>
+    <div class="player-meta"><strong>${profileName(data.username, "", data.role, data.countryCode)} ${!isOpponent ? `<span class="badge" style="margin-left:4px">${t("game.youBadge", "You")}</span>` : ""}</strong><small>${data.rating} · ${color === "w" ? t("game.white","White") : t("game.black","Black")}</small><div class="captured">${caps.map(piece => pieceSetPieceHTML(piece.type, piece.color, "captured-piece")).join("") || "&nbsp;"}</div></div>
     <time class="clock ${active ? "active" : ""}" data-clock-color="${color}">${state.setup.type === "practice" && state.practice.noTimer ? "∞" : formatClock(visibleClock(color))}</time>
   </div>`;
 }
@@ -1340,7 +1421,7 @@ function promotionSelectorHTML() {
   if (!state.promotion) return "";
   const color = state.promotion.color;
   const choices = [["q",t("game.queen","Queen")],["r",t("game.rook","Rook")],["b",t("game.bishop","Bishop")],["n",t("game.knight","Knight")]];
-  return `<div class="promotion-backdrop" role="dialog" aria-modal="true" aria-labelledby="promotion-title"><section class="promotion-menu"><div><span class="eyebrow">${t("game.pawnPromotion2", "Pawn promotion")}</span><h3 id="promotion-title">${state.moveSubmitting ? t("game.confirmingPromotion","Confirming promotion…") : t("game.chooseNewPiece","Choose your new piece")}</h3><p>${t("game.promotionPaused2", "The move is paused until a valid choice is confirmed.")}</p></div><div class="promotion-choices">${choices.map(([piece,label]) => `<button data-promotion-piece="${piece}" aria-label="${t("game.promoteToLabel", "Promote to")} ${label}" ${state.moveSubmitting ? "disabled" : ""}><span class="piece ${color === "w" ? "white" : "black"}">${pieceSymbols[`${color}${piece}`]}</span><small>${label}</small></button>`).join("")}</div></section></div>`;
+  return `<div class="promotion-backdrop" role="dialog" aria-modal="true" aria-labelledby="promotion-title"><section class="promotion-menu"><div><span class="eyebrow">${t("game.pawnPromotion2", "Pawn promotion")}</span><h3 id="promotion-title">${state.moveSubmitting ? t("game.confirmingPromotion","Confirming promotion…") : t("game.chooseNewPiece","Choose your new piece")}</h3><p>${t("game.promotionPaused2", "The move is paused until a valid choice is confirmed.")}</p></div><div class="promotion-choices">${choices.map(([piece,label]) => `<button data-promotion-piece="${piece}" aria-label="${t("game.promoteToLabel", "Promote to")} ${label}" ${state.moveSubmitting ? "disabled" : ""}>${pieceSetPieceHTML(piece, color)}<small>${label}</small></button>`).join("")}</div></section></div>`;
 }
 
 function moveHistoryHTML() {
@@ -2121,14 +2202,14 @@ function legacyFriendsView() {
   const challengeCards = state.challenges.length ? `<section class="card card-pad"><div class="section-head"><div><h2>Game challenges</h2><p class="muted">Challenges expire after 60 seconds</p></div></div>${state.challenges.map(challenge => `<article class="friend-card">${profileAvatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow">${profileName(challenge.player?.username || "Player")}<div class="muted" style="font-size:11px">${challenge.settings.minutes} min · ${challenge.settings.mode === "call" ? "Call Mode" : "Chat Only"} · ${challenge.settings.rated ? "Rated" : "Casual"}</div></div><div class="actions">${challenge.direction === "incoming" ? `<button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">Accept</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">Decline</button>` : `<button class="btn btn-light btn-sm" data-action="cancel-challenge" data-challenge-id="${challenge.id}">Cancel challenge</button>`}</div></article>`).join("")}</section>` : "";
   return shell(`<div class="page-grid"><div class="stack">
     ${requests}${challengeCards}<section class="card card-pad"><div class="section-head"><div><h2>Your friends</h2><p class="muted">Only accepted friends appear in this list.</p></div><span class="badge">${state.friendsOnline} online · ${state.friends.length} total</span></div><div class="search-box">${icon("search",18)}<input id="friend-search" placeholder="Search your friends" ${state.friends.length ? "" : "disabled"}></div><div id="friend-list" class="stack" style="margin-top:17px">${friendCards}</div></section>
-  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">Real accounts only</div><h2 style="margin-bottom:7px">Build your friend list</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Search a registered username and send a request. Friendships are mutual.</p></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Enter the exact username of a real BoardCalls account.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} Send request</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">View profile</button></div></form></section>${outgoing}</aside></div>`);
+  </div><aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#f2aaa6">Real accounts only</div><h2 style="margin-bottom:7px">Build your friend list</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">Search a registered username and send a request. Friendships are mutual.</p></section><section class="card card-pad"><h3>Find by username</h3><p class="muted" style="font-size:12px">Enter the exact username of a real BoardCalls account.</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="Enter exact username" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} Send request</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">View profile</button></div></form></section>${outgoing}</aside></div>`);
 }
 
 function friendsView() {
   if (!["friends", "chats"].includes(state.friendsTab)) state.friendsTab = "friends";
   const socialCount = state.friendRequests.length + state.challenges.filter(challenge => challenge.direction === "incoming").length;
   const tabs = `<div class="friends-tabs" role="tablist">${[["friends",t("nav.friends", "Friends"),socialCount],["chats",t("nav.chat", "Chat"),state.chatUnread]].map(([tab,label,count]) => `<button role="tab" aria-selected="${state.friendsTab === tab}" class="${state.friendsTab === tab ? "active" : ""}" data-friends-tab="${tab}">${label}${count ? `<span>${Math.min(99,count)}</span>` : ""}</button>`).join("")}</div>`;
-  const findPlayer = `<aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#5ce0ad">BoardCalls</div><h2 style="margin-bottom:7px">${t("friends.add", "Add friend")}</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">${t("nav.friends", "Friends")}</p></section><section class="card card-pad"><h3>${t("friends.add", "Add friend")}</h3><p class="muted" style="font-size:12px">BoardCalls</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="${t("settings.username", "Username")}" aria-label="${t("settings.username", "Username")}" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} ${t("friends.add", "Add friend")}</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">${t("nav.profile", "Profile")}</button></div></form></section></aside>`;
+  const findPlayer = `<aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#f2aaa6">BoardCalls</div><h2 style="margin-bottom:7px">${t("friends.add", "Add friend")}</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">${t("nav.friends", "Friends")}</p></section><section class="card card-pad"><h3>${t("friends.add", "Add friend")}</h3><p class="muted" style="font-size:12px">BoardCalls</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="${t("settings.username", "Username")}" aria-label="${t("settings.username", "Username")}" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} ${t("friends.add", "Add friend")}</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">${t("nav.profile", "Profile")}</button></div></form></section></aside>`;
   if (state.friendsTab === "friends") {
     const incomingChallenges = state.challenges.filter(challenge => challenge.direction === "incoming").map(challenge => `<article class="friend-card challenge-card">${profileAvatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow">${profileName(challenge.player?.username || "Player","",challenge.player?.role)}<div class="muted" style="font-size:11px">${challengeDetailsHTML(challenge)}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">${t("common.accept", "Accept")}</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">${t("common.decline", "Decline")}</button></div></article>`).join("");
     const requests = state.friendRequests.map(request => `<article class="friend-card">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username,"",request.player.role)}<div class="muted" style="font-size:11px">${request.player.rating} ${t("profile.rating", "rating")}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">${t("common.accept", "Accept")}</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">${t("common.decline", "Decline")}</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">${t("common.block", "Block")}</button></div></article>`).join("");
@@ -2292,8 +2373,32 @@ function genderSettingsHTML() {
 function boardThemeGalleryHTML(selectedTheme) {
   return `<div class="board-theme-gallery" role="radiogroup" aria-label="${t("board.theme", "Chessboard Theme")}">${boardThemes.map(theme => {
     const selected = selectedTheme === theme.id;
-    return `<button type="button" class="board-theme-card ${selected ? "selected" : ""}" data-action="set-board-theme" data-board-theme-choice="${theme.id}" role="radio" aria-checked="${selected}"><span class="board-theme-card-head"><strong>${t(`board.${theme.id}`, theme.name)}</strong><span class="board-theme-check">${selected ? icon("check", 13) : ""}</span></span><span class="board-theme-preview" data-preview-theme="${theme.id}" aria-hidden="true"><i><b>${theme.whitePiece}</b></i><i><b>${theme.blackPiece}</b></i><i></i><i></i></span></button>`;
+    return `<button type="button" class="board-theme-card ${selected ? "selected" : ""}" data-action="set-board-theme" data-board-theme-choice="${theme.id}" role="radio" aria-checked="${selected}"><span class="board-theme-card-head"><strong>${t(`board.${theme.id}`, theme.name)}</strong><span class="board-theme-check">${selected ? icon("check", 13) : ""}</span></span><span class="board-theme-preview" data-preview-theme="${theme.id}" aria-hidden="true"><i>${pieceSetPieceHTML("king", "w")}</i><i>${pieceSetPieceHTML("queen", "b")}</i><i></i><i></i></span></button>`;
   }).join("")}</div>`;
+}
+
+function pieceSetGalleryHTML(selectedSet) {
+  return `<div class="piece-set-gallery" role="radiogroup" aria-label="${t("pieces.label", "Pieces")}">${pieceSets.map(set => {
+    const selected = selectedSet === set.id;
+    const preview = [["king","w"],["queen","w"],["knight","w"],["king","b"],["queen","b"],["knight","b"]]
+      .map(([role,color]) => pieceSetPieceHTML(role, color))
+      .join("");
+    return `<button type="button" class="piece-set-card ${selected ? "selected" : ""}" data-action="set-piece-set" data-piece-set-choice="${set.id}" data-preview-piece-set="${set.id}" role="radio" aria-checked="${selected}"><span class="piece-set-card-head"><span><strong>${t(`pieces.${set.id}`, set.name)}</strong><small>${t(`pieces.${set.id}Desc`, set.description)}</small></span><span class="piece-set-check">${selected ? icon("check", 13) : ""}</span></span><span class="piece-set-preview" aria-hidden="true">${preview}</span></button>`;
+  }).join("")}</div>`;
+}
+
+function appearancePreviewHTML(selectedBoardTheme, selectedPieceSet) {
+  const pieces = new Map([
+    [1, ["queen", "b"]], [3, ["king", "b"]], [5, ["knight", "b"]],
+    [10, ["knight", "w"]], [12, ["king", "w"]], [14, ["queen", "w"]]
+  ]);
+  const board = Array.from({ length: 16 }, (_, index) => {
+    const piece = pieces.get(index);
+    return `<i class="${(Math.floor(index / 4) + index) % 2 ? "dark" : ""}">${piece ? pieceSetPieceHTML(piece[0], piece[1]) : ""}</i>`;
+  }).join("");
+  const boardName = boardThemes.find(theme => theme.id === selectedBoardTheme)?.name || "BoardCalls Red";
+  const pieceName = pieceSets.find(set => set.id === selectedPieceSet)?.name || "Staunton";
+  return `<section class="appearance-preview" aria-label="${t("settings.appearancePreview", "Appearance preview")}" aria-live="polite"><div class="appearance-preview-head"><div><h3>${t("settings.appearancePreview", "Appearance preview")}</h3><p>${t("settings.appearancePreviewDesc", "Updates immediately without starting another game board.")}</p></div><span class="appearance-mode-badge">${icon(resolvedTheme() === "dark" ? "moon" : "sun", 13)} <span data-current-theme>${resolvedTheme() === "dark" ? t("theme.dark", "Dark") : t("theme.light", "Light")}</span></span></div><div class="appearance-preview-content"><div class="appearance-mini-board" data-preview-theme="${selectedBoardTheme}" data-preview-piece-set="${selectedPieceSet}" aria-hidden="true">${board}</div><div class="appearance-preview-summary"><span><i class="accent-swatch" aria-hidden="true"></i><strong>${t("settings.redAccent", "BoardCalls red accent")}</strong></span><span>${icon("sparkles",15)} <strong data-current-board-theme>${escapeHTML(boardName)}</strong></span><span>${icon("swords",15)} <strong data-current-piece-set>${escapeHTML(pieceName)}</strong></span></div></div></section>`;
 }
 
 function settingsContent() {
@@ -2303,10 +2408,11 @@ function settingsContent() {
     return `<h2>${t("settings.account", "Account")}</h2><p class="muted">${t("settings.accountDesc", "BoardCalls account and profile.")}</p><div class="setting-row"><div><h4>${t("settings.email", "Email address")}</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">${t("common.continue", "Change")}</button></div><div class="setting-row"><div><h4>${t("settings.changePassword", "Change Password")}</h4><p>${t("recovery.body", "Confirm with a secure email code.")}</p></div><button class="btn btn-light btn-sm" data-action="change-password">${t("settings.changePassword", "Change Password")}</button></div><div class="setting-row"><div><h4>${t("settings.username", "Username")}</h4><p>${identityLabel(state.user.username, state.user.role, state.user.countryCode)}</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">${t("common.edit", "Edit")}</button></div><div class="setting-row"><div><h4>${t("settings.country", "Country")}</h4><p>${t("settings.privacy", "Privacy")}</p></div><select id="country-setting" aria-label="${t("settings.country", "Country")}"><option value="">—</option>${countryOptions}</select></div>${staffTools}<div class="setting-row"><div><h4>${t("common.logout", "Log out")}</h4><p>${t("settings.boardCalls","BoardCalls")}</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} ${t("common.logout", "Log out")}</button></div>`;
   }
   if (state.settingsTab === "Appearance") {
-    const selectedTheme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "light";
+    const selectedTheme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "system";
     const selectedBoardTheme = normalizeBoardTheme(state.user.preferences?.boardTheme);
+    const selectedPieceSet = normalizePieceSet(state.user.preferences?.pieceSet);
     const selectedAnimation = PIECE_ANIMATIONS.has(state.user.preferences?.pieceAnimation) ? state.user.preferences.pieceAnimation : "fast";
-    return `<h2>${t("settings.appearance")}</h2><p class="muted">BoardCalls · ${t("settings.appearance")}</p><div class="setting-row"><div><h4>${t("settings.appAppearance", "App Appearance")}</h4><p>${t("theme.system")} · ${t("theme.light")} · ${t("theme.dark")} · ${t("theme.midnight")}</p></div><select id="theme-setting" aria-label="${t("settings.appAppearance", "App Appearance")}"><option value="system" ${selectedTheme === "system" ? "selected" : ""}>${t("theme.system")}</option><option value="light" ${selectedTheme === "light" ? "selected" : ""}>${t("theme.light")}</option><option value="dark" ${selectedTheme === "dark" ? "selected" : ""}>${t("theme.dark")}</option><option value="midnight" ${selectedTheme === "midnight" ? "selected" : ""}>${t("theme.midnight")}</option></select></div><div class="board-theme-setting"><div><h3>${t("board.theme", "Chessboard Theme")}</h3><p class="muted">${t("board.themeHelp", "Choose the board used in games, practice, and review.")}</p></div>${boardThemeGalleryHTML(selectedBoardTheme)}</div><div class="setting-row"><div><h4>${t("animation.label")}</h4><p>${t("animation.off")} · ${t("animation.fast")} · ${t("animation.smooth")}</p></div><select id="piece-animation-setting" aria-label="${t("animation.label")}"><option value="off" ${selectedAnimation === "off" ? "selected" : ""}>${t("animation.off")}</option><option value="fast" ${selectedAnimation === "fast" ? "selected" : ""}>${t("animation.fast")}</option><option value="smooth" ${selectedAnimation === "smooth" ? "selected" : ""}>${t("animation.smooth")}</option></select></div>`;
+    return `<h2>${t("settings.appearance")}</h2><p class="muted">BoardCalls · ${t("settings.appearance")}</p><div class="setting-row"><div><h4>${t("settings.appAppearance", "App Appearance")}</h4><p>${t("theme.system")} · ${t("theme.light")} · ${t("theme.dark")} · ${t("theme.midnight")}</p></div><select id="theme-setting" aria-label="${t("settings.appAppearance", "App Appearance")}"><option value="system" ${selectedTheme === "system" ? "selected" : ""}>${t("theme.system")}</option><option value="light" ${selectedTheme === "light" ? "selected" : ""}>${t("theme.light")}</option><option value="dark" ${selectedTheme === "dark" ? "selected" : ""}>${t("theme.dark")}</option><option value="midnight" ${selectedTheme === "midnight" ? "selected" : ""}>${t("theme.midnight")}</option></select></div>${appearancePreviewHTML(selectedBoardTheme, selectedPieceSet)}<div class="board-theme-setting"><div><h3>${t("board.theme", "Chessboard Theme")}</h3><p class="muted">${t("board.themeHelp", "Choose the board used in games, practice, and review.")}</p></div>${boardThemeGalleryHTML(selectedBoardTheme)}</div><div class="piece-set-setting"><div><h3>${t("pieces.label", "Pieces")}</h3><p class="muted">${t("pieces.help", "Choose a professional piece design. Changes apply immediately.")}</p></div>${pieceSetGalleryHTML(selectedPieceSet)}</div><div class="setting-row"><div><h4>${t("animation.label")}</h4><p>${t("animation.off")} · ${t("animation.fast")} · ${t("animation.smooth")}</p></div><select id="piece-animation-setting" aria-label="${t("animation.label")}"><option value="off" ${selectedAnimation === "off" ? "selected" : ""}>${t("animation.off")}</option><option value="fast" ${selectedAnimation === "fast" ? "selected" : ""}>${t("animation.fast")}</option><option value="smooth" ${selectedAnimation === "smooth" ? "selected" : ""}>${t("animation.smooth")}</option></select></div>`;
   }
   if (state.settingsTab === "Language") {
     const selectedLanguage = normalizeLocale(state.user.preferences?.language || initialLanguage);
@@ -4457,22 +4563,61 @@ app.addEventListener("click", async event => {
   const actionEl = event.target.closest("[data-action]");
   if (!actionEl) return;
   const action = actionEl.dataset.action;
+  if (action === "toggle-theme") {
+    const previous = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "system";
+    const next = resolvedTheme() === "dark" ? "light" : "dark";
+    state.user.preferences.theme = next;
+    applyThemePreference(next);
+    syncThemeToggleControls();
+    if (!state.user.id) return;
+    try {
+      const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { theme: next } });
+      applyUser(result.user);
+      syncThemeToggleControls();
+    } catch (error) {
+      state.user.preferences.theme = previous;
+      applyThemePreference(previous);
+      syncThemeToggleControls();
+      toast(error.message);
+    }
+    return;
+  }
+  if (action === "set-piece-set") {
+    const previous = normalizePieceSet(state.user.preferences?.pieceSet);
+    const next = normalizePieceSet(actionEl.dataset.pieceSetChoice);
+    state.user.preferences.pieceSet = next;
+    applyPieceSetPreference(next);
+    syncPieceSetControls(next);
+    if (!state.user.id) return;
+    try {
+      const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { pieceSet: next } });
+      applyUser(result.user);
+      syncPieceSetControls(next);
+      toast(t("pieces.updated", "Chess pieces updated"));
+    } catch (error) {
+      state.user.preferences.pieceSet = previous;
+      applyPieceSetPreference(previous);
+      syncPieceSetControls(previous);
+      toast(error.message);
+    }
+    return;
+  }
   if (action === "set-board-theme") {
     const previous = normalizeBoardTheme(state.user.preferences?.boardTheme);
     const next = normalizeBoardTheme(actionEl.dataset.boardThemeChoice);
     state.user.preferences.boardTheme = next;
     applyBoardThemePreference(next);
-    render();
+    syncBoardThemeControls(next);
     if (!state.user.id) return;
     try {
       const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { boardTheme: next } });
       applyUser(result.user);
-      render();
+      syncBoardThemeControls(next);
       toast(t("board.updated", "Chessboard theme updated"));
     } catch (error) {
       state.user.preferences.boardTheme = previous;
       applyBoardThemePreference(previous);
-      render();
+      syncBoardThemeControls(previous);
       toast(error.message);
     }
     return;
@@ -4864,11 +5009,13 @@ app.addEventListener("click", async event => {
     state.passwordResetProof = "";
     state.passwordChangeProof = "";
     const localBoardTheme = normalizeBoardTheme(document.documentElement.dataset.boardTheme || initialBoardTheme);
+    const localPieceSet = normalizePieceSet(document.documentElement.dataset.pieceSet || initialPieceSet);
     const localLanguage = normalizeLocale(document.documentElement.lang || initialLanguage);
-    state.user = { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, boardTheme: localBoardTheme, language: localLanguage, pieceAnimation: "fast" } };
+    state.user = { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, boardTheme: localBoardTheme, pieceSet: localPieceSet, language: localLanguage, pieceAnimation: "fast" } };
     applyThemePreference(initialThemeMode);
     applyLanguagePreference(localLanguage);
     applyBoardThemePreference(localBoardTheme);
+    applyPieceSetPreference(localPieceSet);
     applyPieceAnimationPreference("fast");
     applyFriends({ friends: [], onlineCount: 0 });
     applyConversations({ conversations: [], unreadCount: 0 });
@@ -5214,10 +5361,11 @@ app.addEventListener("change", async event => {
     return;
   }
   if (event.target.id === "theme-setting") {
-    const previous = state.user.preferences?.theme || "light";
-    const next = THEME_MODES.has(event.target.value) ? event.target.value : "light";
+    const previous = state.user.preferences?.theme || "system";
+    const next = THEME_MODES.has(event.target.value) ? event.target.value : "system";
     state.user.preferences.theme = next;
     applyThemePreference(next);
+    syncThemeToggleControls();
     try {
       const result = await apiRequest("/api/account/preferences", { method: "PATCH", body: { theme: next } });
       applyUser(result.user);
@@ -5226,6 +5374,7 @@ app.addEventListener("change", async event => {
     } catch (error) {
       state.user.preferences.theme = previous;
       applyThemePreference(previous);
+      syncThemeToggleControls();
       render();
       toast(error.message);
     }
@@ -5606,10 +5755,14 @@ async function refreshOnlineCount({ rerender = true } = {}) {
 
 applyLanguagePreference(initialLanguage, { persist: false });
 applyBoardThemePreference(initialBoardTheme, { persist: false });
+applyPieceSetPreference(initialPieceSet, { persist: false });
 applyPieceAnimationPreference("fast");
 
 themeMedia?.addEventListener?.("change", () => {
-  if (state.user.preferences?.theme === "system") applyThemePreference("system", { persist: false });
+  if (state.user.preferences?.theme === "system") {
+    applyThemePreference("system", { persist: false });
+    syncThemeToggleControls();
+  }
 });
 
 onlineCountTimer = setInterval(() => void refreshOnlineCount(), 30_000);

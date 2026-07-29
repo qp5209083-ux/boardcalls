@@ -76,7 +76,7 @@ test("six visual board themes apply globally and auth language switching is real
     readFile(new URL("../board-themes.js", import.meta.url), "utf8"),
     readFile(new URL("../theme-init.js", import.meta.url), "utf8")
   ]);
-  for (const id of ["boardcall-green", "classic-green", "wood", "blue", "midnight", "high-contrast"]) {
+  for (const id of ["boardcall-red", "classic-green", "wood", "blue", "midnight", "high-contrast"]) {
     assert.match(themes, new RegExp(`id: "${id}"`));
     assert.match(styles, new RegExp(`(?:data-board-theme|data-preview-theme)="${id}"`));
   }
@@ -87,6 +87,7 @@ test("six visual board themes apply globally and auth language switching is real
   assert.match(app, /\["language-setting", "auth-language-setting"\]/);
   assert.match(app, /localLanguageExplicit/);
   assert.match(themeInit, /boardcall:board-theme/);
+  assert.match(themeInit, /storedBoard === "boardcall-green"/);
   assert.match(styles, /--board-light:/);
   assert.match(styles, /--board-dark:/);
   assert.match(styles, /html\[dir="rtl"\] \.chess-board/);
