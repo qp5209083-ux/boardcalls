@@ -37,6 +37,7 @@ import com.boardcalls.feature.authentication.AuthenticationViewModel
 import com.boardcalls.feature.authentication.LoginScreen
 import com.boardcalls.feature.authentication.OnboardingScreen
 import com.boardcalls.feature.game.GameScreen
+import com.boardcalls.feature.game.GameViewModel
 import com.boardcalls.feature.matchmaking.MatchmakingScreen
 import com.boardcalls.feature.matchmaking.MatchmakingViewModel
 import com.boardcalls.feature.profile.ProfileScreen
@@ -118,13 +119,23 @@ fun BoardCallsApp(container: AppContainer, initialRoute: String? = null) {
                 }
                 composable(Routes.Matchmaking) {
                     val matchmaking: MatchmakingViewModel = viewModel(factory = AppViewModelFactory(container))
-                    val readiness by matchmaking.readiness.collectAsStateWithLifecycle()
                     MatchmakingScreen(
-                        message = readiness.message,
-                        onPreviewGame = { navController.navigate(Routes.Game) },
+                        viewModel = matchmaking,
+                        onMatched = { matchId -> navController.navigate("${Routes.Game}/$matchId") },
                     )
                 }
-                composable(Routes.Game) { GameScreen() }
+                composable("${Routes.Game}/{matchId}") { backStackEntry ->
+                    val matchId = backStackEntry.arguments?.getString("matchId") ?: return@composable
+                    val game: GameViewModel = viewModel(factory = AppViewModelFactory(container))
+                    LaunchedEffect(matchId) { game.connect(matchId) }
+                    GameScreen(
+                        viewModel = game,
+                        onLeave = {
+                            game.dismissResult()
+                            navController.popBackStack(Routes.Home, false)
+                        },
+                    )
+                }
                 composable(Routes.Profile) { ProfileScreen() }
                 composable(Routes.Settings) { SettingsScreen(container.configuration.environmentName) }
             }

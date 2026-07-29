@@ -1,0 +1,518 @@
+package com.boardcalls.feature.game
+
+import com.boardcalls.core.models.FeatureReadiness
+import com.boardcalls.core.models.GameState
+import com.boardcalls.core.models.MatchSnapshot
+import com.boardcalls.core.models.OpponentInfo
+import com.boardcalls.core.models.Piece
+import com.boardcalls.core.models.RematchRequestView
+import com.boardcalls.core.models.RematchSettings
+import com.boardcalls.core.models.TimingInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class GameViewModelTest {
+
+    private lateinit var fakeRepo: FakeGameRepository
+
+    @Before
+    fun setup() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        fakeRepo = FakeGameRepository()
+    }
+
+    @After
+    fun teardown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `initial state is disconnected`() {
+        val viewModel = GameViewModel(fakeRepo)
+        val state = viewModel.uiState.value
+        assertTrue(state.connection is GameConnection.Disconnected)
+        assertNull(state.snapshot)
+    }
+
+    @Test
+    fun `connect transitions to connected and applies snapshot`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val state = viewModel.uiState.value
+        assertTrue(state.connection is GameConnection.Connected)
+        assertNotNull(state.snapshot)
+        assertEquals("match-1", state.snapshot?.id)
+    }
+
+    @Test
+    fun `clock display updates after connection`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val state = viewModel.uiState.value
+        assertEquals("5:00", state.clock.white)
+        assertEquals("5:00", state.clock.black)
+        assertEquals("w", state.clock.activeColor)
+    }
+
+    @Test
+    fun `selectSquare selects own piece`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(6, 0)
+        val state = viewModel.uiState.value
+        assertEquals(6 to 0, state.selectedSquare)
+        assertTrue(state.legalSquares.isNotEmpty())
+    }
+
+    @Test
+    fun `selectSquare deselects on same square`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(6, 0)
+        viewModel.selectSquare(6, 0)
+        val state = viewModel.uiState.value
+        assertNull(state.selectedSquare)
+    }
+
+    @Test
+    fun `selectSquare on empty square during no selection does nothing`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(3, 3)
+        assertNull(viewModel.uiState.value.selectedSquare)
+    }
+
+    @Test
+    fun `promotion triggers dialog`() {
+        val snap = sampleSnapshot.copy(game = gameWithPawnAt(1, 3, "w"))
+        fakeRepo.setNextConnection(GameConnection.Connected(snap))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(1, 3)
+        viewModel.selectSquare(0, 3)
+        val state = viewModel.uiState.value
+        assertTrue(state.showPromotionDialog)
+        assertEquals(1 to 3, state.promotionFrom)
+        assertEquals(0 to 3, state.promotionTo)
+    }
+
+    @Test
+    fun `promote sends move with promotion piece`() {
+        val snap = sampleSnapshot.copy(game = gameWithPawnAt(1, 3, "w"))
+        fakeRepo.setNextConnection(GameConnection.Connected(snap))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(1, 3)
+        viewModel.selectSquare(0, 3)
+        viewModel.promote("q")
+        assertFalse(viewModel.uiState.value.showPromotionDialog)
+        assertEquals("q", fakeRepo.lastPromotion)
+    }
+
+    @Test
+    fun `cancelPromotion resets promotion state`() {
+        val snap = sampleSnapshot.copy(game = gameWithPawnAt(1, 3, "w"))
+        fakeRepo.setNextConnection(GameConnection.Connected(snap))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.selectSquare(1, 3)
+        viewModel.selectSquare(0, 3)
+        viewModel.cancelPromotion()
+        val state = viewModel.uiState.value
+        assertFalse(state.showPromotionDialog)
+        assertNull(state.selectedSquare)
+    }
+
+    @Test
+    fun `requestResign sets confirm dialog`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.requestResign()
+        assertTrue(viewModel.uiState.value.showResignConfirm)
+    }
+
+    @Test
+    fun `confirmResign sends resign and hides dialog`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.requestResign()
+        viewModel.confirmResign()
+        val state = viewModel.uiState.value
+        assertFalse(state.showResignConfirm)
+        assertTrue(fakeRepo.resigned)
+    }
+
+    @Test
+    fun `cancelResign hides dialog without resigning`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.requestResign()
+        viewModel.cancelResign()
+        assertFalse(viewModel.uiState.value.showResignConfirm)
+        assertFalse(fakeRepo.resigned)
+    }
+
+    @Test
+    fun `offerDraw delegates to repository`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.offerDraw()
+        assertTrue(fakeRepo.drawOffered)
+    }
+
+    @Test
+    fun `acceptDraw delegates to repository`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.acceptDraw()
+        assertTrue(fakeRepo.drawAccepted)
+    }
+
+    @Test
+    fun `declineDraw delegates to repository`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.declineDraw()
+        assertTrue(fakeRepo.drawDeclined)
+    }
+
+    @Test
+    fun `requestRematch delegates to repository`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.requestRematch()
+        assertTrue(fakeRepo.rematchRequested)
+    }
+
+    @Test
+    fun `acceptRematch delegates to repository`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.acceptRematch("req-1")
+        assertEquals("accept", fakeRepo.lastRematchAction)
+        assertEquals("req-1", fakeRepo.lastRematchRequestId)
+    }
+
+    @Test
+    fun `declineRematch delegates to repository`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        viewModel.declineRematch("req-1")
+        assertEquals("decline", fakeRepo.lastRematchAction)
+    }
+
+    @Test
+    fun `rematch received updates incomingRematch`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val rematchRequest = RematchRequestView(
+            id = "req-1", direction = "incoming", previousMatchId = "match-1",
+            player = sampleOpponent, settings = RematchSettings(minutes = 5),
+            createdAt = 1000L, expiresAt = 60000L,
+        )
+        fakeRepo.emitEvent(GameEvent.RematchReceived(rematchRequest))
+        assertEquals("req-1", viewModel.uiState.value.incomingRematch?.id)
+    }
+
+    @Test
+    fun `dismissResult hides dialog`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val overSnapshot = sampleSnapshot.copy(
+            game = sampleSnapshot.game.copy(status = "checkmate", winner = "w"),
+        )
+        fakeRepo.pushLastSnapshot(overSnapshot)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(overSnapshot, "sync"))
+        assertTrue(viewModel.uiState.value.showResultDialog)
+        viewModel.dismissResult()
+        assertFalse(viewModel.uiState.value.showResultDialog)
+    }
+
+    @Test
+    fun `dismissRematch clears incoming rematch`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val rematchRequest = RematchRequestView(
+            id = "req-1", direction = "incoming", previousMatchId = "match-1",
+            player = sampleOpponent, settings = RematchSettings(minutes = 5),
+            createdAt = 1000L, expiresAt = 60000L,
+        )
+        fakeRepo.emitEvent(GameEvent.RematchReceived(rematchRequest))
+        viewModel.dismissRematch()
+        assertNull(viewModel.uiState.value.incomingRematch)
+    }
+
+    @Test
+    fun `formatTime handles zero`() {
+        assertEquals("0:00", GameViewModel.formatTime(0))
+    }
+
+    @Test
+    fun `formatTime handles positive`() {
+        assertEquals("5:30", GameViewModel.formatTime(330))
+    }
+
+    @Test
+    fun `formatTime handles negative as 0_00`() {
+        assertEquals("0:00", GameViewModel.formatTime(-5))
+    }
+
+    @Test
+    fun `legalSquaresFor returns moves for player piece`() {
+        val squares = GameViewModel.legalSquaresFor(sampleSnapshot, 6, 0)
+        assertTrue(squares.isNotEmpty())
+    }
+
+    @Test
+    fun `legalSquaresFor returns empty for opponent piece`() {
+        val squares = GameViewModel.legalSquaresFor(sampleSnapshot, 1, 0)
+        assertTrue(squares.isEmpty())
+    }
+
+    @Test
+    fun `legalSquaresFor returns empty for empty square`() {
+        val squares = GameViewModel.legalSquaresFor(sampleSnapshot, 3, 3)
+        assertTrue(squares.isEmpty())
+    }
+
+    @Test
+    fun `legalSquaresFor returns empty when game not active`() {
+        val overGame = sampleSnapshot.game.copy(status = "checkmate")
+        val overSnap = sampleSnapshot.copy(game = overGame)
+        val squares = GameViewModel.legalSquaresFor(overSnap, 6, 0)
+        assertTrue(squares.isEmpty())
+    }
+
+    @Test
+    fun `completed game shows result dialog`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val overSnapshot = sampleSnapshot.copy(
+            game = sampleSnapshot.game.copy(status = "checkmate", winner = "w"),
+        )
+        fakeRepo.pushLastSnapshot(overSnapshot)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(overSnapshot, "sync"))
+        val state = viewModel.uiState.value
+        assertTrue(state.showResultDialog)
+        assertEquals("You won!", state.resultTitle)
+    }
+
+    @Test
+    fun `resigned game shows you resigned when you lost`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val overSnapshot = sampleSnapshot.copy(
+            game = sampleSnapshot.game.copy(status = "resigned", winner = "b"),
+        )
+        fakeRepo.pushLastSnapshot(overSnapshot)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(overSnapshot, "sync"))
+        assertEquals("You resigned", viewModel.uiState.value.resultTitle)
+    }
+
+    @Test
+    fun `timeout game shows you ran out when you lost`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val overSnapshot = sampleSnapshot.copy(
+            game = sampleSnapshot.game.copy(status = "timeout", winner = "b"),
+        )
+        fakeRepo.pushLastSnapshot(overSnapshot)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(overSnapshot, "sync"))
+        val state = viewModel.uiState.value
+        assertTrue(state.showResultDialog)
+        assertEquals("You ran out of time", state.resultTitle)
+    }
+
+    @Test
+    fun `draw result shows Draw`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val overSnapshot = sampleSnapshot.copy(
+            game = sampleSnapshot.game.copy(status = "draw"),
+        )
+        fakeRepo.pushLastSnapshot(overSnapshot)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(overSnapshot, "sync"))
+        assertEquals("Draw", viewModel.uiState.value.resultTitle)
+    }
+
+    @Test
+    fun `stalemate result shows Stalemate`() = runBlocking {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        val overSnapshot = sampleSnapshot.copy(
+            game = sampleSnapshot.game.copy(status = "stalemate"),
+        )
+        fakeRepo.pushLastSnapshot(overSnapshot)
+        fakeRepo.emitEvent(GameEvent.SnapshotUpdate(overSnapshot, "sync"))
+        assertEquals("Stalemate", viewModel.uiState.value.resultTitle)
+    }
+
+    @Test
+    fun `pending move blocks selection`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        fakeRepo.setPendingMove(PendingMove("move-1", 6, 0, 4, 0))
+        viewModel.selectSquare(6, 0)
+        assertNull(viewModel.uiState.value.selectedSquare)
+    }
+
+    @Test
+    fun `action state reflects repository state`() {
+        fakeRepo.setNextConnection(GameConnection.Connected(sampleSnapshot))
+        val viewModel = GameViewModel(fakeRepo)
+        viewModel.connect("match-1")
+        fakeRepo.setActionState(GameActionState.Resigning)
+        assertTrue(viewModel.uiState.value.actionState is GameActionState.Resigning)
+    }
+
+    companion object {
+        private val sampleOpponent = OpponentInfo(username = "opponent", rating = 1200)
+        private val sampleTiming = TimingInfo(serverNow = 1000L, turnStartedAt = 1000L)
+        private val sampleGameState = GameState(
+            board = listOf(
+                listOf(Piece("r", "b"), Piece("n", "b"), Piece("b", "b"), Piece("q", "b"), Piece("k", "b"), Piece("b", "b"), Piece("n", "b"), Piece("r", "b")),
+                listOf(Piece("p", "b"), Piece("p", "b"), Piece("p", "b"), Piece("p", "b"), Piece("p", "b"), Piece("p", "b"), Piece("p", "b"), Piece("p", "b")),
+                List(8) { null },
+                List(8) { null },
+                List(8) { null },
+                List(8) { null },
+                listOf(Piece("p", "w"), Piece("p", "w"), Piece("p", "w"), Piece("p", "w"), Piece("p", "w"), Piece("p", "w"), Piece("p", "w"), Piece("p", "w")),
+                listOf(Piece("r", "w"), Piece("n", "w"), Piece("b", "w"), Piece("q", "w"), Piece("k", "w"), Piece("b", "w"), Piece("n", "w"), Piece("r", "w")),
+            ),
+            turn = "w",
+            status = "active",
+            clocks = mapOf("w" to 300.0, "b" to 300.0),
+        )
+        private val sampleSnapshot = MatchSnapshot(
+            id = "match-1",
+            playerColor = "w",
+            opponent = sampleOpponent,
+            minutes = 5,
+            timing = sampleTiming,
+            game = sampleGameState,
+            revision = 1,
+            positionRevision = 1,
+        )
+
+        private fun gameWithPawnAt(row: Int, col: Int, color: String): GameState {
+            val board = List(8) { MutableList<Piece?>(8) { null } }
+            board[row][col] = Piece("p", color)
+            return GameState(
+                board = board, turn = "w", status = "active",
+                clocks = mapOf("w" to 300.0, "b" to 300.0),
+            )
+        }
+    }
+}
+
+class FakeGameRepository : GameRepository {
+    override val readiness: Flow<FeatureReadiness> = MutableStateFlow(FeatureReadiness(isReady = true, message = "Test"))
+    override val connectionState = MutableStateFlow<GameConnection>(GameConnection.Disconnected)
+    override val gameEvents = MutableSharedFlow<GameEvent>(extraBufferCapacity = 32)
+    override val lastSnapshot = MutableStateFlow<MatchSnapshot?>(null)
+    override val pendingMove = MutableStateFlow<PendingMove?>(null)
+    override val actionState = MutableStateFlow<GameActionState>(GameActionState.None)
+
+    var resigned = false
+    var drawOffered = false
+    var drawAccepted = false
+    var drawDeclined = false
+    var rematchRequested = false
+    var lastRematchAction: String? = null
+    var lastRematchRequestId: String? = null
+    var lastPromotion: String? = null
+
+    private val nextConnection = MutableStateFlow<GameConnection?>(null)
+
+    fun setNextConnection(conn: GameConnection) {
+        nextConnection.value = conn
+    }
+
+    fun pushLastSnapshot(snap: MatchSnapshot) {
+        lastSnapshot.value = snap
+    }
+
+    fun setPendingMove(pm: PendingMove) {
+        pendingMove.value = pm
+    }
+
+    fun setActionState(state: GameActionState) {
+        actionState.value = state
+    }
+
+    suspend fun emitEvent(event: GameEvent) {
+        gameEvents.emit(event)
+    }
+
+    override fun connect(matchId: String) {
+        val conn = nextConnection.value
+        if (conn != null) {
+            connectionState.value = conn
+            if (conn is GameConnection.Connected) {
+                lastSnapshot.value = conn.snapshot
+            }
+        } else {
+            connectionState.value = GameConnection.Disconnected
+        }
+    }
+
+    override fun disconnect() {
+        connectionState.value = GameConnection.Disconnected
+    }
+
+    override fun sendMove(fromRow: Int, fromCol: Int, toRow: Int, toCol: Int, promotion: String?) {
+        lastPromotion = promotion
+    }
+
+    override fun resign() { resigned = true }
+    override fun offerDraw() { drawOffered = true }
+    override fun acceptDraw() { drawAccepted = true }
+    override fun declineDraw() { drawDeclined = true }
+    override fun requestRematch() { rematchRequested = true }
+    override fun respondRematch(requestId: String, action: String) {
+        lastRematchAction = action
+        lastRematchRequestId = requestId
+    }
+    override fun cancelRematch(requestId: String) = Unit
+}

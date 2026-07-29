@@ -50,6 +50,8 @@ jobs:
         run: |
           ./gradlew :app:assembleLocalDebug \
             :feature:authentication:testDebugUnitTest \
+            :feature:matchmaking:testDebugUnitTest \
+            :feature:game:testDebugUnitTest \
             :core:models:testDebugUnitTest \
             :core:networking:testDebugUnitTest \
             :core:security:testDebugUnitTest \
