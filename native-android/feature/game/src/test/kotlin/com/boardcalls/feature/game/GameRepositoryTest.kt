@@ -64,8 +64,9 @@ class GameRepositoryTest {
 
     @After
     fun teardown() {
-        httpServer.shutdown()
-        wsServer.shutdown()
+        try { repository.disconnect() } catch (_: Exception) {}
+        try { httpServer.shutdown() } catch (_: Exception) {}
+        try { wsServer.shutdown() } catch (_: Exception) {}
         Dispatchers.resetMain()
     }
 
