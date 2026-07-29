@@ -194,7 +194,13 @@ private fun PlayerBar(name: String, rating: Int, clock: String, active: Boolean,
             if (!isYou) Text("$rating", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val clockColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-        Text(clock, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = clockColor)
+        Text(
+            clock,
+            modifier = Modifier.testTag(if (isYou) "player-clock" else "opponent-clock"),
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            color = clockColor,
+        )
     }
 }
 
@@ -225,7 +231,12 @@ private fun BoardGrid(
                         else -> darkSquare
                     }
                     Box(
-                        Modifier.weight(1f).aspectRatio(1f).background(bgColor).clickable { onSquareClick(row, col) },
+                        Modifier
+                            .weight(1f)
+                            .aspectRatio(1f)
+                            .background(bgColor)
+                            .testTag("square-$row-$col")
+                            .clickable { onSquareClick(row, col) },
                         contentAlignment = Alignment.Center,
                     ) {
                         val piece = board[row][col]
@@ -265,24 +276,24 @@ private fun ActionButtons(
             FilledTonalButton(
                 onClick = onResign,
                 enabled = actionState == GameActionState.None,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("resign-button"),
                 colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer),
             ) { Text("Resign", maxLines = 1) }
 
             if (drawOffer && !drawOfferPending) {
-                FilledTonalButton(onClick = onAcceptDraw, modifier = Modifier.weight(1f)) { Text("Accept draw") }
-                OutlinedButton(onClick = onDeclineDraw, modifier = Modifier.weight(1f)) { Text("Decline") }
+                FilledTonalButton(onClick = onAcceptDraw, modifier = Modifier.weight(1f).testTag("accept-draw-button")) { Text("Accept draw") }
+                OutlinedButton(onClick = onDeclineDraw, modifier = Modifier.weight(1f).testTag("decline-draw-button")) { Text("Decline") }
             } else if (!drawOfferPending) {
                 FilledTonalButton(
                     onClick = onOfferDraw,
                     enabled = actionState == GameActionState.None,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).testTag("offer-draw-button"),
                 ) { Text("Draw", maxLines = 1) }
             } else {
-                FilledTonalButton(onClick = {}, modifier = Modifier.weight(1f), enabled = false) { Text("Draw offered") }
+                FilledTonalButton(onClick = {}, modifier = Modifier.weight(1f).testTag("draw-offered-button"), enabled = false) { Text("Draw offered") }
             }
         } else {
-            OutlinedButton(onClick = onLeave, modifier = Modifier.weight(1f)) { Text("Leave game") }
+            OutlinedButton(onClick = onLeave, modifier = Modifier.weight(1f).testTag("leave-game-button")) { Text("Leave game") }
         }
     }
 }

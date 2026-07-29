@@ -57,11 +57,11 @@ private object Routes {
 }
 
 @Composable
-fun BoardCallsApp(container: AppContainer, initialRoute: String? = null) {
+fun BoardCallsApp(container: AppDependencies, initialRoute: String? = null) {
     val navController = rememberNavController()
     val auth: AuthenticationViewModel = viewModel(factory = AppViewModelFactory(container))
     val authState by auth.authState.collectAsStateWithLifecycle()
-    val connectivity by container.connectivityObserver.state.collectAsStateWithLifecycle(ConnectivityState.Unavailable)
+    val connectivity by container.connectivityState.collectAsStateWithLifecycle(ConnectivityState.Unavailable)
     val route = initialRoute?.takeIf(Routes.all::contains) ?: Routes.Startup
 
     LaunchedEffect(Unit) {
@@ -71,13 +71,13 @@ fun BoardCallsApp(container: AppContainer, initialRoute: String? = null) {
     LaunchedEffect(authState) {
         when (authState) {
             is AuthenticationState.Unauthenticated -> {
-                container.webSocketClient.disconnect()
+                container.socialSocket.disconnect()
                 navController.navigate(Routes.Login) {
                     popUpTo(0) { inclusive = true }
                 }
             }
             is AuthenticationState.Authenticated -> {
-                container.webSocketClient.connect("/api/social-realtime")
+                container.socialSocket.connect("/api/social-realtime")
                 navController.navigate(Routes.Home) {
                     popUpTo(0) { inclusive = true }
                 }

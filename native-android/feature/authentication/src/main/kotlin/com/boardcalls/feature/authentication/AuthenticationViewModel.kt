@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.boardcalls.core.models.AppError
 import com.boardcalls.core.models.AuthenticationState
-import com.boardcalls.core.networking.AuthApiService
+import com.boardcalls.core.networking.AuthenticationApi
 import com.boardcalls.core.networking.NetworkResult
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 class AuthenticationViewModel(
     private val repository: AuthenticationRepository,
-    private val authApi: AuthApiService,
+    private val authApi: AuthenticationApi,
 ) : ViewModel() {
     val authState: StateFlow<AuthenticationState> = repository.authState.stateIn(
         scope = viewModelScope,

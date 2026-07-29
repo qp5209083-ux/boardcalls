@@ -98,7 +98,7 @@ fun MatchmakingScreen(
             is MatchmakingState.Idle -> {
                 Button(
                     onClick = { viewModel.joinQueue() },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("join-queue-button"),
                     shape = RoundedCornerShape(26.dp),
                 ) {
                     Text("Find opponent", style = MaterialTheme.typography.titleMedium)
@@ -115,7 +115,10 @@ fun MatchmakingScreen(
                         Text("Searching for opponent...", style = MaterialTheme.typography.titleMedium)
                         Text("${qs.minutes} min • ${qs.mode}", color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Spacer(Modifier.height(12.dp))
-                        OutlinedButton(onClick = { viewModel.leaveQueue() }) {
+                        OutlinedButton(
+                            onClick = { viewModel.leaveQueue() },
+                            modifier = Modifier.testTag("leave-queue-button"),
+                        ) {
                             Text("Cancel")
                         }
                     }
@@ -123,7 +126,7 @@ fun MatchmakingScreen(
             }
             is MatchmakingState.Error -> {
                 Text(qs.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-                Button(onClick = { viewModel.clearError() }, modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { viewModel.clearError() }, modifier = Modifier.fillMaxWidth().testTag("matchmaking-error-dismiss")) {
                     Text("Dismiss")
                 }
             }

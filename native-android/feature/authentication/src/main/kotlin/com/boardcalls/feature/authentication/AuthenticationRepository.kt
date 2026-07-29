@@ -3,7 +3,7 @@ package com.boardcalls.feature.authentication
 import com.boardcalls.core.models.AppError
 import com.boardcalls.core.models.AuthenticationState
 import com.boardcalls.core.models.ServerUser
-import com.boardcalls.core.networking.AuthApiService
+import com.boardcalls.core.networking.AuthenticationApi
 import com.boardcalls.core.networking.BoardCallsHttpClient
 import com.boardcalls.core.networking.NetworkResult
 import com.boardcalls.core.security.SecureTokenStore
@@ -27,7 +27,7 @@ interface AuthenticationRepository {
 
 class DefaultAuthenticationRepository(
     private val tokenStore: SecureTokenStore,
-    private val authApi: AuthApiService,
+    private val authApi: AuthenticationApi,
     httpClient: BoardCallsHttpClient,
 ) : AuthenticationRepository {
     private val mutableAuthState = MutableStateFlow<AuthenticationState>(AuthenticationState.Initializing)

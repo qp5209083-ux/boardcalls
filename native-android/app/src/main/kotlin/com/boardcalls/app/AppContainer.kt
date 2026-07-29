@@ -24,9 +24,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
-class AppContainer(context: Context) {
+class AppContainer(context: Context) : AppDependencies {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val configuration = ApiConfiguration(
+    override val configuration = ApiConfiguration(
         environmentName = BuildConfig.ENVIRONMENT_NAME,
         httpBaseUrl = BuildConfig.API_BASE_URL,
         webSocketBaseUrl = BuildConfig.WEB_SOCKET_BASE_URL,
@@ -35,16 +35,18 @@ class AppContainer(context: Context) {
     val tokenStore: SecureTokenStore = KeystoreSecureTokenStore(context)
     private val tokenProvider = AuthTokenProvider { tokenStore.read() }
     val httpClient = BoardCallsHttpClient(configuration, tokenProvider)
-    val authApi = AuthApiService(httpClient)
+    override val authApi = AuthApiService(httpClient)
     val webSocketClient = BoardCallsWebSocketClient(configuration, tokenProvider, applicationScope)
     val connectivityObserver = ConnectivityObserver(context)
-    val authenticationRepository: AuthenticationRepository = DefaultAuthenticationRepository(
+    override val connectivityState = connectivityObserver.state
+    override val socialSocket = webSocketClient
+    override val authenticationRepository: AuthenticationRepository = DefaultAuthenticationRepository(
         tokenStore = tokenStore,
         authApi = authApi,
         httpClient = httpClient,
     )
-    val matchmakingRepository: MatchmakingRepository = DefaultMatchmakingRepository(httpClient)
-    val gameRepository: GameRepository = DefaultGameRepository(webSocketClient, httpClient, applicationScope)
+    override val matchmakingRepository: MatchmakingRepository = DefaultMatchmakingRepository(httpClient)
+    override val gameRepository: GameRepository = DefaultGameRepository(webSocketClient, httpClient, applicationScope)
     val offlineEngine: OfflineEngine = FoundationOfflineEngine()
     val notificationGateway: NotificationGateway = FoundationNotificationGateway()
 }

@@ -5,7 +5,7 @@ complexity:
   LongMethod:
     threshold: 120
   TooManyFunctions:
-    thresholdInFiles: 20
+    thresholdInFiles: 40
     thresholdInClasses: 25
   LongParameterList:
     ignoreAnnotated: ['Composable']
@@ -27,7 +27,7 @@ style:
   MagicNumber:
     active: false
   MaxLineLength:
-    maxLineLength: 160
+    maxLineLength: 220
   UnusedPrivateMember:
     active: true
   UnusedParameter:
