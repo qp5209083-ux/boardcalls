@@ -89,7 +89,7 @@
 :root[data-board-theme="midnight"], [data-preview-theme="midnight"] { --board-light:#263832; --board-dark:#0c5a42; --board-border:#020b08; --board-coord-light:#b8d8cb; --board-coord-dark:#d8fff0; --board-selected:rgba(62,225,163,.48); --board-last:rgba(83,207,255,.36); --board-legal:rgba(132,244,201,.44); --board-premove:rgba(83,136,255,.5); --board-check:rgba(255,83,91,.62); }
 :root[data-board-theme="high-contrast"], [data-preview-theme="high-contrast"] { --board-light:#fff; --board-dark:#171b1a; --board-border:#000; --board-coord-light:#000; --board-coord-dark:#fff; --board-selected:rgba(0,220,145,.68); --board-last:rgba(0,170,255,.45); --board-legal:rgba(0,0,0,.55); --board-premove:rgba(32,90,255,.62); --board-check:rgba(255,0,30,.68); }
 
-:root[data-theme="dark"] {
+:root[data-theme="midnight"] {
   --brand-logo-image: url("/assets/boardcalls-logo-dark-192.webp");
   --accent-primary: #b84d4b;
   --accent-primary-hover: #cb625f;
@@ -133,7 +133,7 @@
   color-scheme: dark;
 }
 
-:root[data-theme-variant="midnight"] {
+:root[data-theme="midnight"] {
   --ink: #fbf2f2;
   --ink-2: #e8dada;
   --muted: #b8a2a3;
@@ -209,8 +209,8 @@ p { line-height: 1.6; }
 .brand-mark { width: 39px; height: 39px; position: relative; flex: 0 0 auto; display: block; overflow: hidden; border-radius: 25%; box-shadow: 0 5px 13px rgba(98, 35, 38, .16); }
 .theme-logo img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; }
 .theme-logo-dark { visibility: hidden; }
-:root[data-theme="dark"] .theme-logo-light { visibility: hidden; }
-:root[data-theme="dark"] .theme-logo-dark { visibility: visible; }
+:root[data-theme="midnight"] .theme-logo-light { visibility: hidden; }
+:root[data-theme="midnight"] .theme-logo-dark { visibility: visible; }
 .brand-name { font-size: 21px; font-weight: 800; letter-spacing: -.04em; }
 .brand-name i { color: var(--green); font-style: normal; }
 .brand.large .brand-mark { width: 48px; height: 48px; }
@@ -1069,53 +1069,53 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-primary);
 .captured { display: flex; align-items: center; min-height: 18px; }
 .captured-piece { width: 15px; height: 15px; margin-right: -2px; }
 
-/* Dark mode is token-driven and deliberately leaves board squares and pieces untouched. */
-:root[data-theme="dark"] .boot-shell { color: var(--ink); background: radial-gradient(circle at 50% 15%,#401d20,transparent 32rem),var(--surface-2); }
-:root[data-theme="dark"] .boot-card { border-color: var(--line); background: var(--surface); box-shadow: var(--shadow); }
-:root[data-theme="dark"] .boot-card p { color: var(--muted); }
-:root[data-theme="dark"] .sidebar { background: rgba(25,19,20,.95); }
-:root[data-theme="dark"] .app-topbar { border-bottom-color: var(--line); background: rgba(20,15,16,.9); }
-:root[data-theme="dark"] .card { background: rgba(33,26,27,.97); }
-:root[data-theme="dark"] .mobile-nav { border-color: var(--line); background: rgba(33,26,27,.97); }
-:root[data-theme="dark"] .legal-header { border-color: var(--line); background: rgba(33,26,27,.96); }
-:root[data-theme="dark"] .conversation-list { background: #1b1516; }
-:root[data-theme="dark"] .direct-message-list { background: linear-gradient(180deg,#1b1516,#151112); }
-:root[data-theme="dark"] .chat-unavailable { background: var(--surface-2); }
-:root[data-theme="dark"] .suspension-details > div { background: var(--surface); }
-:root[data-theme="dark"] .status { border-color: var(--surface); box-shadow: 0 0 0 1px var(--line); }
-:root[data-theme="dark"] .legal-section,
-:root[data-theme="dark"] .setting-row,
-:root[data-theme="dark"] .friend-row,
-:root[data-theme="dark"] .match-row,
-:root[data-theme="dark"] .lesson-row { border-color: var(--line); }
-:root[data-theme="dark"] .legal-section p,
-:root[data-theme="dark"] .legal-list li { color: var(--ink-2); }
-:root[data-theme="dark"] .form-message.error,
-:root[data-theme="dark"] .call-error { color: #ffaaa6; border-color: #70413e; background: #351d1b; }
-:root[data-theme="dark"] .form-message.success { color: #8cebc4; border-color: #285e4b; background: #102e24; }
-:root[data-theme="dark"] .btn-danger,
-:root[data-theme="dark"] .message-report:hover { background: #3a211f; }
-:root[data-theme="dark"] .review-callout { background: #362b17; }
-:root[data-theme="dark"] .game-status { color: #f5cb82; background: #392b15; }
-:root[data-theme="dark"] .auth-separator,
-:root[data-theme="dark"] .terms { color: var(--muted); }
-:root[data-theme="dark"] .profile-skeleton > span,
-:root[data-theme="dark"] .profile-skeleton i,
-:root[data-theme="dark"] .progress-track { background: var(--line); }
-:root[data-theme="dark"] .matchmaking-avatars .avatar + .avatar,
-:root[data-theme="dark"] .result-avatars .avatar + .avatar { border-color: var(--surface); }
-:root[data-theme="dark"] .notification-bell > span { border-color: var(--surface); }
-:root[data-theme="dark"] .auth-side { background: radial-gradient(circle at 100% 0%,var(--green-3),transparent 45%),var(--surface-2); }
-:root[data-theme="dark"] .analysis-progress { background: var(--line); }
-:root[data-theme="dark"] .rating-delta.gain { color: #99edca; background: #123d2e; }
-:root[data-theme="dark"] .rating-delta.loss { color: #ffaaa6; background: #3a201e; }
-:root[data-theme="dark"] .badge.orange { color: #ffd591; background: #3b2a12; }
-:root[data-theme="dark"] .badge.red { color: #ffaaa6; background: #3a201e; }
-:root[data-theme-variant="midnight"] .card,
-:root[data-theme-variant="midnight"] .mobile-nav,
-:root[data-theme-variant="midnight"] .legal-header { background: rgba(23,17,18,.97); }
-:root[data-theme-variant="midnight"] .sidebar { background: rgba(12,9,10,.98); }
-:root[data-theme-variant="midnight"] .app-topbar { background: rgba(12,9,10,.93); }
+/* Midnight appearance is token-driven and deliberately leaves board squares and pieces untouched. */
+:root[data-theme="midnight"] .boot-shell { color: var(--ink); background: radial-gradient(circle at 50% 15%,#401d20,transparent 32rem),var(--surface-2); }
+:root[data-theme="midnight"] .boot-card { border-color: var(--line); background: var(--surface); box-shadow: var(--shadow); }
+:root[data-theme="midnight"] .boot-card p { color: var(--muted); }
+:root[data-theme="midnight"] .sidebar { background: rgba(25,19,20,.95); }
+:root[data-theme="midnight"] .app-topbar { border-bottom-color: var(--line); background: rgba(20,15,16,.9); }
+:root[data-theme="midnight"] .card { background: rgba(33,26,27,.97); }
+:root[data-theme="midnight"] .mobile-nav { border-color: var(--line); background: rgba(33,26,27,.97); }
+:root[data-theme="midnight"] .legal-header { border-color: var(--line); background: rgba(33,26,27,.96); }
+:root[data-theme="midnight"] .conversation-list { background: #1b1516; }
+:root[data-theme="midnight"] .direct-message-list { background: linear-gradient(180deg,#1b1516,#151112); }
+:root[data-theme="midnight"] .chat-unavailable { background: var(--surface-2); }
+:root[data-theme="midnight"] .suspension-details > div { background: var(--surface); }
+:root[data-theme="midnight"] .status { border-color: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+:root[data-theme="midnight"] .legal-section,
+:root[data-theme="midnight"] .setting-row,
+:root[data-theme="midnight"] .friend-row,
+:root[data-theme="midnight"] .match-row,
+:root[data-theme="midnight"] .lesson-row { border-color: var(--line); }
+:root[data-theme="midnight"] .legal-section p,
+:root[data-theme="midnight"] .legal-list li { color: var(--ink-2); }
+:root[data-theme="midnight"] .form-message.error,
+:root[data-theme="midnight"] .call-error { color: #ffaaa6; border-color: #70413e; background: #351d1b; }
+:root[data-theme="midnight"] .form-message.success { color: #8cebc4; border-color: #285e4b; background: #102e24; }
+:root[data-theme="midnight"] .btn-danger,
+:root[data-theme="midnight"] .message-report:hover { background: #3a211f; }
+:root[data-theme="midnight"] .review-callout { background: #362b17; }
+:root[data-theme="midnight"] .game-status { color: #f5cb82; background: #392b15; }
+:root[data-theme="midnight"] .auth-separator,
+:root[data-theme="midnight"] .terms { color: var(--muted); }
+:root[data-theme="midnight"] .profile-skeleton > span,
+:root[data-theme="midnight"] .profile-skeleton i,
+:root[data-theme="midnight"] .progress-track { background: var(--line); }
+:root[data-theme="midnight"] .matchmaking-avatars .avatar + .avatar,
+:root[data-theme="midnight"] .result-avatars .avatar + .avatar { border-color: var(--surface); }
+:root[data-theme="midnight"] .notification-bell > span { border-color: var(--surface); }
+:root[data-theme="midnight"] .auth-side { background: radial-gradient(circle at 100% 0%,var(--green-3),transparent 45%),var(--surface-2); }
+:root[data-theme="midnight"] .analysis-progress { background: var(--line); }
+:root[data-theme="midnight"] .rating-delta.gain { color: #99edca; background: #123d2e; }
+:root[data-theme="midnight"] .rating-delta.loss { color: #ffaaa6; background: #3a201e; }
+:root[data-theme="midnight"] .badge.orange { color: #ffd591; background: #3b2a12; }
+:root[data-theme="midnight"] .badge.red { color: #ffaaa6; background: #3a201e; }
+:root[data-theme="midnight"] .card,
+:root[data-theme="midnight"] .mobile-nav,
+:root[data-theme="midnight"] .legal-header { background: rgba(23,17,18,.97); }
+:root[data-theme="midnight"] .sidebar { background: rgba(12,9,10,.98); }
+:root[data-theme="midnight"] .app-topbar { background: rgba(12,9,10,.93); }
 
 html[dir="rtl"] .page-title,
 html[dir="rtl"] .settings-section,
@@ -1457,6 +1457,7 @@ html.capacitor-native .board-actions .btn { padding: 4px 8px; font-size: 11px; m
 html.capacitor-native .profile-stats { grid-template-columns: 1fr 1fr !important; }
 html.capacitor-native .rule-list { grid-template-columns: 1fr !important; }
 
-:root[data-theme="dark"] html.capacitor-native .mobile-nav { border-color: var(--line); background: rgba(33,26,27,.97); }
-:root[data-theme-variant="midnight"] html.capacitor-native .mobile-nav,
-:root[data-theme="dark"][data-theme-variant="midnight"] html.capacitor-native .mobile-nav { background: rgba(12,9,10,.98); }
+:root[data-theme="midnight"] html.capacitor-native .mobile-nav {
+  border-color: var(--line);
+  background: rgba(12,9,10,.98);
+}

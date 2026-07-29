@@ -229,7 +229,7 @@ test("PostgreSQL persists auth, resets, friendships, games, statistics, and rati
   ]);
   assert.deepEqual(counts.map(result => result.rows[0].count), [2, 1, 1, 0, 1, 1, 1]);
   const migrations = await harness.pool.query("SELECT version, name FROM boardcall_schema_migrations ORDER BY version");
-  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"], [3, "chat-moderation-repair"], [4, "shared-rate-limits"], [5, "player-country-and-starting-rating"], [6, "gender-and-player-preferences"], [7, "board-theme-preference"], [8, "lowercase-username-enforcement"], [9, "oauth-identity-providers"], [10, "red-appearance-and-piece-sets"], [11, "professional-piece-assets"], [12, "remove-piece-set-preference"]]);
+  assert.deepEqual(migrations.rows.map(row => [row.version, row.name]), [[1, "neon-relational-schema"], [2, "direct-chat-and-moderation"], [3, "chat-moderation-repair"], [4, "shared-rate-limits"], [5, "player-country-and-starting-rating"], [6, "gender-and-player-preferences"], [7, "board-theme-preference"], [8, "lowercase-username-enforcement"], [9, "oauth-identity-providers"], [10, "red-appearance-and-piece-sets"], [11, "professional-piece-assets"], [12, "remove-piece-set-preference"], [13, "light-midnight-appearance"]]);
   const firstLimit = await harness.store.consumeRateLimit({ scope: "auth:login", subjectHash: "fixture", windowMs: 60_000, now: 120_000 });
   const secondLimit = await harness.store.consumeRateLimit({ scope: "auth:login", subjectHash: "fixture", windowMs: 60_000, now: 120_001 });
   assert.deepEqual([firstLimit.count, secondLimit.count], [1, 2], "shared rate-limit increments must be atomic");
@@ -255,7 +255,7 @@ test("legacy JSON import is idempotent, remaps relationships, and never overwrit
     version: 5,
     users: [
       { id: legacyUserId, email: "existing-import@boardcall.test", passwordHash: "must-not-overwrite", username: "OldExisting", rating: 900, wins: 0, losses: 0, createdAt: 1, updatedAt: 1 },
-      { id: newUserId, email: "legacy-new@boardcall.test", passwordHash: "scrypt-v1$00$00", username: "LegacyNew", rating: 1337, wins: 4, losses: 2, createdAt: 2, updatedAt: 2 }
+      { id: newUserId, email: "legacy-new@boardcall.test", passwordHash: "scrypt-v1$00$00", username: "LegacyNew", rating: 1337, wins: 4, losses: 2, preferences: { theme: "system" }, createdAt: 2, updatedAt: 2 }
     ],
     friendships: [{ id: "33333333-3333-4333-8333-333333333333", userIds: [legacyUserId, newUserId], createdAt: 3 }]
   };
@@ -273,6 +273,7 @@ test("legacy JSON import is idempotent, remaps relationships, and never overwrit
   assert.equal(persisted.users.length, 2);
   assert.equal(persisted.users.find(user => user.id === existing.id).passwordHash, existing.passwordHash);
   assert.equal(persisted.users.find(user => user.id === newUserId).rating, 1337);
+  assert.equal(persisted.users.find(user => user.id === newUserId).preferences.theme, "midnight");
   assert.deepEqual(persisted.friendships[0].userIds.sort(), [existing.id, newUserId].sort());
 });
 
@@ -300,6 +301,6 @@ test("repair migration safely completes a ledger-marked partial chat schema", as
     ) AS account_status`);
   assert.deepEqual(repaired.rows[0], { conversations: true, bans: true, account_status: true });
   const migrations = await database.query("SELECT version FROM boardcall_schema_migrations ORDER BY version");
-  assert.deepEqual(migrations.rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.deepEqual(migrations.rows.map(row => row.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
   await store.close();
 });

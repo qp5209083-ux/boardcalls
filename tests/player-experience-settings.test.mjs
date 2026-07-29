@@ -47,16 +47,16 @@ test("premoves append with a practical cap and no visible five-move limit", asyn
   assert.match(app, /state\.premoves\.shift\(\)/);
 });
 
-test("four tokenized themes and three piece-animation modes include contrast and reduced-motion safeguards", async () => {
+test("Light and Midnight appearances plus three piece-animation modes include contrast and reduced-motion safeguards", async () => {
   const [app, styles, themeInit] = await Promise.all([
     readFile(new URL("../app.js", import.meta.url), "utf8"),
     readFile(new URL("../styles.css", import.meta.url), "utf8"),
     readFile(new URL("../theme-init.js", import.meta.url), "utf8")
   ]);
-  assert.match(app, /new Set\(\["system", "light", "dark", "midnight"\]\)/);
-  assert.match(themeInit, /prefers-color-scheme: dark/);
-  assert.match(themeInit, /dataset\.themeVariant/);
-  assert.match(styles, /:root\[data-theme-variant="midnight"\]/);
+  assert.match(app, /new Set\(\["light", "midnight"\]\)/);
+  assert.doesNotMatch(themeInit, /prefers-color-scheme|matchMedia|themeVariant/);
+  assert.match(styles, /:root\[data-theme="midnight"\]/);
+  assert.doesNotMatch(styles, /data-theme="dark"|data-theme-variant/);
   assert.match(styles, /--timer-bg:/);
   assert.match(styles, /--button-dark-bg:/);
   assert.match(styles, /\.clock\s*\{[^}]*background:\s*var\(--timer-bg\)/);

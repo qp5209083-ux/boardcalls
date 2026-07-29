@@ -34,10 +34,10 @@ test("the supplied red light and dark BoardCalls logos are optimized and theme-a
   assert.match(manifest, /boardcalls-app-icon-512\.png/);
   assert.match(vectorIcon, /#b95255/);
   assert.doesNotMatch(vectorIcon, /#00aa62|#078b5c/);
-  assert.match(styles, /:root\[data-theme="dark"\] \.theme-logo-light/);
-  assert.match(styles, /:root\[data-theme="dark"\] \.theme-logo-dark/);
-  assert.match(themeInit, /prefers-color-scheme: dark/);
-  assert.match(app, /themeMedia\?\.addEventListener\?\.\("change"/);
+  assert.match(styles, /:root\[data-theme="midnight"\] \.theme-logo-light/);
+  assert.match(styles, /:root\[data-theme="midnight"\] \.theme-logo-dark/);
+  assert.doesNotMatch(themeInit, /prefers-color-scheme|matchMedia/);
+  assert.doesNotMatch(app, /themeMedia\?\.addEventListener\?\.\("change"/);
   assert.doesNotMatch(app, /Board<i>Call<\/i>|BoardCallss/);
 });
 

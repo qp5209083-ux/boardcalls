@@ -25,13 +25,13 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun SettingsScreen(environmentName: String, modifier: Modifier = Modifier) {
-    var systemTheme by remember { mutableStateOf(true) }
+    var midnightAppearance by remember { mutableStateOf(true) }
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp).testTag("settings-screen"),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Text("Settings", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
-        SettingCard("System appearance", "Follow the device light or dark theme", systemTheme) { systemTheme = it }
+        SettingCard("Midnight appearance", "Switch between Light and Midnight", midnightAppearance) { midnightAppearance = it }
         SettingCard("Secure session", "Android Keystore-backed encrypted storage", true, enabled = false) {}
         Text("Environment: $environmentName", color = MaterialTheme.colorScheme.primary)
         Text("No OAuth client ID, API secret, Firebase file, or signing key is bundled.")

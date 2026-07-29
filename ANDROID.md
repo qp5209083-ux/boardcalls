@@ -223,7 +223,7 @@ Before Play Store release, verify with real devices:
 - [ ] Network loss → offline indicator → network recovery
 - [ ] App background → foreground restore
 - [ ] Safe area insets, keyboard overlap
-- [ ] Dark/light/system theme switching
+- [ ] Light/Midnight appearance switching
 - [ ] Signed release APK on Play Store hardware
 
 ## Play Store Preparation

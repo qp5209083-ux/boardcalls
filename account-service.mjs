@@ -20,7 +20,7 @@ const REMEMBERED_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
 const MAX_AVATAR_BYTES = 350_000;
 const GENDERS = new Set(["male", "female"]);
-const THEMES = new Set(["system", "light", "dark", "midnight"]);
+const THEMES = new Set(["light", "midnight"]);
 const BOARD_THEMES = new Set(BOARD_THEME_IDS);
 const LANGUAGES = new Set(["en", "ar", "fr", "es", "de", "pt", "it", "nl", "tr", "ru", "zh-CN", "hi", "ur", "bn", "ja", "ko", "id", "fa", "pl", "vi"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
@@ -73,7 +73,7 @@ function mutateCollections(store, collections, callback) {
 }
 
 function userPreferences(user) {
-  const theme = THEMES.has(user.preferences?.theme) ? user.preferences.theme : "system";
+  const theme = user.preferences?.theme === "light" ? "light" : "midnight";
   return {
     premove: user.preferences?.premove !== false,
     theme,
@@ -525,7 +525,7 @@ export class AccountService {
         losses: 0,
         role: "user",
         accountStatus: "active",
-        preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, language, pieceAnimation: "fast" },
+        preferences: { premove: true, theme: "midnight", boardTheme: DEFAULT_BOARD_THEME, language, pieceAnimation: "fast" },
         createdAt: now,
         updatedAt: now
       };
@@ -1083,7 +1083,7 @@ export class AccountService {
         id: randomUUID(), email: normalizedEmail || `${provider}_${providerUserId}@boardcalls.internal`,
         passwordHash: null, username: generatedUsername, avatar: null, countryCode: null,
         gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user",
-        accountStatus: "active", preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, language: "en", pieceAnimation: "fast" },
+        accountStatus: "active", preferences: { premove: true, theme: "midnight", boardTheme: DEFAULT_BOARD_THEME, language: "en", pieceAnimation: "fast" },
         createdAt: now, updatedAt: now
       };
       database.users.push(newUser);

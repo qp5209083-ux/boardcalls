@@ -74,7 +74,7 @@ test("country, gender, theme, board, language, and animation preferences are val
   assert.equal(initial.payload.user.rating, 400);
   assert.equal(initial.payload.user.countryCode, null);
   assert.equal(initial.payload.user.gender, "male");
-  assert.equal(initial.payload.user.preferences.theme, "system");
+  assert.equal(initial.payload.user.preferences.theme, "midnight");
   assert.equal(initial.payload.user.preferences.boardTheme, "boardcall-red");
   assert.equal(Object.hasOwn(initial.payload.user.preferences, "pieceSet"), false);
   assert.equal(initial.payload.user.preferences.language, "en");
@@ -102,6 +102,11 @@ test("country, gender, theme, board, language, and animation preferences are val
   const invalidPreferences = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: "neon", boardTheme: "fake", language: "xx", pieceAnimation: "slow" } });
   assert.equal(invalidPreferences.response.status, 400);
   assert.equal(invalidPreferences.payload.code, "INVALID_THEME");
+  for (const removedTheme of ["system", "dark"]) {
+    const removedPreference = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { theme: removedTheme } });
+    assert.equal(removedPreference.response.status, 400);
+    assert.equal(removedPreference.payload.code, "INVALID_THEME");
+  }
   const invalidBoardTheme = await request(app, "/api/account/preferences", { method: "PATCH", cookie, body: { boardTheme: "fake" } });
   assert.equal(invalidBoardTheme.response.status, 400);
   assert.equal(invalidBoardTheme.payload.code, "INVALID_BOARD_THEME");
@@ -137,6 +142,9 @@ test("country, gender, theme, board, language, and animation preferences are val
   const piecePreferenceCleanup = await readFile(new URL("../migrations/012_remove_piece_set_preference.sql", import.meta.url), "utf8");
   assert.match(piecePreferenceCleanup, /preferences[\s\S]*-\s*'pieceSet'/);
   assert.match(piecePreferenceCleanup, /\?\s*'pieceSet'/);
+  const lightMidnightMigration = await readFile(new URL("../migrations/013_light_midnight_appearance.sql", import.meta.url), "utf8");
+  assert.match(lightMidnightMigration, /NOT IN \('light', 'midnight'\)/);
+  assert.match(lightMidnightMigration, /'"midnight"'/);
 });
 
 test("public presence counts unique authenticated accounts across multiple sockets", async t => {

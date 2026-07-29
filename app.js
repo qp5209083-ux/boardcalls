@@ -33,12 +33,11 @@ const apiOrigin = typeof nativeConfig.apiOrigin === "string" ? nativeConfig.apiO
 const publicOrigin = typeof nativeConfig.publicOrigin === "string" ? nativeConfig.publicOrigin.replace(/\/$/, "") : window.location.origin;
 function getApiBaseUrl() { if (apiOrigin) return apiOrigin; if (nativeConfig.isNative) return "https://boardcalls.com"; return ""; }
 const STARTING_RATING = 400;
-const THEME_MODES = new Set(["system", "light", "dark", "midnight"]);
+const THEME_MODES = new Set(["light", "midnight"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
 const PIECE_ROLE_NAMES = Object.freeze({ p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" });
 const PREMOVE_QUEUE_CAP = 100;
-const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
-const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "system";
+const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "midnight";
 const initialBoardTheme = (() => {
   try { return normalizeBoardTheme(localStorage.getItem("boardcall:board-theme")); } catch { return DEFAULT_BOARD_THEME; }
 })();
@@ -350,45 +349,43 @@ function t(key, fallback = key, values = {}) {
 }
 
 function applyThemePreference(inputMode, { persist = true } = {}) {
-  const mode = THEME_MODES.has(inputMode) ? inputMode : "system";
-  const resolved = mode === "midnight" ? "midnight" : mode === "dark" || (mode === "system" && themeMedia?.matches) ? "dark" : "light";
+  const mode = inputMode === "light" ? "light" : "midnight";
   document.documentElement.dataset.themeMode = mode;
-  document.documentElement.dataset.theme = resolved === "midnight" ? "dark" : resolved;
-  document.documentElement.dataset.themeVariant = resolved;
-  document.documentElement.style.colorScheme = resolved === "light" ? "light" : "dark";
-  document.querySelector("#app-favicon")?.setAttribute("href", `/assets/boardcalls-logo-${resolved === "light" ? "light" : "dark"}-64.webp`);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "midnight" ? "#0c090a" : resolved === "dark" ? "#151112" : "#faf7f6");
+  document.documentElement.dataset.theme = mode;
+  document.documentElement.style.colorScheme = mode === "light" ? "light" : "dark";
+  document.querySelector("#app-favicon")?.setAttribute("href", `/assets/boardcalls-logo-${mode === "light" ? "light" : "dark"}-64.webp`);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", mode === "midnight" ? "#0c090a" : "#faf7f6");
   if (persist) {
     try { localStorage.setItem("boardcall:theme", mode); } catch {}
   }
-  window.dispatchEvent(new CustomEvent("boardcall:theme", { detail: { mode, resolved } }));
+  window.dispatchEvent(new CustomEvent("boardcall:theme", { detail: { mode } }));
 }
 
 function resolvedTheme() {
-  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  return document.documentElement.dataset.theme === "light" ? "light" : "midnight";
 }
 
 function themeToggleHTML() {
-  const dark = resolvedTheme() === "dark";
-  const label = dark ? t("theme.switchToLight", "Switch to light mode") : t("theme.switchToDark", "Switch to dark mode");
-  return `<button type="button" class="btn btn-icon theme-toggle" data-action="toggle-theme" aria-label="${label}" aria-pressed="${dark}" title="${label}">${icon(dark ? "sun" : "moon", 19)}</button>`;
+  const midnight = resolvedTheme() === "midnight";
+  const label = midnight ? t("theme.switchToLight", "Switch to Light appearance") : t("theme.switchToMidnight", "Switch to Midnight appearance");
+  return `<button type="button" class="btn btn-icon theme-toggle" data-action="toggle-theme" aria-label="${label}" aria-pressed="${midnight}" title="${label}">${icon(midnight ? "sun" : "moon", 19)}</button>`;
 }
 
 function syncThemeToggleControls() {
-  const dark = resolvedTheme() === "dark";
-  const label = dark ? t("theme.switchToLight", "Switch to light mode") : t("theme.switchToDark", "Switch to dark mode");
-  const theme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "system";
+  const midnight = resolvedTheme() === "midnight";
+  const label = midnight ? t("theme.switchToLight", "Switch to Light appearance") : t("theme.switchToMidnight", "Switch to Midnight appearance");
+  const theme = state.user.preferences?.theme === "light" ? "light" : "midnight";
   document.querySelectorAll('[data-action="toggle-theme"]').forEach(button => {
     button.setAttribute("aria-label", label);
     button.setAttribute("title", label);
-    button.setAttribute("aria-pressed", String(dark));
-    button.innerHTML = icon(dark ? "sun" : "moon", 19);
+    button.setAttribute("aria-pressed", String(midnight));
+    button.innerHTML = icon(midnight ? "sun" : "moon", 19);
   });
   document.querySelectorAll(".appearance-mode-badge").forEach(element => {
-    element.innerHTML = `${icon(dark ? "moon" : "sun", 13)} <span data-current-theme>${dark ? t("theme.dark", "Dark") : t("theme.light", "Light")}</span>`;
+    element.innerHTML = `${icon(midnight ? "moon" : "sun", 13)} <span data-current-theme>${midnight ? t("theme.midnight", "Midnight") : t("theme.light", "Light")}</span>`;
   });
   document.querySelectorAll("[data-current-theme]").forEach(element => {
-    element.textContent = dark ? t("theme.dark", "Dark") : t("theme.light", "Light");
+    element.textContent = midnight ? t("theme.midnight", "Midnight") : t("theme.light", "Light");
   });
   const themeSetting = document.querySelector("#theme-setting");
   if (themeSetting) themeSetting.value = theme;
@@ -701,7 +698,7 @@ async function refreshAccountData({ rerender = true } = {}) {
 
 function applyUser(user) {
   if (!user) return;
-  const theme = THEME_MODES.has(user.preferences?.theme) ? user.preferences.theme : "system";
+  const theme = user.preferences?.theme === "light" ? "light" : "midnight";
   const language = normalizeLocale(user.preferences?.language || initialLanguage);
   const boardTheme = normalizeBoardTheme(user.preferences?.boardTheme || initialBoardTheme);
   const pieceAnimation = PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast";
@@ -2373,7 +2370,7 @@ function appearancePreviewHTML(selectedBoardTheme) {
     return `<i class="${(Math.floor(index / 4) + index) % 2 ? "dark" : ""}">${piece ? chessPieceHTML(piece[0], piece[1]) : ""}</i>`;
   }).join("");
   const boardName = boardThemes.find(theme => theme.id === selectedBoardTheme)?.name || "BoardCalls Red";
-  return `<section class="appearance-preview" aria-label="${t("settings.appearancePreview", "Appearance preview")}" aria-live="polite"><div class="appearance-preview-head"><div><h3>${t("settings.appearancePreview", "Appearance preview")}</h3><p>${t("settings.appearancePreviewDesc", "Updates immediately without starting another game board.")}</p></div><span class="appearance-mode-badge">${icon(resolvedTheme() === "dark" ? "moon" : "sun", 13)} <span data-current-theme>${resolvedTheme() === "dark" ? t("theme.dark", "Dark") : t("theme.light", "Light")}</span></span></div><div class="appearance-preview-content"><div class="appearance-mini-board" data-preview-theme="${selectedBoardTheme}" aria-hidden="true">${board}</div><div class="appearance-preview-summary"><span><i class="accent-swatch" aria-hidden="true"></i><strong>${t("settings.redAccent", "BoardCalls red accent")}</strong></span><span>${icon("sparkles",15)} <strong data-current-board-theme>${escapeHTML(boardName)}</strong></span></div></div></section>`;
+  return `<section class="appearance-preview" aria-label="${t("settings.appearancePreview", "Appearance preview")}" aria-live="polite"><div class="appearance-preview-head"><div><h3>${t("settings.appearancePreview", "Appearance preview")}</h3><p>${t("settings.appearancePreviewDesc", "Updates immediately without starting another game board.")}</p></div><span class="appearance-mode-badge">${icon(resolvedTheme() === "midnight" ? "moon" : "sun", 13)} <span data-current-theme>${resolvedTheme() === "midnight" ? t("theme.midnight", "Midnight") : t("theme.light", "Light")}</span></span></div><div class="appearance-preview-content"><div class="appearance-mini-board" data-preview-theme="${selectedBoardTheme}" aria-hidden="true">${board}</div><div class="appearance-preview-summary"><span><i class="accent-swatch" aria-hidden="true"></i><strong>${t("settings.redAccent", "BoardCalls red accent")}</strong></span><span>${icon("sparkles",15)} <strong data-current-board-theme>${escapeHTML(boardName)}</strong></span></div></div></section>`;
 }
 
 function settingsContent() {
@@ -2383,10 +2380,10 @@ function settingsContent() {
     return `<h2>${t("settings.account", "Account")}</h2><p class="muted">${t("settings.accountDesc", "BoardCalls account and profile.")}</p><div class="setting-row"><div><h4>${t("settings.email", "Email address")}</h4><p>${state.user.email}</p></div><button class="btn btn-light btn-sm" data-action="change-email">${t("common.continue", "Change")}</button></div><div class="setting-row"><div><h4>${t("settings.changePassword", "Change Password")}</h4><p>${t("recovery.body", "Confirm with a secure email code.")}</p></div><button class="btn btn-light btn-sm" data-action="change-password">${t("settings.changePassword", "Change Password")}</button></div><div class="setting-row"><div><h4>${t("settings.username", "Username")}</h4><p>${identityLabel(state.user.username, state.user.role, state.user.countryCode)}</p></div><button class="btn btn-light btn-sm" data-action="edit-profile">${t("common.edit", "Edit")}</button></div><div class="setting-row"><div><h4>${t("settings.country", "Country")}</h4><p>${t("settings.privacy", "Privacy")}</p></div><select id="country-setting" aria-label="${t("settings.country", "Country")}"><option value="">—</option>${countryOptions}</select></div>${staffTools}<div class="setting-row"><div><h4>${t("common.logout", "Log out")}</h4><p>${t("settings.boardCalls","BoardCalls")}</p></div><button class="btn btn-danger btn-sm" data-action="logout">${icon("logOut",14)} ${t("common.logout", "Log out")}</button></div>`;
   }
   if (state.settingsTab === "Appearance") {
-    const selectedTheme = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "system";
+    const selectedTheme = state.user.preferences?.theme === "light" ? "light" : "midnight";
     const selectedBoardTheme = normalizeBoardTheme(state.user.preferences?.boardTheme);
     const selectedAnimation = PIECE_ANIMATIONS.has(state.user.preferences?.pieceAnimation) ? state.user.preferences.pieceAnimation : "fast";
-    return `<h2>${t("settings.appearance")}</h2><p class="muted">BoardCalls · ${t("settings.appearance")}</p><div class="setting-row"><div><h4>${t("settings.appAppearance", "App Appearance")}</h4><p>${t("theme.system")} · ${t("theme.light")} · ${t("theme.dark")} · ${t("theme.midnight")}</p></div><select id="theme-setting" aria-label="${t("settings.appAppearance", "App Appearance")}"><option value="system" ${selectedTheme === "system" ? "selected" : ""}>${t("theme.system")}</option><option value="light" ${selectedTheme === "light" ? "selected" : ""}>${t("theme.light")}</option><option value="dark" ${selectedTheme === "dark" ? "selected" : ""}>${t("theme.dark")}</option><option value="midnight" ${selectedTheme === "midnight" ? "selected" : ""}>${t("theme.midnight")}</option></select></div>${appearancePreviewHTML(selectedBoardTheme)}<div class="board-theme-setting"><div><h3>${t("board.theme", "Chessboard Theme")}</h3><p class="muted">${t("board.themeHelp", "Choose the board used in games, practice, and review.")}</p></div>${boardThemeGalleryHTML(selectedBoardTheme)}</div><div class="setting-row"><div><h4>${t("animation.label")}</h4><p>${t("animation.off")} · ${t("animation.fast")} · ${t("animation.smooth")}</p></div><select id="piece-animation-setting" aria-label="${t("animation.label")}"><option value="off" ${selectedAnimation === "off" ? "selected" : ""}>${t("animation.off")}</option><option value="fast" ${selectedAnimation === "fast" ? "selected" : ""}>${t("animation.fast")}</option><option value="smooth" ${selectedAnimation === "smooth" ? "selected" : ""}>${t("animation.smooth")}</option></select></div>`;
+    return `<h2>${t("settings.appearance")}</h2><p class="muted">BoardCalls · ${t("settings.appearance")}</p><div class="setting-row"><div><h4>${t("settings.appAppearance", "App Appearance")}</h4><p>${t("theme.light")} · ${t("theme.midnight")}</p></div><select id="theme-setting" aria-label="${t("settings.appAppearance", "App Appearance")}"><option value="light" ${selectedTheme === "light" ? "selected" : ""}>${t("theme.light")}</option><option value="midnight" ${selectedTheme === "midnight" ? "selected" : ""}>${t("theme.midnight")}</option></select></div>${appearancePreviewHTML(selectedBoardTheme)}<div class="board-theme-setting"><div><h3>${t("board.theme", "Chessboard Theme")}</h3><p class="muted">${t("board.themeHelp", "Choose the board used in games, practice, and review.")}</p></div>${boardThemeGalleryHTML(selectedBoardTheme)}</div><div class="setting-row"><div><h4>${t("animation.label")}</h4><p>${t("animation.off")} · ${t("animation.fast")} · ${t("animation.smooth")}</p></div><select id="piece-animation-setting" aria-label="${t("animation.label")}"><option value="off" ${selectedAnimation === "off" ? "selected" : ""}>${t("animation.off")}</option><option value="fast" ${selectedAnimation === "fast" ? "selected" : ""}>${t("animation.fast")}</option><option value="smooth" ${selectedAnimation === "smooth" ? "selected" : ""}>${t("animation.smooth")}</option></select></div>`;
   }
   if (state.settingsTab === "Language") {
     const selectedLanguage = normalizeLocale(state.user.preferences?.language || initialLanguage);
@@ -4549,8 +4546,8 @@ app.addEventListener("click", async event => {
   if (!actionEl) return;
   const action = actionEl.dataset.action;
   if (action === "toggle-theme") {
-    const previous = THEME_MODES.has(state.user.preferences?.theme) ? state.user.preferences.theme : "system";
-    const next = resolvedTheme() === "dark" ? "light" : "dark";
+    const previous = state.user.preferences?.theme === "light" ? "light" : "midnight";
+    const next = resolvedTheme() === "midnight" ? "light" : "midnight";
     state.user.preferences.theme = next;
     applyThemePreference(next);
     syncThemeToggleControls();
@@ -5360,8 +5357,8 @@ app.addEventListener("change", async event => {
     return;
   }
   if (event.target.id === "theme-setting") {
-    const previous = state.user.preferences?.theme || "system";
-    const next = THEME_MODES.has(event.target.value) ? event.target.value : "system";
+    const previous = state.user.preferences?.theme === "light" ? "light" : "midnight";
+    const next = event.target.value === "light" ? "light" : "midnight";
     state.user.preferences.theme = next;
     applyThemePreference(next);
     syncThemeToggleControls();
@@ -5755,13 +5752,6 @@ async function refreshOnlineCount({ rerender = true } = {}) {
 applyLanguagePreference(initialLanguage, { persist: false });
 applyBoardThemePreference(initialBoardTheme, { persist: false });
 applyPieceAnimationPreference("fast");
-
-themeMedia?.addEventListener?.("change", () => {
-  if (state.user.preferences?.theme === "system") {
-    applyThemePreference("system", { persist: false });
-    syncThemeToggleControls();
-  }
-});
 
 onlineCountTimer = setInterval(() => void refreshOnlineCount(), 30_000);
 

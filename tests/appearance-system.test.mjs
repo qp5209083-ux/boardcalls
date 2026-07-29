@@ -81,15 +81,18 @@ test("twelve color-specific vector traces supply every runtime piece", async () 
   assert.match(notices, /contains only vector paths/i);
 });
 
-test("startup applies saved or system theme and board before app rendering", async () => {
+test("startup applies saved Light or Midnight and board before app rendering", async () => {
   const [themeInit, index] = await Promise.all([
     readFile(new URL("../theme-init.js", import.meta.url), "utf8"),
     readFile(new URL("../index.html", import.meta.url), "utf8")
   ]);
   assert.ok(index.indexOf("/theme-init.js") < index.indexOf("/styles.css"));
   assert.match(themeInit, /localStorage\.getItem\("boardcall:theme"\)/);
-  assert.match(themeInit, /prefers-color-scheme: dark/);
+  assert.match(themeInit, /stored === "light" \? "light" : "midnight"/);
+  assert.match(themeInit, /localStorage\.setItem\("boardcall:theme", mode\)/);
+  assert.doesNotMatch(themeInit, /prefers-color-scheme|matchMedia/);
   assert.match(themeInit, /dataset\.themeMode = mode/);
+  assert.match(themeInit, /dataset\.theme = mode/);
   assert.match(themeInit, /storedBoard === "boardcall-green"/);
   assert.doesNotMatch(themeInit, /piece.?set/i);
 });
@@ -106,7 +109,9 @@ test("theme and board switching avoid the full renderer and Chessground recreati
   assert.match(themeBlock, /body: \{ theme: next \}/);
   assert.match(boardBlock, /applyBoardThemePreference\(next\)/);
   assert.match(app, /data-action="toggle-theme"[\s\S]*aria-label=/);
-  assert.match(app, /aria-pressed="\$\{dark\}"/);
+  assert.match(app, /aria-pressed="\$\{midnight\}"/);
+  assert.match(app, /Switch to Light appearance/);
+  assert.match(app, /Switch to Midnight appearance/);
   assert.match(app, /function publicAppearanceControlsHTML/);
   assert.ok((app.match(/\$\{publicAppearanceControlsHTML\(\)\}/g) || []).length >= 8);
   assert.doesNotMatch(app, /piece.?set/i);
