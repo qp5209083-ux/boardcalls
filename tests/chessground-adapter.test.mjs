@@ -37,6 +37,22 @@ test("adapter disables Chessground drawings and keeps callbacks outside networki
   assert.doesNotMatch(source, /WebSocket|apiRequest|sendRealtime|commitPlayerMove/);
 });
 
+test("adapter preserves queued premoves across ordinary board updates", async () => {
+  const source = await readFile(new URL("../assets/chessground/boardcalls-adapter.js", import.meta.url), "utf8");
+  const update = source.slice(source.indexOf("update(props"), source.indexOf("destroy()"));
+  assert.doesNotMatch(update, /api\.cancelPremove\(\);\s*this\.api\.set/, "generic api.set updates must not cancel premoves");
+  assert.match(update, /props\.cancelPremove \|\| props\.premoveResetKey !== this\.premoveResetKey/);
+  assert.match(update, /this\.api\.set\(this\.config\(props\)\)/);
+});
+
+test("adapter reports click and drag premove setting through the same callback", async () => {
+  const source = await readFile(new URL("../assets/chessground/boardcalls-adapter.js", import.meta.url), "utf8");
+  const premovable = source.slice(source.indexOf("premovable:"), source.indexOf("predroppable:"));
+  assert.match(premovable, /events:\s*\{[\s\S]*set:\s*\(from, to\) =>/);
+  assert.match(premovable, /this\.callbacks\.onPremove\?\.\(keyToSquare\(from\), keyToSquare\(to\)\)/);
+  assert.doesNotMatch(premovable, /stats\?\.dragged/);
+});
+
 test("application keeps authoritative move submission outside the adapter", async () => {
   const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
   assert.match(source, /syncChessgroundBoards\(\)/);
@@ -44,4 +60,26 @@ test("application keeps authoritative move submission outside the adapter", asyn
   assert.match(source, /applyMatchSnapshot\(confirmedMatch\)/);
   assert.match(source, /destroyChessgrounds\(app\)/);
   assert.match(source, /class="board-keyboard-grid"/);
+});
+
+test("application separates harmless updates from explicit premove reset conditions", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const sync = source.slice(source.indexOf("function syncChessgroundBoards"), source.indexOf("function renderGameLiveUpdate"));
+  const snapshot = source.slice(source.indexOf("function applyMatchSnapshot"), source.indexOf("function openMatchedGame"));
+  assert.match(sync, /premoveResetKey: `\$\{state\.gameId \|\| "local"\}:\$\{state\.playerColor\}:\$\{state\.game\.status === "active" \? "active" : "ended"\}`/);
+  assert.match(snapshot, /!sameMatch \|\| previousPlayerColor !== match\.playerColor \|\| state\.game\.status !== "active"/);
+  assert.doesNotMatch(snapshot, /metadataChanged[\s\S]{0,160}clearPremove\(/);
+});
+
+test("application replaces, executes, and clears one queued premove through authoritative paths", async () => {
+  const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const queue = source.slice(source.indexOf("function queuePremove"), source.indexOf("const publicRoutes"));
+  const attempt = source.slice(source.indexOf("async function attemptPremove"), source.indexOf("function choosePromotion"));
+  const practice = source.slice(source.indexOf("async function playPracticeBotMove"), source.indexOf("function startPracticeGame"));
+  const commit = source.slice(source.indexOf("async function commitPlayerMove"), source.indexOf("async function attemptPremove"));
+  assert.match(queue, /state\.premoves = \[\{ from:/, "a new premove replaces the old one");
+  assert.match(attempt, /legalMovesFor\(state\.game, queued\.from\.row, queued\.from\.col\)/, "execution revalidates on the authoritative board");
+  assert.match(attempt, /state\.premoves\.shift\(\);\s*await commitPlayerMove\(legal, \{ fromPremove: true \}\)/, "queued premove is cleared before submission");
+  assert.match(practice, /void attemptPremove\(\)/, "bot moves use the same premove attempt path");
+  assert.match(commit, /fromPremove && state\.setup\.type === "online"[\s\S]*sendRealtimeMove\(wireMove, clientMoveId, expectedPositionRevision\)/, "online premoves submit before local mutation");
 });

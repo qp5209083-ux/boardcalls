@@ -61,6 +61,7 @@ export class BoardCallsChessground {
   constructor(element, props, callbacks = {}) {
     this.element = element;
     this.callbacks = callbacks;
+    this.premoveResetKey = props.premoveResetKey;
     const NativeResizeObserver = window.ResizeObserver;
     if (NativeResizeObserver) {
       const adapter = this;
@@ -125,7 +126,7 @@ export class BoardCallsChessground {
         customDests: dests,
         events: {
           set: (from, to) => {
-            if (this.api?.state?.stats?.dragged) this.callbacks.onPremove?.(keyToSquare(from), keyToSquare(to));
+            this.callbacks.onPremove?.(keyToSquare(from), keyToSquare(to));
           }
         }
       },
@@ -153,7 +154,8 @@ export class BoardCallsChessground {
 
   update(props, callbacks = this.callbacks) {
     this.callbacks = callbacks;
-    this.api.cancelPremove();
+    if (props.cancelPremove || props.premoveResetKey !== this.premoveResetKey) this.api.cancelPremove();
+    this.premoveResetKey = props.premoveResetKey;
     this.api.set(this.config(props));
   }
 

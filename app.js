@@ -34,7 +34,6 @@ function getApiBaseUrl() { if (apiOrigin) return apiOrigin; if (nativeConfig.isN
 const STARTING_RATING = 400;
 const THEME_MODES = new Set(["system", "light", "dark", "midnight"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
-const SAFE_PREMOVE_QUEUE_CAP = 4096;
 const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
 const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "system";
 const initialBoardTheme = (() => {
@@ -1537,7 +1536,8 @@ function syncChessgroundBoards() {
         checkColor: isInCheck(state.game.board, state.game.turn) ? state.game.turn : null,
         showDests: state.setup.type !== "practice" || state.practice.setup.showLegal,
         squareClasses: boardSquareClasses({ premoves: state.premoves }),
-        animationDuration: chessgroundAnimationDuration()
+        animationDuration: chessgroundAnimationDuration(),
+        premoveResetKey: `${state.gameId || "local"}:${state.playerColor}:${state.game.status === "active" ? "active" : "ended"}`
       }, {
         onSelect: square => square && handleSquare(square.row, square.col),
         onDragMove: (from, to) => handleChessgroundDrag(from, to),
@@ -3515,6 +3515,7 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   if (sameMatch && Number.isInteger(match.revision) && match.revision < state.matchSnapshotRevision) return;
   const previousHistoryLength = sameMatch ? state.game?.history?.length || 0 : 0;
   const previousRevision = sameMatch ? state.matchSnapshotRevision : -1;
+  const previousPlayerColor = sameMatch ? state.playerColor : null;
   const hadIncomingDrawOffer = state.incomingDrawOffer;
   const hadPendingDrawOffer = state.drawOfferPending;
   const previousMessageCount = sameMatch ? state.messages.length : 0;
@@ -3553,6 +3554,7 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
   state.matchmaking = false;
   state.matchmakingStep = 0;
   state.moveSubmitting = false;
+  if (!sameMatch || previousPlayerColor !== match.playerColor || state.game.status !== "active") clearPremove();
   if (state.pendingPremoveRetry && state.premoves.length && state.game.turn === state.playerColor && state.game.status === "active") {
     state.pendingPremoveRetry = false;
     void attemptPremove();
@@ -3748,6 +3750,7 @@ async function playPracticeBotMove() {
     playMoveSound(record);
     render();
     checkGameComplete();
+    void attemptPremove();
   } catch (error) {
     state.practice.thinking = false;
     renderGameLiveUpdate();
@@ -3864,10 +3867,7 @@ function queuePremove(move) {
     toast(t("toast.premoveDisabled", "Premove is disabled in Settings."));
     return;
   }
-  // A high silent safety ceiling prevents hostile memory exhaustion without imposing
-  // a normal gameplay limit. Queued moves remain lightweight and private.
-  if (state.premoves.length >= SAFE_PREMOVE_QUEUE_CAP) return;
-  state.premoves.push({ from: { ...move.from }, to: { ...move.to }, promotion: move.promotion || null });
+  state.premoves = [{ from: { ...move.from }, to: { ...move.to }, promotion: move.promotion || null }];
   state.premoveSelection = null;
   state.premoveLegal = [];
   state.promotion = null;
@@ -4074,6 +4074,34 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   const clientMoveId = globalThis.crypto?.randomUUID?.() || `move-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   state.moveSubmitting = true;
   clearBoardDrawings({ refresh: false });
+  if (fromPremove && state.setup.type === "online" && state.gameId) {
+    state.promotion = null;
+    state.selected = null;
+    state.legal = [];
+    renderGameLiveUpdate();
+    try {
+      const wireMove = { from: move.from, to: move.to, promotion: move.promotion || null };
+      let confirmedMatch;
+      try {
+        confirmedMatch = await sendRealtimeMove(wireMove, clientMoveId, expectedPositionRevision);
+      } catch (realtimeError) {
+        if (!["REALTIME_UNAVAILABLE", "REALTIME_TIMEOUT"].includes(realtimeError.code)) throw realtimeError;
+        const result = await apiRequest(`/api/matches/${state.gameId}/move`, {
+          method: "POST",
+          body: { ...wireMove, expectedPositionRevision, clientMoveId }
+        });
+        confirmedMatch = result.match;
+      }
+      if (confirmedMatch?.id === state.gameId) applyMatchSnapshot(confirmedMatch);
+    } catch (error) {
+      state.game = previousGame;
+      state.moveSubmitting = false;
+      clearPremove();
+      toast(error.message || "The server rejected that move");
+      renderGameLiveUpdate();
+    }
+    return;
+  }
   const record = playMove(state.game, move);
   if (!record) {
     state.moveSubmitting = false;
