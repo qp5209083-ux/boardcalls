@@ -51,19 +51,20 @@ test("BoardCalls Red is the default board and legacy green preferences migrate s
   assert.ok(boardThemes.some(theme => theme.id === "classic-green"));
 });
 
-test("one permanent six-file SVG family supplies every runtime piece", async () => {
+test("twelve color-specific vector traces supply every runtime piece", async () => {
   const entries = await readdir(new URL("../assets/chesspieces/", import.meta.url), { withFileTypes: true });
+  const expectedAssets = ["white", "black"].flatMap(color => PIECE_ROLES.map(role => `${color}-${role}.svg`));
   assert.deepEqual(
     entries.filter(entry => entry.isFile() && entry.name.endsWith(".svg")).map(entry => entry.name).sort(),
-    PIECE_ROLES.map(role => `${role}.svg`).sort()
+    expectedAssets.sort()
   );
-  for (const role of PIECE_ROLES) {
-    const asset = new URL(`../assets/chesspieces/${role}.svg`, import.meta.url);
+  for (const filename of expectedAssets) {
+    const asset = new URL(`../assets/chesspieces/${filename}`, import.meta.url);
     const [source, details] = await Promise.all([readFile(asset, "utf8"), stat(asset)]);
-    assert.ok(details.size > 150, `${role} should contain an independently drawn silhouette`);
+    assert.ok(details.size > 500, `${filename} should preserve independently traced paths and shading`);
     assert.match(source, /viewBox="0 0 100 100"/);
-    assert.match(source, /<(?:path|circle|ellipse)/);
-    assert.doesNotMatch(source, /<text|<image|data:|href=/i);
+    assert.match(source, /<path/);
+    assert.doesNotMatch(source, /<(?:circle|ellipse|rect|polygon|polyline|line|text|image|use|defs|clipPath|mask)\b|data:|href=/i);
     assert.doesNotMatch(source, /<linearGradient|<radialGradient|<filter|<metadata|<script/i);
   }
   await assert.rejects(stat(new URL("../piece-sets.js", import.meta.url)), { code: "ENOENT" });
@@ -71,11 +72,13 @@ test("one permanent six-file SVG family supplies every runtime piece", async () 
     readFile(new URL("../styles.css", import.meta.url), "utf8"),
     readFile(new URL("../assets/chesspieces/README.md", import.meta.url), "utf8")
   ]);
-  for (const role of PIECE_ROLES) {
-    assert.match(styles, new RegExp(`--piece-${role}-image:\\s*url\\("/assets/chesspieces/${role}\\.svg"\\)`));
+  for (const color of ["white", "black"]) {
+    for (const role of PIECE_ROLES) {
+      assert.match(styles, new RegExp(`--piece-${color}-${role}-image:\\s*url\\("/assets/chesspieces/${color}-${role}\\.svg"\\)`));
+    }
   }
-  assert.match(notices, /one original in-house SVG family/i);
-  assert.match(notices, /all 12 functional color variants/i);
+  assert.match(notices, /12 color-specific SVG pieces/i);
+  assert.match(notices, /contains only vector paths/i);
 });
 
 test("startup applies saved or system theme and board before app rendering", async () => {
@@ -121,9 +124,9 @@ test("settings keep board and mode previews without a Pieces selector", async ()
   assert.doesNotMatch(appearance, />Pieces</i);
   assert.doesNotMatch(appearance, /piece.?set/i);
   assert.doesNotMatch(styles, /\.piece-set-(?:setting|gallery|card|preview|check)/);
-  assert.match(styles, /mask-image:\s*var\(--piece-image\)/);
-  assert.match(styles, /piece\.white[\s\S]*--piece-edge:var\(--piece-white-edge\)/);
-  assert.match(styles, /piece\.black[\s\S]*--piece-edge:var\(--piece-black-edge\)/);
+  assert.doesNotMatch(styles, /mask-image:\s*var\(--piece-image\)/);
+  assert.match(styles, /piece\.white[\s\S]*--piece-image:var\(--piece-white-image\)/);
+  assert.match(styles, /piece\.black[\s\S]*--piece-image:var\(--piece-black-image\)/);
   assert.match(styles, /\.chess-piece-icon\.pawn/);
   assert.match(styles, /\.public-appearance-controls \{ position: fixed/);
   assert.match(styles, /\.settings-layout \{ grid-template-columns: 1fr/);

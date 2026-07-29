@@ -62,16 +62,18 @@
   --board-check: rgba(209,51,58,.68);
   --board-light-texture: none;
   --board-dark-texture: none;
-  --piece-pawn-image: url("/assets/chesspieces/pawn.svg");
-  --piece-knight-image: url("/assets/chesspieces/knight.svg");
-  --piece-bishop-image: url("/assets/chesspieces/bishop.svg");
-  --piece-rook-image: url("/assets/chesspieces/rook.svg");
-  --piece-queen-image: url("/assets/chesspieces/queen.svg");
-  --piece-king-image: url("/assets/chesspieces/king.svg");
-  --piece-white-fill: #fffdf8;
-  --piece-black-fill: #171113;
-  --piece-white-edge: #492a2cdc;
-  --piece-black-edge: #fff4eda8;
+  --piece-white-pawn-image: url("/assets/chesspieces/white-pawn.svg");
+  --piece-white-knight-image: url("/assets/chesspieces/white-knight.svg");
+  --piece-white-bishop-image: url("/assets/chesspieces/white-bishop.svg");
+  --piece-white-rook-image: url("/assets/chesspieces/white-rook.svg");
+  --piece-white-queen-image: url("/assets/chesspieces/white-queen.svg");
+  --piece-white-king-image: url("/assets/chesspieces/white-king.svg");
+  --piece-black-pawn-image: url("/assets/chesspieces/black-pawn.svg");
+  --piece-black-knight-image: url("/assets/chesspieces/black-knight.svg");
+  --piece-black-bishop-image: url("/assets/chesspieces/black-bishop.svg");
+  --piece-black-rook-image: url("/assets/chesspieces/black-rook.svg");
+  --piece-black-queen-image: url("/assets/chesspieces/black-queen.svg");
+  --piece-black-king-image: url("/assets/chesspieces/black-king.svg");
   --shadow: 0 18px 50px rgba(69, 31, 33, .1);
   --shadow-sm: 0 8px 24px rgba(69, 31, 33, .08);
   --radius: 20px;
@@ -531,75 +533,43 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-primary);
 .boardcalls-chessground cg-board piece,
 .boardcalls-chessground piece.ghost,
 .chess-piece-icon {
-  --piece-image: var(--piece-pawn-image);
+  --piece-image: var(--piece-white-pawn-image);
   display: block;
   background-color: transparent;
-  background-image: none;
+  background-image: var(--piece-image);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
   contain: layout paint;
 }
 .chess-piece-icon { position: relative; }
-.boardcalls-chessground cg-board piece::before,
-.boardcalls-chessground cg-board piece::after,
-.boardcalls-chessground piece.ghost::before,
-.boardcalls-chessground piece.ghost::after,
-.chess-piece-icon::before,
-.chess-piece-icon::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  -webkit-mask-image: var(--piece-image);
-  mask-image: var(--piece-image);
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-position: center;
-  mask-position: center;
-}
-.boardcalls-chessground cg-board piece::before,
-.boardcalls-chessground piece.ghost::before,
-.chess-piece-icon::before {
-  background: var(--piece-edge);
-  transform: scale(1.055);
-  transform-origin: center;
-}
-.boardcalls-chessground cg-board piece::after,
-.boardcalls-chessground piece.ghost::after,
-.chess-piece-icon::after {
-  background: var(--piece-fill);
-}
 .boardcalls-chessground cg-board piece.pawn,
 .boardcalls-chessground piece.ghost.pawn,
-.chess-piece-icon.pawn { --piece-image:var(--piece-pawn-image); }
+.chess-piece-icon.pawn { --piece-white-image:var(--piece-white-pawn-image); --piece-black-image:var(--piece-black-pawn-image); }
 .boardcalls-chessground cg-board piece.knight,
 .boardcalls-chessground piece.ghost.knight,
-.chess-piece-icon.knight { --piece-image:var(--piece-knight-image); }
+.chess-piece-icon.knight { --piece-white-image:var(--piece-white-knight-image); --piece-black-image:var(--piece-black-knight-image); }
 .boardcalls-chessground cg-board piece.bishop,
 .boardcalls-chessground piece.ghost.bishop,
-.chess-piece-icon.bishop { --piece-image:var(--piece-bishop-image); }
+.chess-piece-icon.bishop { --piece-white-image:var(--piece-white-bishop-image); --piece-black-image:var(--piece-black-bishop-image); }
 .boardcalls-chessground cg-board piece.rook,
 .boardcalls-chessground piece.ghost.rook,
-.chess-piece-icon.rook { --piece-image:var(--piece-rook-image); }
+.chess-piece-icon.rook { --piece-white-image:var(--piece-white-rook-image); --piece-black-image:var(--piece-black-rook-image); }
 .boardcalls-chessground cg-board piece.queen,
 .boardcalls-chessground piece.ghost.queen,
-.chess-piece-icon.queen { --piece-image:var(--piece-queen-image); }
+.chess-piece-icon.queen { --piece-white-image:var(--piece-white-queen-image); --piece-black-image:var(--piece-black-queen-image); }
 .boardcalls-chessground cg-board piece.king,
 .boardcalls-chessground piece.ghost.king,
-.chess-piece-icon.king { --piece-image:var(--piece-king-image); }
+.chess-piece-icon.king { --piece-white-image:var(--piece-white-king-image); --piece-black-image:var(--piece-black-king-image); }
 .boardcalls-chessground cg-board piece.white,
 .boardcalls-chessground piece.ghost.white,
 .chess-piece-icon.white {
-  --piece-fill:var(--piece-white-fill);
-  --piece-edge:var(--piece-white-edge);
-  filter:drop-shadow(0 1.5px 1px rgba(33,17,19,.28));
+  --piece-image:var(--piece-white-image);
 }
 .boardcalls-chessground cg-board piece.black,
 .boardcalls-chessground piece.ghost.black,
 .chess-piece-icon.black {
-  --piece-fill:var(--piece-black-fill);
-  --piece-edge:var(--piece-black-edge);
-  filter:drop-shadow(0 1.5px 1px rgba(30,10,13,.34));
+  --piece-image:var(--piece-black-image);
 }
 .board-keyboard-grid { z-index: 12; pointer-events: none; }
 .board-keyboard-square { min-width: 0; min-height: 0; padding: 0; border: 0; outline: 0; background: transparent; pointer-events: none; }
@@ -1412,7 +1382,7 @@ html[dir="rtl"] .eval-wrap { direction: ltr; }
 @media (forced-colors: active) {
   .theme-toggle,.board-theme-card.selected { border: 2px solid Highlight; }
   .board-theme-check,.accent-swatch { background: Highlight; color: HighlightText; forced-color-adjust: none; }
-  .chess-piece-icon { background-color: CanvasText; }
+  .chess-piece-icon { forced-color-adjust: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
