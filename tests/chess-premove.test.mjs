@@ -6,7 +6,8 @@ import {
   legalMovesFor,
   playCoordinateMove,
   playMove,
-  premoveMovesFor
+  premoveMovesFor,
+  speculativePremoveMovesFor
 } from "../chess-engine.js";
 
 function moveTo(moves, square, promotion = null) {
@@ -88,4 +89,121 @@ test("later premoves are selected from the projected board after earlier queued 
   projected.turn = "w";
 
   assert.ok(moveTo(premoveMovesFor(projected, blockedQueen.row, blockedQueen.col), "h2"), "the first premove opens the queen's projected path");
+});
+
+test("speculative king premove onto friendly-occupied square is accepted at queue time", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[7][4] = { type: "k", color: "w" };
+  game.board[7][5] = { type: "n", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.turn = "b";
+  assert.ok(moveTo(speculativePremoveMovesFor(game, 7, 4), "f1"), "king can premove onto friendly knight square");
+});
+
+test("normal on-turn king move onto friendly square remains illegal", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[7][4] = { type: "k", color: "w" };
+  game.board[7][5] = { type: "n", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.turn = "w";
+  assert.equal(moveTo(legalMovesFor(game, 7, 4), "f1"), undefined, "normal move to friendly square is illegal");
+});
+
+test("speculative king premove executes when knight is captured and move is legal", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[7][4] = { type: "k", color: "w" };
+  game.board[7][5] = { type: "n", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.turn = "b";
+  assert.ok(moveTo(speculativePremoveMovesFor(game, 7, 4), "f1"), "queue accepts speculative move");
+  game.board[7][5] = null;
+  game.turn = "w";
+  assert.ok(moveTo(legalMovesFor(game, 7, 4), "f1"), "execution valid after knight removed");
+});
+
+test("speculative king premove discarded when knight remains", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[7][4] = { type: "k", color: "w" };
+  game.board[7][5] = { type: "n", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.turn = "b";
+  assert.ok(moveTo(speculativePremoveMovesFor(game, 7, 4), "f1"));
+  game.turn = "w";
+  assert.equal(moveTo(legalMovesFor(game, 7, 4), "f1"), undefined, "execution rejects when knight still present");
+});
+
+test("speculative king premove discarded when destination is attacked", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[7][4] = { type: "k", color: "w" };
+  game.board[7][5] = { type: "n", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.board[0][5] = { type: "q", color: "b" };
+  game.turn = "b";
+  assert.ok(moveTo(speculativePremoveMovesFor(game, 7, 4), "f1"), "queue accepts speculative move");
+  game.board[7][5] = null;
+  game.turn = "w";
+  assert.equal(moveTo(legalMovesFor(game, 7, 4), "f1"), undefined, "execution rejects when f1 attacked by queen on h8");
+});
+
+test("speculative sliding premove through friendly piece accepted at queue time", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[7][0] = { type: "r", color: "w" };
+  game.board[7][1] = { type: "n", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.board[0][7] = { type: "k", color: "w" };
+  game.turn = "b";
+  assert.ok(moveTo(speculativePremoveMovesFor(game, 7, 0), "c1"), "rook can premove through friendly knight to c1");
+});
+
+test("speculative sliding premove discarded at execution if path remains blocked", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[7][0] = { type: "r", color: "w" };
+  game.board[7][1] = { type: "n", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.board[0][7] = { type: "k", color: "w" };
+  game.turn = "w";
+  assert.equal(moveTo(legalMovesFor(game, 7, 0), "c1"), undefined, "execution rejects when path blocked by knight");
+});
+
+test("speculative sliding premove executes when path becomes clear", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[7][0] = { type: "r", color: "w" };
+  game.board[7][1] = { type: "n", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.board[0][7] = { type: "k", color: "w" };
+  game.turn = "b";
+  assert.ok(moveTo(speculativePremoveMovesFor(game, 7, 0), "c1"));
+  game.board[7][1] = null;
+  game.turn = "w";
+  assert.ok(moveTo(legalMovesFor(game, 7, 0), "c1"), "execution valid when path cleared");
+});
+
+test("speculative pawn diagonal premove to currently empty square can be queued", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[6][4] = { type: "p", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.board[0][7] = { type: "k", color: "w" };
+  game.turn = "b";
+  assert.ok(moveTo(speculativePremoveMovesFor(game, 6, 4), "d3"), "pawn diagonal to empty square is speculative");
+});
+
+test("speculative pawn diagonal executes only if capturable enemy piece appears", () => {
+  const game = createGame(5);
+  game.board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  game.board[6][4] = { type: "p", color: "w" };
+  game.board[0][0] = { type: "k", color: "b" };
+  game.board[0][7] = { type: "k", color: "w" };
+  game.turn = "w";
+  assert.equal(moveTo(legalMovesFor(game, 6, 4), "d3"), undefined, "execution rejects when empty target has no capturable piece");
+  game.board[5][3] = { type: "n", color: "b" };
+  assert.ok(moveTo(legalMovesFor(game, 6, 4), "d3"), "execution valid when enemy piece appears on d3");
 });

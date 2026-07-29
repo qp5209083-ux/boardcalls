@@ -3,6 +3,7 @@ package com.boardcalls.app
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -193,6 +194,45 @@ class NativeEmulatorUiTest {
     }
 
     @Test
+    fun gameTapPremoveQueuesMultipleUndoClearAndExecutesOnePerTurn() {
+        val waiting = activeSnapshot.copy(game = activeSnapshot.game.copy(turn = "b"))
+        val repo = FakeGameRepository(waiting)
+        val viewModel = GameViewModel(repo)
+
+        composeRule.setContent { BoardCallsTheme { GameScreen(viewModel, onLeave = {}) } }
+        composeRule.runOnIdle { viewModel.connect("match-1") }
+
+        composeRule.onNodeWithTag("square-6-0").performClick()
+        composeRule.onNodeWithTag("square-5-0").performClick()
+        composeRule.onNodeWithContentDescription("queued premove from").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("queued premove to").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(0, repo.sendMoveCount) }
+
+        composeRule.onNodeWithTag("square-6-1").performClick()
+        composeRule.onNodeWithTag("square-5-1").performClick()
+        composeRule.onNodeWithTag("square-6-2").performClick()
+        composeRule.onNodeWithTag("square-5-2").performClick()
+        composeRule.onNodeWithTag("premove-queue").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(3, viewModel.uiState.value.premoveQueue.size) }
+
+        composeRule.onNodeWithTag("undo-premove-button").performClick()
+        composeRule.runOnIdle { assertEquals(2, viewModel.uiState.value.premoveQueue.size) }
+        composeRule.onNodeWithTag("clear-premoves-button").performClick()
+        composeRule.runOnIdle { assertEquals(0, viewModel.uiState.value.premoveQueue.size) }
+
+        composeRule.onNodeWithTag("square-6-2").performClick()
+        composeRule.onNodeWithTag("square-5-2").performClick()
+        composeRule.onNodeWithTag("square-6-3").performClick()
+        composeRule.onNodeWithTag("square-5-3").performClick()
+        composeRule.runOnIdle { repo.applySnapshot(activeSnapshot.copy(revision = 2, positionRevision = 2)) }
+        composeRule.runOnIdle {
+            assertEquals(1, repo.sendMoveCount)
+            assertEquals(listOf(6, 2, 5, 2), repo.lastMove?.take(4))
+            assertEquals(1, viewModel.uiState.value.premoveQueue.size)
+        }
+    }
+
+    @Test
     fun completedGameStateRendersResultDialog() {
         val completed = activeSnapshot.copy(
             game = activeSnapshot.game.copy(status = "checkmate", winner = "w"),
@@ -352,6 +392,7 @@ private class FakeGameRepository(private val initialSnapshot: MatchSnapshot) : G
 
     var lastMove: List<Any?>? = null
     var lastPromotion: String? = null
+    var sendMoveCount = 0
     var drawOffered = false
     var drawAccepted = false
     var drawDeclined = false
@@ -367,6 +408,7 @@ private class FakeGameRepository(private val initialSnapshot: MatchSnapshot) : G
     }
 
     override fun sendMove(fromRow: Int, fromCol: Int, toRow: Int, toCol: Int, promotion: String?) {
+        sendMoveCount++
         lastMove = listOf(fromRow, fromCol, toRow, toCol, promotion)
         lastPromotion = promotion
         pendingMove.value = PendingMove("move-1", fromRow, fromCol, toRow, toCol, promotion)

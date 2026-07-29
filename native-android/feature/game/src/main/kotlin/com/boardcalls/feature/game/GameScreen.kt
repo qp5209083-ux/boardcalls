@@ -3,6 +3,7 @@ package com.boardcalls.feature.game
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -34,7 +37,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,9 +53,11 @@ private val lightSquare = Color(0xFFF0D9B5)
 private val darkSquare = Color(0xFFB58863)
 private val selectedColor = Color(0x808291E8)
 private val legalDotColor = Color(0x408291E8)
+private val premoveColor = Color(0x80F5A623)
 private val lastMoveColor = Color(0x80FFFF00)
 
 @Composable
+@Suppress("LongMethod")
 fun GameScreen(
     viewModel: GameViewModel,
     onLeave: () -> Unit,
@@ -103,6 +111,7 @@ fun GameScreen(
                     playerColor = snapshot.playerColor,
                     selectedSquare = state.selectedSquare,
                     legalSquares = state.legalSquares,
+                    premoveQueue = state.premoveQueue,
                     lastMoveFrom = state.lastMoveFrom,
                     lastMoveTo = state.lastMoveTo,
                     inCheck = snapshot.game.status == GameStatus.ACTIVE && isInCheck(snapshot),
@@ -118,6 +127,14 @@ fun GameScreen(
                     isYou = true,
                 )
                 Spacer(Modifier.height(8.dp))
+                if (state.premoveQueue.isNotEmpty()) {
+                    PremoveQueueBar(
+                        queue = state.premoveQueue,
+                        onUndo = { viewModel.undoLastPremove() },
+                        onClear = { viewModel.clearPremoves() },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 ActionButtons(
                     gameActive = snapshot.game.status == GameStatus.ACTIVE,
                     playerTurn = snapshot.game.turn == snapshot.playerColor,
@@ -210,20 +227,49 @@ private fun BoardGrid(
     playerColor: String,
     selectedSquare: Pair<Int, Int>?,
     legalSquares: Set<Pair<Int, Int>>,
+    premoveQueue: List<QueuedPremove>,
     lastMoveFrom: Pair<Int, Int>?,
     lastMoveTo: Pair<Int, Int>?,
     inCheck: Boolean,
     onSquareClick: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.clip(RoundedCornerShape(4.dp)).border(1.dp, Color.Black)) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(4.dp))
+            .border(1.dp, Color.Black)
+            .pointerInput(playerColor) {
+                var from: Pair<Int, Int>? = null
+                var latest = androidx.compose.ui.geometry.Offset.Zero
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        latest = offset
+                        from = squareFromOffset(offset, size.width.toFloat(), playerColor)
+                        from?.let { onSquareClick(it.first, it.second) }
+                    },
+                    onDragCancel = { from = null },
+                    onDragEnd = {
+                        val source = from
+                        val target = squareFromOffset(latest, size.width.toFloat(), playerColor)
+                        if (source != null && target != source) onSquareClick(target.first, target.second)
+                        from = null
+                    },
+                    onDrag = { change, _ ->
+                        latest = change.position
+                        change.consume()
+                    },
+                )
+            },
+    ) {
         val rows = if (playerColor == "w") (0 until 8) else (7 downTo 0)
         for (row in rows) {
             Row(Modifier.fillMaxWidth().weight(1f)) {
                 val cols = if (playerColor == "w") (0 until 8) else (7 downTo 0)
                 for (col in cols) {
                     val isLight = (row + col) % 2 == 0
+                    val queuedIndex = premoveQueue.indexOfFirst { it.from == (row to col) || it.to == (row to col) }
                     val bgColor = when {
+                        queuedIndex >= 0 -> premoveColor
                         selectedSquare?.first == row && selectedSquare?.second == col -> selectedColor
                         lastMoveFrom?.first == row && lastMoveFrom?.second == col -> lastMoveColor
                         lastMoveTo?.first == row && lastMoveTo?.second == col -> lastMoveColor
@@ -236,6 +282,10 @@ private fun BoardGrid(
                             .aspectRatio(1f)
                             .background(bgColor)
                             .testTag("square-$row-$col")
+                            .semantics {
+                                if (premoveQueue.any { it.from == (row to col) }) contentDescription = "queued premove from"
+                                if (premoveQueue.any { it.to == (row to col) }) contentDescription = "queued premove to"
+                            }
                             .clickable { onSquareClick(row, col) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -250,10 +300,37 @@ private fun BoardGrid(
                                 Modifier.size(10.dp).clip(CircleShape).background(legalDotColor),
                             )
                         }
+                        if (queuedIndex >= 0 && premoveQueue[queuedIndex].to == (row to col)) {
+                            Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                                Text("${queuedIndex + 1}", color = MaterialTheme.colorScheme.onPrimary, fontSize = 10.sp)
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+private fun squareFromOffset(offset: androidx.compose.ui.geometry.Offset, boardSize: Float, playerColor: String): Pair<Int, Int> {
+    val cell = boardSize / 8f
+    val displayRow = (offset.y / cell).toInt().coerceIn(0, 7)
+    val displayCol = (offset.x / cell).toInt().coerceIn(0, 7)
+    val row = if (playerColor == "w") displayRow else 7 - displayRow
+    val col = if (playerColor == "w") displayCol else 7 - displayCol
+    return row to col
+}
+
+@Composable
+private fun PremoveQueueBar(queue: List<QueuedPremove>, onUndo: () -> Unit, onClear: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f).testTag("premove-queue"), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(queue, key = { it.id }) { premove ->
+                Text("${premove.order}. ${premove.from}-${premove.to}", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        OutlinedButton(onClick = onUndo, modifier = Modifier.testTag("undo-premove-button")) { Text("Undo") }
+        OutlinedButton(onClick = onClear, modifier = Modifier.testTag("clear-premoves-button")) { Text("Clear") }
     }
 }
 

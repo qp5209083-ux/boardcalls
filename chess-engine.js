@@ -250,6 +250,87 @@ export function premoveMovesFor(state, row, col) {
   });
 }
 
+function speculativeTargets(board, color, row, col) {
+  const targets = [];
+  const piece = board[row]?.[col];
+  if (!piece) return targets;
+  const addFriendly = (toRow, toCol) => {
+    if (!inside(toRow, toCol)) return;
+    const target = board[toRow][toCol];
+    if (target && target.color === color && target.type !== "k") targets.push({ row: toRow, col: toCol });
+  };
+  if (piece.type === "n") {
+    for (const [dr, dc] of [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]]) addFriendly(row + dr, col + dc);
+  }
+  if (piece.type === "k") {
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dr || dc) addFriendly(row + dr, col + dc);
+  }
+  if (["b", "r", "q"].includes(piece.type)) {
+    const directions = [];
+    if (["r", "q"].includes(piece.type)) directions.push([-1, 0], [1, 0], [0, -1], [0, 1]);
+    if (["b", "q"].includes(piece.type)) directions.push([-1, -1], [-1, 1], [1, -1], [1, 1]);
+    for (const [dr, dc] of directions) {
+      let r = row + dr;
+      let c = col + dc;
+      while (inside(r, c)) {
+        const target = board[r][c];
+        if (target) {
+          if (target.color === color && target.type !== "k") {
+            targets.push({ row: r, col: c });
+            r += dr;
+            c += dc;
+            continue;
+          }
+          break;
+        }
+        r += dr;
+        c += dc;
+      }
+    }
+  }
+  return targets;
+}
+
+export function speculativePremoveMovesFor(state, row, col) {
+  const piece = state.board[row]?.[col];
+  if (!piece) return [];
+  const permissiveBoard = state.board.map((rowArr, r) => rowArr.map((cell, c) =>
+    (cell && cell.color === piece.color && cell.type !== "k" && !(r === row && c === col)) ? null : cell
+  ));
+  const moves = pseudoMoves({ ...state, board: permissiveBoard }, row, col);
+  if (piece.type === "p") {
+    const direction = piece.color === "w" ? -1 : 1;
+    const promotionRow = piece.color === "w" ? 0 : 7;
+    for (const dc of [-1, 1]) {
+      const to = { row: row + direction, col: col + dc };
+      if (!inside(to.row, to.col)) continue;
+      const target = state.board[to.row][to.col];
+      if (target) {
+        if (target.color === piece.color && target.type !== "k") {
+          if (to.row === promotionRow) {
+            for (const promotion of ["q", "r", "b", "n"]) moves.push({ from: { row, col }, to, promotion, speculative: true });
+          } else {
+            moves.push({ from: { row, col }, to, speculative: true });
+          }
+        }
+        continue;
+      }
+      if (to.row === promotionRow) {
+        for (const promotion of ["q", "r", "b", "n"]) moves.push({ from: { row, col }, to, promotion, anticipatedCapture: true });
+      } else {
+        moves.push({ from: { row, col }, to, anticipatedCapture: true });
+      }
+    }
+  }
+  const seen = new Set();
+  return moves.filter(move => {
+    const key = `${move.to.row},${move.to.col},${move.promotion || ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function allLegalMoves(state, color = state.turn) {
   const result = [];
   for (let row = 0; row < 8; row++) {

@@ -72,7 +72,7 @@ test("multi-premove selection uses the projected position and execution still re
   assert.match(projection, /for \(const queued of state\.premoves\)/);
   assert.match(projection, /playMove\(projected, queued\)/);
   assert.match(selection, /const projected = projectedPremoveGame\(\)/);
-  assert.match(selection, /premoveMovesFor\(projected, row, col\)/);
+  assert.match(selection, /speculativePremoveMovesFor\(projected, row, col\)/);
   assert.match(execution, /legalMovesFor\(state\.game/);
   assert.match(execution, /clearPremove\(\)/);
 });

@@ -22,12 +22,22 @@ data class ClockDisplay(
     val activeColor: String?,
 )
 
+data class QueuedPremove(
+    val id: String,
+    val order: Int,
+    val from: Pair<Int, Int>,
+    val to: Pair<Int, Int>,
+    val promotion: String? = null,
+    val queuedAtPositionRevision: Int,
+)
+
 data class GameUiState(
     val snapshot: MatchSnapshot? = null,
     val connection: GameConnection = GameConnection.Disconnected,
     val clock: ClockDisplay = ClockDisplay("--:--", "--:--", null),
     val selectedSquare: Pair<Int, Int>? = null,
     val legalSquares: Set<Pair<Int, Int>> = emptySet(),
+    val premoveQueue: List<QueuedPremove> = emptyList(),
     val lastMoveFrom: Pair<Int, Int>? = null,
     val lastMoveTo: Pair<Int, Int>? = null,
     val pendingMove: PendingMove? = null,
@@ -43,6 +53,7 @@ data class GameUiState(
     val events: List<GameEvent> = emptyList(),
 )
 
+@Suppress("TooManyFunctions")
 class GameViewModel(
     private val repository: GameRepository,
 ) : ViewModel() {
@@ -56,6 +67,8 @@ class GameViewModel(
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
 
     private var clockJob: Job? = null
+    private var appliedPremoveRevision: Int? = null
+    private var premoveCounter = 0
 
     fun connect(matchId: String) {
         repository.connect(matchId)
@@ -68,7 +81,10 @@ class GameViewModel(
                         startClock()
                     }
                     is GameConnection.Reconnecting -> stopClock()
-                    is GameConnection.Disconnected -> stopClock()
+                    is GameConnection.Disconnected -> {
+                        stopClock()
+                        _uiState.value = _uiState.value.copy(premoveQueue = emptyList(), selectedSquare = null, legalSquares = emptySet())
+                    }
                     else -> {}
                 }
             }
@@ -100,7 +116,10 @@ class GameViewModel(
         val snapshot = state.snapshot ?: return
         if (snapshot.game.status != GameStatus.ACTIVE) return
         if (state.pendingMove != null) return
-        if (snapshot.game.turn != snapshot.playerColor) return
+        if (snapshot.game.turn != snapshot.playerColor) {
+            selectPremoveSquare(state, snapshot, row, col)
+            return
+        }
 
         if (state.selectedSquare != null) {
             val (fromRow, fromCol) = state.selectedSquare
@@ -108,9 +127,9 @@ class GameViewModel(
                 _uiState.value = state.copy(selectedSquare = null, legalSquares = emptySet())
                 return
             }
-            if (state.legalSquares.contains(row to col)) {
-                val piece = snapshot.game.board[fromRow][fromCol]
-                val isPromotion = piece?.type == "p" && (row == 0 || row == 7)
+            val move = ChessRules.legalMovesFor(snapshot.game, fromRow, fromCol).firstOrNull { it.toRow == row && it.toCol == col }
+            if (move != null) {
+                val isPromotion = move.promotion != null
                 if (isPromotion) {
                     _uiState.value = state.copy(
                         showPromotionDialog = true,
@@ -121,7 +140,7 @@ class GameViewModel(
                     )
                 } else {
                     repository.sendMove(fromRow, fromCol, row, col, null)
-                    _uiState.value = state.copy(selectedSquare = null, legalSquares = emptySet())
+                    _uiState.value = state.copy(selectedSquare = null, legalSquares = emptySet(), premoveQueue = emptyList())
                 }
                 return
             }
@@ -136,12 +155,49 @@ class GameViewModel(
         }
     }
 
+    private fun selectPremoveSquare(state: GameUiState, snapshot: MatchSnapshot, row: Int, col: Int) {
+        val projected = ChessRules.projectedGame(snapshot.game, state.premoveQueue, snapshot.playerColor)
+        state.selectedSquare?.let { selected ->
+            if (selected == (row to col)) {
+                _uiState.value = state.copy(selectedSquare = null, legalSquares = emptySet())
+                return
+            }
+            val move = ChessRules.premoveMovesFor(projected, selected.first, selected.second)
+                .firstOrNull { it.toRow == row && it.toCol == col }
+            if (move != null) {
+                val promotion = move.promotion ?: if (projected.board[selected.first][selected.second]?.type == "p" && (row == 0 || row == 7)) "q" else null
+                val order = ++premoveCounter
+                val queued = QueuedPremove("premove-$order", order, selected, row to col, promotion, snapshot.positionRevision)
+                _uiState.value = state.copy(
+                    selectedSquare = null,
+                    legalSquares = emptySet(),
+                    premoveQueue = (state.premoveQueue + queued).takeLast(PREMOVE_QUEUE_CAP),
+                )
+                return
+            }
+        }
+        val piece = projected.board.getOrNull(row)?.getOrNull(col)
+        if (piece?.color == snapshot.playerColor) {
+            _uiState.value = state.copy(selectedSquare = row to col, legalSquares = premoveSquaresFor(projected, snapshot.playerColor, row, col))
+        } else {
+            _uiState.value = state.copy(selectedSquare = null, legalSquares = emptySet())
+        }
+    }
+
+    fun undoLastPremove() {
+        _uiState.value = _uiState.value.copy(premoveQueue = _uiState.value.premoveQueue.dropLast(1), selectedSquare = null, legalSquares = emptySet())
+    }
+
+    fun clearPremoves() {
+        _uiState.value = _uiState.value.copy(premoveQueue = emptyList(), selectedSquare = null, legalSquares = emptySet())
+    }
+
     fun promote(piece: String) {
         val state = _uiState.value
         val from = state.promotionFrom ?: return
         val to = state.promotionTo ?: return
         repository.sendMove(from.first, from.second, to.first, to.second, piece)
-        _uiState.value = state.copy(showPromotionDialog = false, promotionFrom = null, promotionTo = null)
+        _uiState.value = state.copy(showPromotionDialog = false, promotionFrom = null, promotionTo = null, premoveQueue = emptyList())
     }
 
     fun cancelPromotion() {
@@ -156,7 +212,7 @@ class GameViewModel(
     }
 
     fun confirmResign() {
-        _uiState.value = _uiState.value.copy(showResignConfirm = false)
+        _uiState.value = _uiState.value.copy(showResignConfirm = false, premoveQueue = emptyList())
         repository.resign()
     }
 
@@ -188,10 +244,24 @@ class GameViewModel(
     }
 
     private fun applySnapshot(snapshot: MatchSnapshot) {
+        val previous = _uiState.value.snapshot
+        if (previous != null && previous.id == snapshot.id) {
+            if (snapshot.revision < previous.revision) return
+            if (snapshot.revision == previous.revision && snapshot.positionRevision < previous.positionRevision) return
+        }
+        var nextState = _uiState.value
+        val resetPremove = previous != null && (
+            previous.id != snapshot.id || previous.playerColor != snapshot.playerColor ||
+                snapshot.game.status != GameStatus.ACTIVE || snapshot.revision < previous.revision
+            )
+        if (resetPremove) {
+            nextState = nextState.copy(premoveQueue = emptyList(), selectedSquare = null, legalSquares = emptySet())
+            appliedPremoveRevision = null
+        }
         val game = snapshot.game
         val lm = game.lastMove
         val from = if (lm != null) lm.row to lm.col else null
-        _uiState.value = _uiState.value.copy(
+        _uiState.value = nextState.copy(
             snapshot = snapshot,
             lastMoveFrom = from,
             lastMoveTo = null,
@@ -199,7 +269,34 @@ class GameViewModel(
         updateClock(snapshot)
         if (GameStatus.isTerminated(game.status)) {
             showResult(snapshot)
+        } else {
+            maybeExecuteQueuedPremove(snapshot, previous)
         }
+    }
+
+    private fun maybeExecuteQueuedPremove(snapshot: MatchSnapshot, previous: MatchSnapshot?) {
+        val state = _uiState.value
+        val queued = state.premoveQueue.firstOrNull() ?: return
+        if (state.pendingMove != null) return
+        if (snapshot.game.turn != snapshot.playerColor) return
+        if (previous?.id == snapshot.id && previous.positionRevision == snapshot.positionRevision) return
+        if (appliedPremoveRevision == snapshot.positionRevision) return
+        appliedPremoveRevision = snapshot.positionRevision
+        val legal = ChessRules.matchingLegalMove(snapshot.game, queued)
+        val tail = if (legal == null) rebuildPremoveQueue(snapshot, state.premoveQueue.drop(1)) else state.premoveQueue.drop(1)
+        _uiState.value = state.copy(premoveQueue = tail, selectedSquare = null, legalSquares = emptySet())
+        if (legal != null) repository.sendMove(legal.fromRow, legal.fromCol, legal.toRow, legal.toCol, legal.promotion)
+    }
+
+    private fun rebuildPremoveQueue(snapshot: MatchSnapshot, queue: List<QueuedPremove>): List<QueuedPremove> {
+        var projected = snapshot.game.copy(turn = snapshot.playerColor, status = GameStatus.ACTIVE, winner = null)
+        val rebuilt = mutableListOf<QueuedPremove>()
+        for (queued in queue) {
+            val next = ChessRules.projectPremove(projected, queued, snapshot.playerColor) ?: continue
+            rebuilt += queued
+            projected = next
+        }
+        return rebuilt
     }
 
     private fun updateClock(snapshot: MatchSnapshot) {
@@ -276,7 +373,13 @@ class GameViewModel(
     private fun handleEvent(event: GameEvent) {
         when (event) {
             is GameEvent.MoveAccepted -> {}
-            is GameEvent.MoveRejected -> {}
+            is GameEvent.MoveRejected -> {
+                val authoritative = event.error.match ?: _uiState.value.snapshot
+                if (authoritative != null) {
+                    _uiState.value = _uiState.value.copy(premoveQueue = rebuildPremoveQueue(authoritative, _uiState.value.premoveQueue))
+                    applySnapshot(authoritative)
+                }
+            }
             is GameEvent.SnapshotUpdate -> event.snapshot.let { applySnapshot(it) }
             is GameEvent.Error -> {}
             is GameEvent.PeerPresence -> {}
@@ -310,15 +413,17 @@ class GameViewModel(
             if (piece.color != snapshot.playerColor) return emptySet()
             if (game.status != GameStatus.ACTIVE) return emptySet()
             if (game.turn != snapshot.playerColor) return emptySet()
-
-            return (0 until 8).flatMap { r ->
-                (0 until 8).mapNotNull { c ->
-                    val target = game.board[r][c]
-                    if (target?.color == piece.color) null
-                    else r to c
-                }
-            }.toSet()
+            return ChessRules.legalMovesFor(game, row, col).map { it.toRow to it.toCol }.toSet()
         }
+
+        fun premoveSquaresFor(game: com.boardcalls.core.models.GameState, playerColor: String, row: Int, col: Int): Set<Pair<Int, Int>> {
+            val piece = game.board.getOrNull(row)?.getOrNull(col) ?: return emptySet()
+            if (piece.color != playerColor) return emptySet()
+            if (game.status != GameStatus.ACTIVE) return emptySet()
+            return ChessRules.premoveMovesFor(game, row, col).map { it.toRow to it.toCol }.toSet()
+        }
+
+        private const val PREMOVE_QUEUE_CAP = 100
     }
 }
 

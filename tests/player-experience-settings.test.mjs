@@ -32,14 +32,15 @@ test("Deafen changes actual audio tracks while Leave Call remains secondary", as
   assert.match(app, /state\.modal === "call-menu"[\s\S]*data-action="leave-call"/);
 });
 
-test("premoves no longer have a visible five-move limit and retain a silent abuse ceiling", async () => {
+test("premoves append with a practical cap and no visible five-move limit", async () => {
   const [app, accounts] = await Promise.all([
     readFile(new URL("../app.js", import.meta.url), "utf8"),
     readFile(new URL("../account-service.mjs", import.meta.url), "utf8")
   ]);
-  const queue = app.slice(app.indexOf("function queuePremove"), app.indexOf("function clearPremoveState"));
-  assert.match(app, /const SAFE_PREMOVE_QUEUE_CAP = 4096/);
-  assert.match(queue, /state\.premoves\.push\(\{ from:/);
+  const queue = app.slice(app.indexOf("function queuePremove"), app.indexOf("const publicRoutes"));
+  assert.match(app, /const PREMOVE_QUEUE_CAP = 100/);
+  assert.match(queue, /state\.premoves = \[\.\.\.state\.premoves, makeQueuedPremove\(move\)\]/);
+  assert.doesNotMatch(queue, /state\.premoves\.push/);
   assert.doesNotMatch(app, /queue up to 5 premoves|Maximum premove queue|maxPremoves/i);
   assert.doesNotMatch(accounts, /maxPremoves/);
   assert.match(app, /async function attemptPremove/);

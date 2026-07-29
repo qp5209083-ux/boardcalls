@@ -115,7 +115,7 @@ Practice supports no timer or 1/3/5/10/custom minutes, random/White/Black color,
 
 ## Premoves
 
-The Gameplay settings page stores the Premove On/Off preference on the account, so it follows the user across refreshes and devices. When enabled, the browser can queue up to five private premoves. Each executes at most once after a new opponent move, is revalidated against the authoritative position, and clears the remaining queue if it becomes illegal. Promotion choice is stored with the queued move. Escape and the visible **Clear premoves** control cancel the queue.
+The Gameplay settings page stores the Premove On/Off preference on the account, so it follows the user across refreshes and devices. When enabled, the browser can queue a practical maximum of 100 private premoves. Each opponent turn executes at most one queued move, the head is revalidated against the authoritative position, and dependent later moves are removed if an earlier move becomes invalid. Promotion choice is stored with the queued move. Escape and the visible **Clear premoves** control cancel the queue, while **Undo premove** removes the latest queued move.
 
 ## Private board drawings
 
