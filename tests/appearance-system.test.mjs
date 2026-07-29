@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import test from "node:test";
 import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "../board-themes.js";
-import { DEFAULT_PIECE_SET, pieceSets, normalizePieceSet } from "../piece-sets.js";
+import { DEFAULT_PIECE_SET, PIECE_ROLES, pieceSets, normalizePieceSet, pieceAssetFor, pieceSetFor } from "../piece-sets.js";
 
 const root = new URL("../", import.meta.url);
 
@@ -52,24 +52,37 @@ test("BoardCalls Red is the default board and legacy green preferences migrate s
   assert.ok(boardThemes.some(theme => theme.id === "classic-green"), "classic green remains an optional board, not a brand token");
 });
 
-test("five complete scalable piece sprites are available with safe legacy fallback", async () => {
+test("six distinct per-piece SVG sets are available with safe legacy fallback", async () => {
   assert.equal(DEFAULT_PIECE_SET, "classic-realistic");
-  assert.deepEqual(pieceSets.map(set => set.id), ["classic-realistic", "minimal", "tournament", "luxury", "futuristic"]);
+  assert.deepEqual(pieceSets.map(set => set.id), ["classic-realistic", "minimal", "tournament", "luxury", "futuristic", "heritage"]);
+  assert.deepEqual(PIECE_ROLES, ["pawn", "knight", "bishop", "rook", "queen", "king"]);
   assert.equal(normalizePieceSet("luxury"), "luxury");
+  assert.equal(normalizePieceSet("heritage"), "heritage");
   assert.equal(normalizePieceSet("staunton"), "classic-realistic");
   assert.equal(normalizePieceSet("neo"), "futuristic");
   assert.equal(normalizePieceSet("invalid"), "classic-realistic");
+  const roleSources = new Map(PIECE_ROLES.map(role => [role, []]));
   for (const set of pieceSets) {
-    assert.equal(set.sprite, `/assets/chesspieces/${set.id}.svg`);
-    const asset = new URL(`..${set.sprite}`, import.meta.url);
-    const [source, details] = await Promise.all([readFile(asset, "utf8"), stat(asset)]);
-    assert.ok(details.size > 500);
-    assert.match(source, /viewBox="0 0 100 600"/);
-    assert.equal(source.match(/transform="translate\(0 \d+\)"/g)?.length, 6);
+    assert.equal(pieceSetFor(set), set, "render helpers must accept the shared metadata object directly");
+    assert.deepEqual(Object.keys(set.pieces), PIECE_ROLES);
+    for (const role of PIECE_ROLES) {
+      assert.equal(set.pieces[role], `/assets/chesspieces/${set.id}/${role}.svg`);
+      assert.equal(pieceAssetFor(set.id, role), set.pieces[role]);
+      const asset = new URL(`..${set.pieces[role]}`, import.meta.url);
+      const [source, details] = await Promise.all([readFile(asset, "utf8"), stat(asset)]);
+      assert.ok(details.size > 150);
+      assert.match(source, /viewBox="0 0 100 100"/);
+      assert.doesNotMatch(source, /<text|<image|data:/i);
+      roleSources.get(role).push(source);
+    }
   }
+  for (const sources of roleSources.values()) assert.equal(new Set(sources).size, 6);
+  const rootAssets = await readdir(new URL("../assets/chesspieces/", import.meta.url), { withFileTypes: true });
+  assert.equal(rootAssets.filter(entry => entry.isFile() && entry.name.endsWith(".svg")).length, 0);
   const notices = await readFile(new URL("../assets/chesspieces/README.md", import.meta.url), "utf8");
   assert.match(notices, /original BoardCalls project assets/i);
-  assert.match(notices, /all 12 required color\/role variants/i);
+  assert.match(notices, /all 12 functional variants/i);
+  assert.match(notices, /without a combined live sprite sheet/i);
 });
 
 test("startup applies saved or system theme, board, and pieces before app rendering", async () => {
@@ -83,6 +96,7 @@ test("startup applies saved or system theme, board, and pieces before app render
   assert.match(themeInit, /dataset\.themeMode = mode/);
   assert.match(themeInit, /dataset\.pieceSet = pieceSet/);
   assert.match(themeInit, /storedBoard === "boardcall-green"/);
+  assert.match(themeInit, /"heritage"/);
 });
 
 test("quick theme, board, and piece switching avoid the full renderer and Chessground recreation", async () => {
@@ -103,6 +117,9 @@ test("quick theme, board, and piece switching avoid the full renderer and Chessg
   assert.match(app, /aria-pressed="\$\{dark\}"/);
   assert.match(app, /querySelector\("#theme-setting"\)/);
   assert.match(app, /appearance-mode-badge/);
+  assert.match(app, /function publicAppearanceControlsHTML/);
+  assert.ok((app.match(/\$\{publicAppearanceControlsHTML\(\)\}/g) || []).length >= 8);
+  assert.match(app, /public-header-actions[^`]*\$\{themeToggleHTML\(\)\}/);
 });
 
 test("settings preview and mobile selectors remain lightweight, accessible, and overflow-safe", async () => {
@@ -117,7 +134,15 @@ test("settings preview and mobile selectors remain lightweight, accessible, and 
   assert.match(app, /data-action="set-piece-set"[\s\S]*role="radio"[\s\S]*aria-checked=/);
   assert.match(app, /\["king","w"\][\s\S]*\["pawn","w"\][\s\S]*\["king","b"\][\s\S]*\["pawn","b"\]/);
   assert.match(app, /\["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"\]/);
-  assert.match(app, /style\.setProperty\("--piece-sprite"/);
+  assert.match(app, /PIECE_ROLES\.map\(role => \[\`--piece-\$\{role\}-image\`/);
+  assert.match(app, /applyPieceSetAssets\(document\.documentElement, selected\)/);
+  assert.match(styles, /mask-image:\s*var\(--piece-image\)/);
+  assert.match(styles, /piece\.white[\s\S]*--piece-edge:var\(--piece-white-edge\)/);
+  assert.match(styles, /piece\.black[\s\S]*--piece-edge:var\(--piece-black-edge\)/);
+  assert.match(styles, /piece::before[\s\S]*transform: scale\(1\.055\)/);
+  assert.match(styles, /\.public-appearance-controls \{ position: fixed/);
+  assert.match(styles, /\.theme-logo-dark \{ visibility: hidden/);
+  assert.match(styles, /data-theme="dark"\] \.theme-logo-dark \{ visibility: visible/);
   assert.match(styles, /@media \(max-width: 390px\)[\s\S]*\.piece-set-gallery \{ grid-template-columns: 1fr/);
   assert.match(styles, /\.settings-layout \{ grid-template-columns: 1fr/);
   assert.match(styles, /overflow-x: clip/);

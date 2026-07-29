@@ -1,11 +1,36 @@
 export const DEFAULT_PIECE_SET = "classic-realistic";
 
+export const PIECE_ROLES = Object.freeze(["pawn", "knight", "bishop", "rook", "queen", "king"]);
+
+function pieceAssets(id) {
+  return Object.freeze(Object.fromEntries(
+    PIECE_ROLES.map(role => [role, `/assets/chesspieces/${id}/${role}.svg`])
+  ));
+}
+
+function pieceSet(id, name, description, finish) {
+  return Object.freeze({ id, name, description, pieces: pieceAssets(id), finish: Object.freeze(finish) });
+}
+
 export const pieceSets = Object.freeze([
-  Object.freeze({ id: "classic-realistic", name: "Classic Realistic", description: "Traditional Staunton forms with refined proportions", sprite: "/assets/chesspieces/classic-realistic.svg" }),
-  Object.freeze({ id: "minimal", name: "Minimal", description: "Quiet geometric forms for focused play", sprite: "/assets/chesspieces/minimal.svg" }),
-  Object.freeze({ id: "tournament", name: "Tournament", description: "Bold competitive silhouettes for instant recognition", sprite: "/assets/chesspieces/tournament.svg" }),
-  Object.freeze({ id: "luxury", name: "Luxury", description: "Elegant detailing and polished crown shapes", sprite: "/assets/chesspieces/luxury.svg" }),
-  Object.freeze({ id: "futuristic", name: "Futuristic", description: "Angular high-contrast pieces with a modern edge", sprite: "/assets/chesspieces/futuristic.svg" })
+  pieceSet("classic-realistic", "Classic", "Balanced Staunton curves and familiar club proportions", {
+    white: "#fffdf8", black: "#171113", whiteEdge: "#492a2cdc", blackEdge: "#fff4eda8"
+  }),
+  pieceSet("minimal", "Minimal", "Rounded geometry with calm, open silhouettes", {
+    white: "#ffffff", black: "#252326", whiteEdge: "#553b3dc2", blackEdge: "#fff8f1a0"
+  }),
+  pieceSet("tournament", "Tournament", "Wide bases and bold forms for fast competitive play", {
+    white: "#fff5eb", black: "#100b0d", whiteEdge: "#452326e6", blackEdge: "#fff6edb8"
+  }),
+  pieceSet("luxury", "Luxury", "Ornate crowns, flared profiles, and refined detailing", {
+    white: "#fff7dc", black: "#261517", whiteEdge: "#6b3a31d4", blackEdge: "#ffeab0b3"
+  }),
+  pieceSet("futuristic", "Futuristic", "Faceted architecture with sharp modern cutouts", {
+    white: "#edf7ff", black: "#101923", whiteEdge: "#30404ddd", blackEdge: "#e7f5ffc2"
+  }),
+  pieceSet("heritage", "Heritage", "Tall medieval forms inspired by carved heirloom sets", {
+    white: "#fff0d8", black: "#2b1812", whiteEdge: "#6b3e2ee0", blackEdge: "#ffebd0ad"
+  })
 ]);
 
 export const PIECE_SET_IDS = Object.freeze(pieceSets.map(set => set.id));
@@ -24,6 +49,11 @@ export function normalizePieceSet(input, fallback = DEFAULT_PIECE_SET) {
 }
 
 export function pieceSetFor(input) {
-  const id = normalizePieceSet(input);
+  const id = normalizePieceSet(input && typeof input === "object" ? input.id : input);
   return pieceSets.find(set => set.id === id) || pieceSets[0];
+}
+
+export function pieceAssetFor(inputSet, inputRole) {
+  const role = String(inputRole || "").trim().toLowerCase();
+  return pieceSetFor(inputSet).pieces[PIECE_ROLES.includes(role) ? role : "pawn"];
 }

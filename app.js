@@ -22,7 +22,7 @@ import {
 } from "./board-drawing.js";
 import { detectPreferredLocale, directionForLocale, languageOptions, normalizeLocale, translate } from "./i18n.js";
 import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
-import { pieceSets, DEFAULT_PIECE_SET, normalizePieceSet, pieceSetFor } from "./piece-sets.js";
+import { pieceSets, PIECE_ROLES, DEFAULT_PIECE_SET, normalizePieceSet, pieceSetFor } from "./piece-sets.js";
 import { boardToFen, destroyChessgrounds, keyToSquare, squareToKey, syncChessground } from "./assets/chessground/boardcalls-adapter.js";
 
 const app = document.querySelector("#app");
@@ -372,6 +372,33 @@ function resolvedTheme() {
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
+function pieceSetStyleProperties(inputSet) {
+  const selected = pieceSetFor(inputSet);
+  return [
+    ...PIECE_ROLES.map(role => [`--piece-${role}-image`, `url("${selected.pieces[role]}")`]),
+    ["--piece-white-fill", selected.finish.white],
+    ["--piece-black-fill", selected.finish.black],
+    ["--piece-white-edge", selected.finish.whiteEdge],
+    ["--piece-black-edge", selected.finish.blackEdge]
+  ];
+}
+
+function pieceSetInlineStyle(inputSet) {
+  const selected = pieceSetFor(inputSet);
+  return [
+    ...PIECE_ROLES.map(role => `--piece-${role}-image:url('${selected.pieces[role]}')`),
+    `--piece-white-fill:${selected.finish.white}`,
+    `--piece-black-fill:${selected.finish.black}`,
+    `--piece-white-edge:${selected.finish.whiteEdge}`,
+    `--piece-black-edge:${selected.finish.blackEdge}`
+  ].join(";");
+}
+
+function applyPieceSetAssets(element, inputSet) {
+  if (!element) return;
+  for (const [property, value] of pieceSetStyleProperties(inputSet)) element.style.setProperty(property, value);
+}
+
 function themeToggleHTML() {
   const dark = resolvedTheme() === "dark";
   const label = dark ? t("theme.switchToLight", "Switch to light mode") : t("theme.switchToDark", "Switch to dark mode");
@@ -418,7 +445,7 @@ function applyBoardThemePreference(inputTheme, { persist = true } = {}) {
 function applyPieceSetPreference(inputSet, { persist = true } = {}) {
   const selected = pieceSetFor(inputSet);
   document.documentElement.dataset.pieceSet = selected.id;
-  document.documentElement.style.setProperty("--piece-sprite", `url("${selected.sprite}")`);
+  applyPieceSetAssets(document.documentElement, selected);
   if (persist) {
     try { localStorage.setItem("boardcall:piece-set", selected.id); } catch {}
   }
@@ -450,7 +477,7 @@ function syncPieceSetControls(pieceSet = normalizePieceSet(state.user.preference
   });
   document.querySelectorAll(".appearance-mini-board").forEach(preview => {
     preview.dataset.previewPieceSet = selected.id;
-    preview.style.setProperty("--piece-sprite", `url("${selected.sprite}")`);
+    applyPieceSetAssets(preview, selected);
   });
   document.querySelectorAll("[data-current-piece-set]").forEach(element => { element.textContent = selected.name; });
 }
@@ -882,17 +909,21 @@ function authLanguageSelectorHTML() {
   return `<label class="auth-language-control"><span>${icon("globe", 16)}</span><span class="sr-only">${t("auth.language", "Language")}</span><select id="auth-language-setting" aria-label="${t("auth.language", "Language")}">${languageOptions.map(option => `<option value="${option.code}" ${selected === option.code ? "selected" : ""}>${escapeHTML(option.name)}</option>`).join("")}</select></label>`;
 }
 
+function publicAppearanceControlsHTML({ language = true } = {}) {
+  return `<div class="public-appearance-controls">${themeToggleHTML()}${language ? authLanguageSelectorHTML() : ""}</div>`;
+}
+
 function loadErrorView() {
   const offline = state.networkOnline === false;
   const offlinePractice = nativeConfig.isNative ? `<button class="btn btn-primary" data-action="offline-practice">${t("errors.playOffline", "Play Offline vs Bot")}</button>` : "";
-  return `<main class="load-error-page"><section class="load-error-card stack">${brandLogo(false, true)}<span class="load-error-icon">${icon(offline ? "wifiOff" : "clock",26)}</span><div><h1>${offline ? t("errors.youreOffline", "You’re offline.") : t("errors.temporaryUnavailable", "BoardCalls is temporarily unavailable.")}</h1><p>${nativeConfig.isNative ? t("errors.offlineFeaturesNeed", "Online features need a connection. Practice against installed bots remains available.") : offline ? t("errors.reconnectToContinue", "Reconnect to continue. Your account and game data remain safely stored.") : t("errors.serviceRestarting", "The service may be restarting. Your account and game data remain safely stored.")}</p></div>${offlinePractice}<button class="btn btn-light" data-action="retry-app">${t("errors.retryOnline", "Retry online")}</button></section></main>`;
+  return `<main class="load-error-page">${publicAppearanceControlsHTML({ language: false })}<section class="load-error-card stack">${brandLogo(false, true)}<span class="load-error-icon">${icon(offline ? "wifiOff" : "clock",26)}</span><div><h1>${offline ? t("errors.youreOffline", "You’re offline.") : t("errors.temporaryUnavailable", "BoardCalls is temporarily unavailable.")}</h1><p>${nativeConfig.isNative ? t("errors.offlineFeaturesNeed", "Online features need a connection. Practice against installed bots remains available.") : offline ? t("errors.reconnectToContinue", "Reconnect to continue. Your account and game data remain safely stored.") : t("errors.serviceRestarting", "The service may be restarting. Your account and game data remain safely stored.")}</p></div>${offlinePractice}<button class="btn btn-light" data-action="retry-app">${t("errors.retryOnline", "Retry online")}</button></section></main>`;
 }
 
 function welcomeView() {
   const onlineLabel = Number.isInteger(state.onlinePlayers)
     ? `${state.onlinePlayers} ${t("welcome.playersOnline", "players online")}`
     : t("welcome.playersOnline", "Players online");
-  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+  return `<main class="auth-page">${authVisual()}${publicAppearanceControlsHTML()}<section class="auth-side">
     <div class="auth-card">
       <div class="eyebrow">${t("welcome.eyebrow", "Welcome to BoardCalls")}</div>
       <h2>${t("welcome.title", "Your move. Your way to connect.")}</h2>
@@ -923,7 +954,7 @@ function oauthButtonsHTML() {
 }
 
 function signupView() {
-  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+  return `<main class="auth-page">${authVisual()}${publicAppearanceControlsHTML()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} ${t("common.back", "Back")}</button>
     <form class="auth-card stack" id="signup-form">
       ${authFeedback()}
@@ -940,7 +971,7 @@ function signupView() {
 }
 
 function legalHeader() {
-  return `<header class="legal-header"><div class="legal-header-inner"><a class="brand" href="/" data-route="welcome" aria-label="BoardCalls home">${brandMark()}<span class="brand-name">Board<i>Calls</i></span></a><a class="btn btn-light btn-sm legal-back" href="/" data-route="welcome">${icon("chevronLeft",16)} ${t("legal.backToBoardCalls", "Back to BoardCalls")}</a></div></header>`;
+  return `<header class="legal-header"><div class="legal-header-inner"><a class="brand" href="/" data-route="welcome" aria-label="BoardCalls home">${brandMark()}<span class="brand-name">Board<i>Calls</i></span></a><div class="public-header-actions">${themeToggleHTML()}<a class="btn btn-light btn-sm legal-back" href="/" data-route="welcome">${icon("chevronLeft",16)} ${t("legal.backToBoardCalls", "Back to BoardCalls")}</a></div></div></header>`;
 }
 
 function policyList(items) {
@@ -1029,7 +1060,7 @@ function termsOfPlayView() {
 }
 
 function loginView() {
-  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+  return `<main class="auth-page">${authVisual()}${publicAppearanceControlsHTML()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="welcome">${icon("chevronLeft",16)} ${t("common.back", "Back")}</button>
     <form class="auth-card stack" id="login-form">
       ${authFeedback()}
@@ -1045,7 +1076,7 @@ function loginView() {
 }
 
 function forgotPasswordView() {
-  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+  return `<main class="auth-page">${authVisual()}${publicAppearanceControlsHTML()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="login">${icon("chevronLeft",16)} ${t("common.back", "Back")}</button>
     <form class="auth-card stack" id="forgot-form">
       <div><div class="eyebrow">${t("recovery.title", "Account recovery")}</div><h2>${t("login.forgot", "Reset your password")}</h2><p class="lead">${t("recovery.body", "We’ll email a secure 4-digit code if an account uses this address.")}</p></div>
@@ -1057,10 +1088,10 @@ function forgotPasswordView() {
 }
 
 function resetPasswordView() {
-  if (state.passwordResetStep === "success") return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+  if (state.passwordResetStep === "success") return `<main class="auth-page">${authVisual()}${publicAppearanceControlsHTML()}<section class="auth-side">
     <section class="auth-card stack recovery-success"><span class="recovery-success-icon">${icon("check",28)}</span><div><div class="eyebrow">${t("reset.passwordUpdated", "Password updated")}</div><h2>${t("reset.readyToPlay", "You're ready to play")}</h2><p class="lead">${t("reset.passwordUpdatedSuccess", "Your BoardCalls password was updated successfully. Log in with your new password.")}</p></div><button class="btn btn-primary wide" data-view="login">${t("reset.backToLogin", "Back to login")} ${icon("arrow",18)}</button></section>
   </section></main>`;
-  if (state.passwordResetStep === "password") return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+  if (state.passwordResetStep === "password") return `<main class="auth-page">${authVisual()}${publicAppearanceControlsHTML()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} ${t("reset.startOver", "Start over")}</button>
     <form class="auth-card stack" id="reset-password-form">
       <div><div class="eyebrow">${t("reset.codeConfirmed", "Code confirmed")}</div><h2>${t("reset.createNewPassword", "Create a new password")}</h2><p class="lead">${t("reset.securityNote", "Use at least 8 characters. Your other signed-in sessions will be ended for security.")}</p></div>
@@ -1070,7 +1101,7 @@ function resetPasswordView() {
     </form>
   </section></main>`;
   const resetCooldown = cooldownSeconds("passwordResetCooldownUntil");
-  return `<main class="auth-page">${authVisual()}${authLanguageSelectorHTML()}<section class="auth-side">
+  return `<main class="auth-page">${authVisual()}${publicAppearanceControlsHTML()}<section class="auth-side">
     <button class="btn btn-ghost btn-sm back-button" data-view="forgot">${icon("chevronLeft",16)} ${t("reset.back", "Back")}</button>
     <form class="auth-card stack" id="reset-code-form">
       <div><div class="eyebrow">${t("reset.checkYourEmail", "Check your email")}</div><h2>${t("reset.enterCode", "Enter your 4-digit code")}</h2><p class="lead">Enter the password reset code sent to ${escapeHTML(state.passwordResetEmail)}. ${t("reset.expiresIn10Min", "It expires in 10 minutes.")}</p></div>
@@ -1106,7 +1137,7 @@ function usernameView() {
   const value = state.usernameDraft;
   const rules = validateUsername(value);
   const rule = (ok, label) => `<span class="rule ${value ? (ok ? "ok" : "bad") : ""}">${icon(ok && value ? "check" : "more", 12)} ${label}</span>`;
-  return `<main class="auth-page">${authVisual()}<section class="auth-side">
+  return `<main class="auth-page">${authVisual()}${publicAppearanceControlsHTML()}<section class="auth-side">
     <form class="auth-card" id="username-form">
       <div class="eyebrow">${t("username.oneLastThing", "One last thing")}</div><h2>${t("username.chooseName", "Choose your player name")}</h2><p class="lead">${t("username.howTheyFindYou", "This is how opponents and friends will find you. You can change it later.")}</p>
       <div class="username-preview">${avatar(value || t("username.newPlayer", "New player"))}<div><strong>${escapeHTML(value || t("username.yourUsername", "Your username"))}</strong><div class="muted" style="font-size:11px">${t("username.startingRating", "Starting rating \u00b7 {rating}", { rating: STARTING_RATING })}</div></div></div>
@@ -2292,7 +2323,7 @@ function profileView() {
 
 function publicProfileFrame(content) {
   if (state.user.id) return shell(content);
-  return `<header class="legal-header"><div class="legal-header-inner"><a class="brand" href="/" data-route="welcome" aria-label="BoardCalls home">${brandMark()}<span class="brand-name">Board<i>Calls</i></span></a><button class="btn btn-primary btn-sm" data-view="login">${t("profile.logIn", "Log in")}</button></div></header><main class="public-profile-public">${content}</main>`;
+  return `<header class="legal-header"><div class="legal-header-inner"><a class="brand" href="/" data-route="welcome" aria-label="BoardCalls home">${brandMark()}<span class="brand-name">Board<i>Calls</i></span></a><div class="public-header-actions">${themeToggleHTML()}<button class="btn btn-primary btn-sm" data-view="login">${t("profile.logIn", "Log in")}</button></div></div></header><main class="public-profile-public">${content}</main>`;
 }
 
 function publicProfileActions(profile) {
@@ -2392,7 +2423,7 @@ function pieceSetGalleryHTML(selectedSet) {
       .join("");
     const name = t(`pieces.${set.id}`, set.name);
     const description = t(`pieces.${set.id}Desc`, set.description);
-    return `<button type="button" class="piece-set-card ${selected ? "selected" : ""}" style="--piece-sprite:url('${set.sprite}')" data-action="set-piece-set" data-piece-set-choice="${set.id}" data-preview-piece-set="${set.id}" role="radio" aria-label="${escapeHTML(`${name}. ${description}`)}" aria-checked="${selected}" tabindex="${selected ? "0" : "-1"}"><span class="piece-set-card-head"><span><strong>${escapeHTML(name)}</strong><small>${escapeHTML(description)}</small></span><span class="piece-set-check">${selected ? icon("check", 13) : ""}</span></span><span class="piece-set-preview" aria-hidden="true">${preview}</span></button>`;
+    return `<button type="button" class="piece-set-card ${selected ? "selected" : ""}" style="${pieceSetInlineStyle(set)}" data-action="set-piece-set" data-piece-set-choice="${set.id}" data-preview-piece-set="${set.id}" role="radio" aria-label="${escapeHTML(`${name}. ${description}`)}" aria-checked="${selected}" tabindex="${selected ? "0" : "-1"}"><span class="piece-set-card-head"><span><strong>${escapeHTML(name)}</strong><small>${escapeHTML(description)}</small></span><span class="piece-set-check">${selected ? icon("check", 13) : ""}</span></span><span class="piece-set-preview" aria-hidden="true">${preview}</span></button>`;
   }).join("")}</div>`;
 }
 
@@ -2407,7 +2438,7 @@ function appearancePreviewHTML(selectedBoardTheme, selectedPieceSet) {
   }).join("");
   const boardName = boardThemes.find(theme => theme.id === selectedBoardTheme)?.name || "BoardCalls Red";
   const selectedPieces = pieceSetFor(selectedPieceSet);
-  return `<section class="appearance-preview" aria-label="${t("settings.appearancePreview", "Appearance preview")}" aria-live="polite"><div class="appearance-preview-head"><div><h3>${t("settings.appearancePreview", "Appearance preview")}</h3><p>${t("settings.appearancePreviewDesc", "Updates immediately without starting another game board.")}</p></div><span class="appearance-mode-badge">${icon(resolvedTheme() === "dark" ? "moon" : "sun", 13)} <span data-current-theme>${resolvedTheme() === "dark" ? t("theme.dark", "Dark") : t("theme.light", "Light")}</span></span></div><div class="appearance-preview-content"><div class="appearance-mini-board" style="--piece-sprite:url('${selectedPieces.sprite}')" data-preview-theme="${selectedBoardTheme}" data-preview-piece-set="${selectedPieces.id}" aria-hidden="true">${board}</div><div class="appearance-preview-summary"><span><i class="accent-swatch" aria-hidden="true"></i><strong>${t("settings.redAccent", "BoardCalls red accent")}</strong></span><span>${icon("sparkles",15)} <strong data-current-board-theme>${escapeHTML(boardName)}</strong></span><span>${icon("swords",15)} <strong data-current-piece-set>${escapeHTML(selectedPieces.name)}</strong></span></div></div></section>`;
+  return `<section class="appearance-preview" aria-label="${t("settings.appearancePreview", "Appearance preview")}" aria-live="polite"><div class="appearance-preview-head"><div><h3>${t("settings.appearancePreview", "Appearance preview")}</h3><p>${t("settings.appearancePreviewDesc", "Updates immediately without starting another game board.")}</p></div><span class="appearance-mode-badge">${icon(resolvedTheme() === "dark" ? "moon" : "sun", 13)} <span data-current-theme>${resolvedTheme() === "dark" ? t("theme.dark", "Dark") : t("theme.light", "Light")}</span></span></div><div class="appearance-preview-content"><div class="appearance-mini-board" style="${pieceSetInlineStyle(selectedPieces)}" data-preview-theme="${selectedBoardTheme}" data-preview-piece-set="${selectedPieces.id}" aria-hidden="true">${board}</div><div class="appearance-preview-summary"><span><i class="accent-swatch" aria-hidden="true"></i><strong>${t("settings.redAccent", "BoardCalls red accent")}</strong></span><span>${icon("sparkles",15)} <strong data-current-board-theme>${escapeHTML(boardName)}</strong></span><span>${icon("swords",15)} <strong data-current-piece-set>${escapeHTML(selectedPieces.name)}</strong></span></div></div></section>`;
 }
 
 function settingsContent() {

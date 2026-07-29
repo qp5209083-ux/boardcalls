@@ -13,7 +13,7 @@
     if (legacyPieces[storedPieces]) {
       pieceSet = legacyPieces[storedPieces];
       localStorage.setItem("boardcall:piece-set", pieceSet);
-    } else if (["classic-realistic", "minimal", "tournament", "luxury", "futuristic"].includes(storedPieces)) {
+    } else if (["classic-realistic", "minimal", "tournament", "luxury", "futuristic", "heritage"].includes(storedPieces)) {
       pieceSet = storedPieces;
     }
   } catch {}
