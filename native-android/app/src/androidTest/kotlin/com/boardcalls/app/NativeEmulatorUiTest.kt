@@ -204,7 +204,7 @@ class NativeEmulatorUiTest {
         composeRule.runOnIdle { viewModel.connect("match-1") }
 
         composeRule.onNodeWithText("You won!").assertIsDisplayed()
-        composeRule.onNodeWithText("checkmate").assertIsDisplayed()
+        composeRule.onNodeWithText("Checkmate").assertIsDisplayed()
         composeRule.onNodeWithText("Rematch").assertIsDisplayed()
     }
 
