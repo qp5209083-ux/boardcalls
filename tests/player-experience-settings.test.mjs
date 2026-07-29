@@ -121,3 +121,20 @@ test("profile editing, unlimited practice, and challenge waiting use the focused
   assert.match(app, /t\("challenge\.communication", "Communication"\)/);
   assert.match(app, /t\("challenge\.send", "Send Challenge"\)/);
 });
+
+test("private friend setup opens an available friend picker and sends the selected setup", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const setupView = app.slice(app.indexOf("function setupView()"), app.indexOf("function matchmakingOverlay()"));
+  const privateInvite = app.slice(app.indexOf('state.modal === "private-invite"'), app.indexOf('state.modal === "admin-ban"'));
+  const privateInviteAction = app.slice(app.indexOf('if (action === "open-private-invite")'), app.indexOf('if (action === "cancel-match")'));
+
+  assert.doesNotMatch(setupView, /Private invites coming soon|setup\.privateComingSoon/);
+  assert.match(setupView, /data-action="\$\{state\.setup\.type === "online" \? "start-match" : "open-private-invite"\}"/);
+  assert.match(privateInvite, /data-action="send-private-invite"/);
+  assert.match(privateInvite, /friend\.online && !friend\.inGame/);
+  assert.match(privateInviteAction, /refreshFriends\(\{ rerender: false \}\)/);
+  assert.match(privateInviteAction, /createFriendChallenge\(actionEl\.dataset\.friendId/);
+  assert.match(privateInviteAction, /mode: state\.setup\.mode/);
+  assert.match(privateInviteAction, /rated: false/);
+  assert.match(privateInviteAction, /color: "random"/);
+});

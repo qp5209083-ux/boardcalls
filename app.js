@@ -615,6 +615,15 @@ async function openFriendChat(friendId) {
   } catch (error) { toast(error.message); }
 }
 
+async function createFriendChallenge(friendId, settings) {
+  applySocial(await apiRequest("/api/challenges", {
+    method: "POST",
+    body: { friendId, ...settings }
+  }));
+  render();
+  toast(t("challenge.sent", "Challenge sent"));
+}
+
 async function refreshFriends({ rerender = true } = {}) {
   if (!state.user.id) {
     applyFriends({ friends: [], onlineCount: 0 });
@@ -1198,7 +1207,7 @@ function setupView() {
       <div class="summary-line"><span>${t("setup.time", "Time")}</span><strong>${state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes} ${t("setup.minutes", "minutes")}</strong></div>
       <div class="summary-line"><span>${t("setup.color", "Color")}</span><strong>${t("setup.assignedRandomly", "Assigned randomly")}</strong></div>
       <div class="privacy-note">${icon("shield",17)}<span>${state.setup.mode === "call" ? t("setup.callPrivacyNote", "Your camera starts off. You choose when to turn it on.") : t("setup.chatPrivacyNote", "Chat is moderated to keep games respectful.")}</span></div>
-      <button class="btn btn-primary wide" data-action="start-match" ${state.setup.type === "online" ? "" : "disabled"}>${state.setup.type === "online" ? `${icon("search",18)} ${t("setup.findRealPlayer", "Find a real player")}` : `${icon("link",18)} ${t("setup.privateComingSoon", "Private invites coming soon")}`}</button>
+      <button class="btn btn-primary wide" data-action="${state.setup.type === "online" ? "start-match" : "open-private-invite"}">${state.setup.type === "online" ? `${icon("search",18)} ${t("setup.findRealPlayer", "Find a real player")}` : `${icon("users",18)} ${t("challenge.friend", "Challenge Friend")}`}</button>
       <button class="btn btn-ghost wide btn-sm" data-view="home">${t("setup.cancel", "Cancel")}</button>
     </aside>
   </div>${state.matchmaking ? matchmakingOverlay() : ""}`);
@@ -2416,6 +2425,17 @@ function modalView() {
     const username = challenge.player?.username || t("nav.friends", "Friend");
     const secondsLeft = Math.max(0, Math.ceil((Number(challenge.expiresAt) - Date.now()) / 1000));
     return `<div class="modal-backdrop challenge-waiting-backdrop"><section class="modal challenge-waiting-modal" role="dialog" aria-modal="true" aria-labelledby="challenge-waiting-title"><div class="challenge-waiting-spinner">${icon("clock",28)}</div>${profileAvatar(username,"lg",challenge.player?.avatar)}<div><div class="eyebrow">${t("challenge.sent", "Challenge sent")}</div><h2 id="challenge-waiting-title">${t("challenge.waiting", "Waiting for {username} to accept…", { username: escapeHTML(username) })}</h2><p class="muted">${challenge.settings.minutes} ${t("challenge.minutes", "minutes")} · ${challenge.settings.mode === "call" ? t("challenge.call", "Call Mode") : t("challenge.chat", "Chat Only")} · ${challenge.settings.rated ? t("challenge.rated", "Rated") : t("challenge.casual", "Casual")}</p><span class="badge">${secondsLeft}s</span></div><button class="btn btn-danger wide" data-action="cancel-challenge" data-challenge-id="${challenge.id}">${t("challenge.cancel", "Cancel Challenge")}</button></section></div>`;
+  }
+  if (state.modal === "private-invite") {
+    const minutes = Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes) || 5;
+    const friendRows = state.friends.length
+      ? state.friends.map(friend => {
+          const available = friend.online && !friend.inGame;
+          const status = friend.inGame ? t("common.inGame", "In a game") : friend.online ? t("common.online", "Online") : t("common.offline", "Offline");
+          return `<article class="friend-card private-invite-friend">${profileAvatar(friend.username,"",friend.avatar)}<span class="status ${friend.online ? "online" : ""}"></span><div class="grow">${profileName(friend.username,"",friend.role)}<div class="muted" style="font-size:11px">${friend.rating} ${t("profile.rating", "rating")} · ${status}</div></div><button class="btn btn-primary btn-sm" data-action="send-private-invite" data-friend-id="${friend.id}" ${available ? "" : "disabled"}>${icon("send",13)} ${t("challenge.send", "Send Challenge")}</button></article>`;
+        }).join("")
+      : `<div class="empty-state">${icon("users",32)}<h3>${t("friends.zeroFriends", "No friends yet")}</h3><p>${t("friends.zeroFriendsHint", "Find friends to start chatting")}</p><button class="btn btn-primary btn-sm" data-action="manage-private-invite-friends">${t("friends.add", "Add friend")}</button></div>`;
+    return `<div class="modal-backdrop"><section class="modal stack private-invite-modal" role="dialog" aria-modal="true" aria-labelledby="private-invite-title"><div class="row between"><div><div class="eyebrow">${t("setup.privateFriend", "Private friend game")}</div><h2 id="private-invite-title">${t("challenge.friend", "Challenge Friend")}</h2></div><button class="btn btn-ghost btn-icon" data-action="close-modal" aria-label="${t("common.cancel", "Cancel")}">${icon("x",18)}</button></div><p class="muted">${t("friends.list", "Choose an online friend")}</p><div class="rematch-settings"><span>${minutes} ${t("setup.minutes", "minutes")}</span><span>${state.setup.mode === "call" ? t("challenge.call", "Call Mode") : t("challenge.chat", "Chat Only")}</span><span>${t("challenge.casual", "Casual")}</span><span>${t("setup.assignedRandomly", "Assigned randomly")}</span></div><div class="private-invite-list">${friendRows}</div><button class="btn btn-light wide" data-action="manage-private-invite-friends">${t("nav.friends", "Friends")}</button></section></div>`;
   }
   if (state.modal === "admin-ban") {
     return `<div class="modal-backdrop"><form class="modal stack moderation-modal" id="admin-ban-form"><div class="row between"><div><div class="eyebrow">${t("modal.secureModeration", "Secure moderation area")}</div><h2>${t("modal.banUser", "Ban user")}</h2></div><button class="btn btn-ghost btn-icon" type="button" data-action="close-modal">${icon("x",18)}</button></div><div class="moderation-target">${avatar(state.modalData?.name || "Player", "", state.modalData?.avatar)}<div><strong>${escapeHTML(state.modalData?.name || "Player")}</strong><small>${t("modal.currentStatus", "Current status")}: ${escapeHTML(state.modalData?.accountStatus || "active")}</small><span>${Number(state.modalData?.warningsCount) || 0} ${t("modal.previousWarnings", "previous warnings")} · ${Number(state.modalData?.banCount) || 0} ${t("modal.previousBans", "previous bans")}</span></div></div><div class="field"><label>${t("modal.banDuration", "Ban duration")}</label><select name="duration" required><option value="24h">${t("modal.hours24", "24 hours")}</option><option value="7d">${t("modal.days7", "7 days")}</option><option value="permanent">${t("modal.permanent", "Permanent")}</option></select></div><div class="field"><label>${t("modal.reasonMessageToUser", "Reason — message to user")}</label><textarea name="reason" maxlength="1000" rows="4" placeholder="${t("modal.suspendedForAbuse", "Suspended for abuse")}"></textarea></div><label class="confirmation-check"><input type="checkbox" name="confirmed" required> ${t("modal.confirmModeration", "Confirm moderation")}</label><div class="modal-actions"><button class="btn btn-light" type="button" data-action="close-modal">${t("modal.cancel2", "Cancel")}</button><button class="btn btn-danger" type="submit">${t("modal.confirmBan", "Confirm ban")}</button></div></form></div>`;
@@ -4643,6 +4663,40 @@ app.addEventListener("click", async event => {
   if (action === "quick-match") { state.setup.type = "online"; setView("gameSetup"); }
   if (action === "friend-setup") { state.setup.type = "friend"; setView("gameSetup"); }
   if (action === "start-match") { void beginMatchmaking(); return; }
+  if (action === "open-private-invite") {
+    await refreshFriends({ rerender: false });
+    state.modal = "private-invite";
+    state.modalData = null;
+    render();
+    return;
+  }
+  if (action === "manage-private-invite-friends") {
+    state.modal = null;
+    state.modalData = null;
+    state.friendsTab = "friends";
+    setView("friends");
+    return;
+  }
+  if (action === "send-private-invite") {
+    const minutes = Number(state.setup.minutes === "custom" ? state.setup.custom : state.setup.minutes);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) {
+      toast(t("toast.invalidTimeControl", "Choose a time control between 1 and 60 minutes."));
+      return;
+    }
+    actionEl.disabled = true;
+    try {
+      await createFriendChallenge(actionEl.dataset.friendId, {
+        minutes,
+        mode: state.setup.mode,
+        rated: false,
+        color: "random"
+      });
+    } catch (error) {
+      toast(error.message);
+      if (actionEl.isConnected) actionEl.disabled = false;
+    }
+    return;
+  }
   if (action === "cancel-match") { void cancelMatchmaking(); return; }
   if (action === "flip-board") { state.boardOrientation = state.boardOrientation === "w" ? "b" : "w"; renderGameLiveUpdate(); }
   if (action === "resign") { state.modal = "resign"; render(); }
@@ -4989,10 +5043,12 @@ app.addEventListener("submit", async event => {
     const minutes = selected === "custom" ? Number(data.get("customMinutes")) : Number(selected);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) { toast(t("toast.invalidTimeControl", "Choose a time control between 1 and 60 minutes.")); return; }
     try {
-      applySocial(await apiRequest("/api/challenges", { method: "POST", body: {
-        friendId: state.modalData?.friendId, minutes, mode: data.get("mode"), rated: data.get("rated") === "true", color: data.get("color")
-      }}));
-      render(); toast(t("challenge.sent", "Challenge sent"));
+      await createFriendChallenge(state.modalData?.friendId, {
+        minutes,
+        mode: data.get("mode"),
+        rated: data.get("rated") === "true",
+        color: data.get("color")
+      });
     } catch (error) { toast(error.message); }
     return;
   }
