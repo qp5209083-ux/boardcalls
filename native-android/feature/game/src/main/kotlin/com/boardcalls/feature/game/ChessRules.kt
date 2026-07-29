@@ -89,8 +89,9 @@ object ChessRules {
                     val targetCol = col + dc
                     if (!inside(targetRow, targetCol)) continue
                     val target = board.getPiece(targetRow, targetCol)
+                    val enPassant = game.enPassant
                     if (target != null && target.color != piece.color && target.type != "k") addPawnMove(targetRow, targetCol)
-                    else if (game.enPassant?.row == targetRow && game.enPassant.col == targetCol) addPawnMove(targetRow, targetCol, enPassant = true)
+                    else if (enPassant?.row == targetRow && enPassant.col == targetCol) addPawnMove(targetRow, targetCol, enPassant = true)
                 }
             }
             "n" -> for ((dr, dc) in knightOffsets) addTarget(row + dr, col + dc)
