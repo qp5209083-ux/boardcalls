@@ -1,1 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="#000" fill-rule="evenodd" d="m50 7 22 29-14 24 16 18h9l8 14H9l8-14h9l16-18-14-24L50 7Zm5 18L39 52l8 5 15-27-7-5Zm-15 38-8 15h36L60 63H40Z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" data-piece-style="geometric"><polygon fill="#000" points="50,8 66,29 57,46 68,70 85,89 15,89 32,70 43,46 34,29"/><polygon fill="#fff" points="52,20 45,39 52,35 59,20"/></svg>
