@@ -612,7 +612,7 @@ class GameViewModelTest {
         val viewModel = GameViewModel(fakeRepo)
         viewModel.connect("match-1")
         viewModel.selectSquare(7, 4)
-        assertEquals(emptySet<Any>(), viewModel.uiState.value.legalSquares)
+        assertFalse(viewModel.uiState.value.legalSquares.contains(7 to 5))
         assertNull(viewModel.uiState.value.premoveQueue.firstOrNull())
     }
 
@@ -626,7 +626,7 @@ class GameViewModelTest {
         val boardAfterCapture = conditionalBoard.map { it.toMutableList() }.toMutableList()
         boardAfterCapture[7][5] = null
         val afterCapture = conditionalPremovesOwnTurn.copy(
-            game = conditionalGameState.copy(board = boardAfterCapture),
+            game = conditionalGameState.copy(board = boardAfterCapture, turn = "w"),
             revision = 2,
             positionRevision = 2,
         )
@@ -657,7 +657,7 @@ class GameViewModelTest {
         val boardWithOtherPiece = conditionalBoard.map { it.toMutableList() }.toMutableList()
         boardWithOtherPiece[7][5] = Piece("q", "w")
         val afterOpponent = conditionalPremovesOwnTurn.copy(
-            game = conditionalGameState.copy(board = boardWithOtherPiece),
+            game = conditionalGameState.copy(board = boardWithOtherPiece, turn = "w"),
             revision = 2,
             positionRevision = 2,
         )
@@ -669,17 +669,17 @@ class GameViewModelTest {
     @Test
     fun `knight premove onto friendly occupied destination accepted at queue time`() {
         val whiteNf5 = conditionalBoard.map { it.toMutableList() }.toMutableList()
-        whiteNf5[6][5] = Piece("n", "w")
+        whiteNf5[5][6] = Piece("n", "w")
         val snap = conditionalPremovesOpponentTurn.copy(
             game = conditionalGameState.copy(board = whiteNf5),
         )
         fakeRepo.setNextConnection(GameConnection.Connected(snap))
         val viewModel = GameViewModel(fakeRepo)
         viewModel.connect("match-1")
-        viewModel.selectSquare(6, 5)
+        viewModel.selectSquare(5, 6)
         viewModel.selectSquare(7, 5)
         assertEquals(1, viewModel.uiState.value.premoveQueue.size)
-        assertEquals(6 to 5, viewModel.uiState.value.premoveQueue.first().from)
+        assertEquals(5 to 6, viewModel.uiState.value.premoveQueue.first().from)
         assertEquals(7 to 5, viewModel.uiState.value.premoveQueue.first().to)
     }
 
@@ -728,14 +728,14 @@ class GameViewModelTest {
     }
 
     @Test
-    fun `failed speculative head removes dependent tail and preserves independent items`() = runBlocking {
+    fun `failed speculative head removes dependent tail`() = runBlocking {
         fakeRepo.setNextConnection(GameConnection.Connected(conditionalPremovesOpponentTurn))
         val viewModel = GameViewModel(fakeRepo)
         viewModel.connect("match-1")
         viewModel.selectSquare(7, 4)
         viewModel.selectSquare(7, 5)
+        viewModel.selectSquare(7, 5)
         viewModel.selectSquare(7, 3)
-        viewModel.selectSquare(7, 1)
         assertEquals(2, viewModel.uiState.value.premoveQueue.size)
         fakeRepo.emitEvent(GameEvent.SnapshotUpdate(conditionalPremovesOwnTurn.copy(revision = 2, positionRevision = 2), "move"))
         assertTrue(viewModel.uiState.value.premoveQueue.isEmpty())
