@@ -41,11 +41,11 @@ const apiOrigin = typeof nativeConfig.apiOrigin === "string" ? nativeConfig.apiO
 const publicOrigin = typeof nativeConfig.publicOrigin === "string" ? nativeConfig.publicOrigin.replace(/\/$/, "") : window.location.origin;
 function getApiBaseUrl() { if (apiOrigin) return apiOrigin; if (nativeConfig.isNative) return "https://boardcalls.com"; return ""; }
 const STARTING_RATING = 400;
-const THEME_MODES = new Set(["system", "light", "dark", "midnight"]);
+const THEME_MODES = new Set(["light", "midnight"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
+const PIECE_ROLE_NAMES = Object.freeze({ p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" });
 const PREMOVE_QUEUE_CAP = 100;
-const themeMedia = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
-const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "system";
+const initialThemeMode = THEME_MODES.has(document.documentElement.dataset.themeMode) ? document.documentElement.dataset.themeMode : "midnight";
 const initialBoardTheme = (() => {
   try { return normalizeBoardTheme(localStorage.getItem("boardcall:board-theme")); } catch { return DEFAULT_BOARD_THEME; }
 })();
