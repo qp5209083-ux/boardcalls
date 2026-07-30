@@ -861,6 +861,7 @@ select option { color: var(--ink); background-color: var(--surface-elevated); }
 .legal-content a { color: var(--green-2); font-weight: 700; overflow-wrap: anywhere; }
 .legal-content code { padding: 2px 6px; border-radius: 5px; color: var(--green-2); background: var(--green-3); }
 .legal-content-short { min-height: 250px; }
+.legal-review-note { margin-top: 32px; padding: 16px 20px; border-radius: 12px; background: var(--surface-2); font-size: 13px; color: var(--ink-2); }
 .legal-section { padding-top: 31px; margin-top: 31px; border-top: 1px solid #e5eeea; scroll-margin-top: 100px; }
 .legal-section h2 { margin-bottom: 13px; font-size: clamp(22px,3vw,28px); letter-spacing: -.035em; }
 .legal-section h3 { margin: 25px 0 8px; color: var(--ink-2); font-size: 16px; }
