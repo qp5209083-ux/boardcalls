@@ -1,31 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import vm from "node:vm";
+import { validateUsername } from "../account-service.mjs";
+import {
+  USERNAME_MAX_LENGTH,
+  validateUsernameLookup
+} from "../username-policy.js";
 
 const accountSource = await readFile(new URL("../account-service.mjs", import.meta.url), "utf8");
 
-const LOWERCASE_USERNAME_PATTERN = /^[a-z0-9_.]+$/;
-const USERNAME_PATTERN = /^[a-zA-Z0-9_.]+$/;
-const BLOCKED_NAMES = ["admin", "moderator", "idiot", "nazi", "racist", "fuck", "shit"];
 const SPECIAL_ADMIN_EMAIL = "mm4329824@gmail.com";
-const SPECIAL_ADMIN_USERNAME = "M";
-class AccountError extends Error {
-  constructor(status, message, code = "ACCOUNT_ERROR", details = undefined) {
-    super(message);
-    this.name = "AccountError";
-    this.status = status;
-    this.code = code;
-    this.details = details;
-  }
-}
-
-const extractStart = accountSource.indexOf("export function validateUsername");
-const extractEnd = accountSource.indexOf("\nexport ", extractStart + 1);
-const fnBlock = accountSource.slice(extractStart, extractEnd).replace("export function", "function");
-const ctx = { LOWERCASE_USERNAME_PATTERN, USERNAME_PATTERN, BLOCKED_NAMES, SPECIAL_ADMIN_EMAIL, SPECIAL_ADMIN_USERNAME, AccountError };
-vm.runInNewContext(fnBlock, ctx);
-const validateUsername = ctx.validateUsername;
 
 test("non-admin usernames must be at least 3 characters", () => {
   assert.throws(() => validateUsername("ab"), { code: "INVALID_USERNAME" });
@@ -107,8 +91,16 @@ test("valid usernames pass through correctly", () => {
 });
 
 test("usernames over 20 characters are rejected", () => {
-  assert.throws(() => validateUsername("a".repeat(21)), { code: "INVALID_USERNAME" });
-  assert.equal(validateUsername("a".repeat(20)), "a".repeat(20));
+  assert.throws(() => validateUsername("a".repeat(USERNAME_MAX_LENGTH + 1)), { code: "INVALID_USERNAME" });
+  assert.equal(validateUsername("a".repeat(USERNAME_MAX_LENGTH)), "a".repeat(USERNAME_MAX_LENGTH));
+});
+
+test("friend lookup accepts every structurally valid registered username including M", () => {
+  assert.deepEqual(validateUsernameLookup(" M "), { valid: true, code: null, display: "M", canonical: "m" });
+  assert.deepEqual(validateUsernameLookup("Friend.One"), { valid: true, code: null, display: "Friend.One", canonical: "friend.one" });
+  assert.equal(validateUsernameLookup("").code, "USERNAME_REQUIRED");
+  assert.equal(validateUsernameLookup("bad name").code, "INVALID_USERNAME");
+  assert.equal(validateUsernameLookup("a".repeat(USERNAME_MAX_LENGTH + 1)).code, "INVALID_USERNAME");
 });
 
 test("uppercase letters in normal usernames are normalized to lowercase", () => {
@@ -136,7 +128,16 @@ test("client-side validateUsername also lowercases", async () => {
   const fnStart = appSource.indexOf("function validateUsername(value, role");
   const fnEnd = appSource.indexOf("\n}", fnStart) + 2;
   const fnSource = appSource.slice(fnStart, fnEnd);
-  assert.match(fnSource, /\.trim\(\)\.toLowerCase\(\)/, "client validateUsername lowercases after trim");
+  assert.match(fnSource, /normalizeUsernameInput\(value\)\.toLowerCase\(\)/, "client validateUsername uses shared trimming and lowercasing");
+});
+
+test("Add Friend uses shared lookup validation and guards rapid duplicate submissions", async () => {
+  const appSource = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const formBlock = appSource.slice(appSource.indexOf('if (form.id === "find-friend-form")'), appSource.indexOf("\n  }\n});", appSource.indexOf('if (form.id === "find-friend-form")')));
+  assert.match(formBlock, /validateUsernameLookup\(data\.get\("username"\)\)/);
+  assert.match(formBlock, /friendRequestSubmitting/);
+  assert.match(formBlock, /aria-busy/);
+  assert.doesNotMatch(formBlock, /validateUsername\(username\)/);
 });
 
 test("recordGame lowercases snapshot usernames", async () => {
