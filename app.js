@@ -987,7 +987,7 @@ function privacyPolicyView() {
         <div class="eyebrow">${t("legal.yourPrivacy", "Your privacy")}</div>
         <h1>${t("legal.privacyPolicy", "Privacy policy")}</h1>
         <p>${t("legal.privacySubtitle", "How BoardCalls handles your data")}</p>
-        <span class="legal-updated">${t("legal.lastUpdated", "Last updated")}: July 19, 2026</span>
+<span class="legal-updated">${t("legal.lastUpdated", "Last updated")}: July 31, 2026</span>
       </section>
       <article class="legal-content">
         <p>Welcome to <strong>BoardCalls</strong>.</p>
@@ -1009,6 +1009,7 @@ function privacyPolicyView() {
 
         <section class="legal-section"><h2>2. Who We Are</h2>
           <p>BoardCalls is the operator of the BoardCalls website and app.</p>
+          <p>BoardCalls is the data controller for personal information processed through the Service.</p>
           <p><strong>Website:</strong> <a href="https://boardcalls.com/">https://boardcalls.com</a><br><strong>Contact email:</strong> ${emailLink}</p>
         </section>
 
@@ -1033,7 +1034,7 @@ function privacyPolicyView() {
           <p>We use browser local storage to remember your preferences:</p>
           ${policyList(["Theme preference (light/dark mode)","Chess board appearance","Language preference","User interface settings","Other application preferences"])}
           <h4>Important Notes</h4>
-          ${policyList(["Neither cookies nor local storage are used to record audio or video","We do not use advertising or tracking cookies","If analytics tools are added in the future, this Privacy Policy will be updated and appropriate consent mechanisms will be implemented"])}
+          ${policyList(["Neither cookies nor local storage are used to record audio or video","We do not use advertising or tracking cookies","If analytics, advertising, or other non-essential tracking technologies are introduced in the future, this Privacy Policy will be updated. Where applicable, any legally required consent mechanism will be implemented before such technologies are enabled"])}
         </section>
 
         <section class="legal-section"><h2>4. What We Do Not Do</h2>
@@ -1074,6 +1075,7 @@ function privacyPolicyView() {
             "Improve matchmaking quality"
           ])}
           <p>This processing may involve analysis of game moves, timing patterns, and other gameplay metrics. We do not disclose specific anti-cheat methods to preserve their effectiveness.</p>
+          <p>BoardCalls does not make decisions that produce legal or similarly significant effects based solely on automated processing. Automated systems may assist with spam prevention, abuse detection, security monitoring, and fair-play analysis, but relevant enforcement or account actions may be reviewed where appropriate.</p>
         </section>
 
         <section class="legal-section"><h2>8. Legal Basis for Processing</h2><p>Where required by privacy law, BoardCalls processes personal data based on one or more of the following legal bases:</p>${policyList(["<strong>Contract:</strong> to provide the BoardCalls service to users","<strong>Consent:</strong> when users choose optional features or agree to certain processing","<strong>Legitimate interests:</strong> to secure the app, prevent abuse, improve performance, and operate the platform","<strong>Legal obligation:</strong> when we must comply with applicable laws"])}</section>
@@ -1114,31 +1116,45 @@ function privacyPolicyView() {
           <p>While we take security seriously and continuously work to improve our protections, no online service can guarantee absolute security. Users should protect their account credentials and report any suspicious activity immediately.</p>
         </section>
 
-        <section class="legal-section"><h2>14. User Rights</h2><p>Depending on where the user lives, users may have rights over their personal data, including the right to:</p>${policyList(["Access their personal data","Correct inaccurate data","Delete their data","Restrict certain processing","Object to certain processing","Request a copy of their data","Withdraw consent where processing is based on consent"])}<p>Users can contact BoardCalls at ${emailLink} to request help with privacy rights.</p></section>
+        <section class="legal-section"><h2>14. User Responsibilities and Account Security</h2>
+          <p>Users are responsible for taking reasonable steps to protect their accounts. This includes using a secure password, keeping login details private, and avoiding the disclosure of sensitive personal information in chats.</p>
+          <p>Users should choose a strong, unique password that is not reused on other services. If BoardCalls introduces additional account-security features, users are encouraged to enable them where available.</p>
+          <p>If you suspect unauthorized access to your account, please contact BoardCalls immediately.</p>
+        </section>
 
-        <section class="legal-section"><h2>15. Account Deletion</h2><p>BoardCalls will add or maintain an account deletion option where possible.</p><p>Users can request account deletion from settings or by contacting ${emailLink}.</p><p>When deleting an account:</p>${policyList(["Remove or anonymize personal profile data","Remove profile picture where possible","Keep only information legally or technically necessary","Do not break historical game integrity if old games need anonymous records"])}</section>
+        <section class="legal-section"><h2>15. Data Breach Response</h2>
+          <p>BoardCalls investigates suspected security incidents and takes reasonable steps to contain and address them. Where required by applicable law, affected users and relevant authorities will be notified.</p>
+        </section>
 
-        <section class="legal-section"><h2>16. Children and Age Requirements</h2><p>BoardCalls is intended for users who are old enough to use online services under the laws of their country.</p><p>If BoardCalls allows younger users, proper parental consent and child privacy protections will be added where required by law.</p><p>BoardCalls does not knowingly collect personal information from children where it is not legally allowed.</p></section>
+        <section class="legal-section"><h2>16. Do Not Track</h2>
+          <p>Some browsers provide a “Do Not Track” setting. BoardCalls does not currently respond to these signals through a separate technical process. If our use of tracking technologies changes, this policy and any required consent controls will be updated.</p>
+        </section>
 
-        <section class="legal-section"><h2>17. International Users and Data Transfers</h2>
+        <section class="legal-section"><h2>17. User Rights</h2><p>Depending on where the user lives, users may have rights over their personal data, including the right to:</p>${policyList(["Access their personal data","Correct inaccurate data","Delete their data","Restrict certain processing","Object to certain processing","Request a copy of their data","Withdraw consent where processing is based on consent"])}<p>Users can contact BoardCalls at ${emailLink} to request help with privacy rights.</p></section>
+
+        <section class="legal-section"><h2>18. Account Deletion</h2><p>BoardCalls will add or maintain an account deletion option where possible.</p><p>Users can request account deletion from settings or by contacting ${emailLink}.</p><p>When deleting an account:</p>${policyList(["Remove or anonymize personal profile data","Remove profile picture where possible","Keep only information legally or technically necessary","Do not break historical game integrity if old games need anonymous records"])}</section>
+
+        <section class="legal-section"><h2>19. Children and Age Requirements</h2><p>BoardCalls is intended for users who are old enough to use online services under the laws of their country.</p><p>If BoardCalls allows younger users, proper parental consent and child privacy protections will be added where required by law.</p><p>BoardCalls does not knowingly collect personal information from children where it is not legally allowed.</p></section>
+
+        <section class="legal-section"><h2>20. International Users and Data Transfers</h2>
           <p>BoardCalls may be accessed by users in different countries around the world.</p>
           <p>User information may be processed, stored, or transferred to countries where BoardCalls or its service providers operate, which may have different data protection laws than your country of residence.</p>
           <p>When required by applicable law, BoardCalls uses appropriate legal safeguards for international data transfers, such as standard contractual clauses or other recognized transfer mechanisms.</p>
         </section>
 
-        <section class="legal-section"><h2>18. Business Transfers</h2>
+        <section class="legal-section"><h2>21. Business Transfers</h2>
           <p>If BoardCalls is involved in a merger, acquisition, asset sale, or other business transaction, user information may be transferred as part of that transaction.</p>
           <p>In such cases, we will provide notice before your personal information is transferred and becomes subject to a different privacy policy. Any acquirer or successor will be bound to honor the commitments made in this Privacy Policy.</p>
         </section>
 
-        <section class="legal-section"><h2>19. Links to Other Websites</h2>
+        <section class="legal-section"><h2>22. Links to Other Websites</h2>
           <p>The Service may contain links to third-party websites, services, or resources that are not operated by BoardCalls.</p>
           <p>BoardCalls is not responsible for the privacy practices or content of external sites. We encourage users to review the privacy policies of any third-party sites they visit.</p>
         </section>
 
-        <section class="legal-section"><h2>20. Changes to This Privacy Policy</h2><p>BoardCalls may update this Privacy Policy from time to time.</p><p>When changes are made:</p>${policyList(["Update the “Last updated” date","Notify users if the changes are important","Keep the latest version available at <code>/privacy-policy</code>"])}</section>
+        <section class="legal-section"><h2>23. Changes to This Privacy Policy</h2><p>BoardCalls may update this Privacy Policy from time to time.</p><p>When changes are made:</p>${policyList(["Update the “Last updated” date","Notify users if the changes are important","Keep the latest version available at <code>/privacy-policy</code>"])}</section>
 
-        <section class="legal-section"><h2>15. Contact</h2><p><strong>BoardCalls Privacy Team</strong><br>Email: ${emailLink}<br>Website: <a href="https://boardcalls.com/">https://boardcalls.com</a></p></section>
+        <section class="legal-section"><h2>24. Contact</h2><p><strong>BoardCalls Privacy Team</strong><br>Email: ${emailLink}<br>Website: <a href="https://boardcalls.com/">https://boardcalls.com</a></p></section>
       </article>
     </main>
     <footer class="legal-footer"><span>© 2026 BoardCalls</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a><a href="/cookies" data-route="cookieNotice">Cookie Notice</a></footer>
