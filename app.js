@@ -1031,7 +1031,7 @@ function privacyPolicyView() {
           ${policyList(["Authentication tokens","Session management","Security and CSRF protection","Login state"])}
           <h4>Functional Storage</h4>
           <p>We use browser local storage to remember your preferences:</p>
-          ${policyList(["Theme preference (light/dark mode)","Chess board appearance","Piece set selection","Language preference","User interface settings","Other application preferences"])}
+          ${policyList(["Theme preference (light/dark mode)","Chess board appearance","Language preference","User interface settings","Other application preferences"])}
           <h4>Important Notes</h4>
           ${policyList(["Neither cookies nor local storage are used to record audio or video","We do not use advertising or tracking cookies","If analytics tools are added in the future, this Privacy Policy will be updated and appropriate consent mechanisms will be implemented"])}
         </section>
@@ -1193,7 +1193,6 @@ function cookieNoticeView() {
           ${policyList([
             "Theme preference (light mode or dark mode)",
             "Chess board appearance and colors",
-            "Piece set selection",
             "Language preference",
             "User interface settings",
             "Other application preferences"
