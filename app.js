@@ -1014,7 +1014,7 @@ function privacyPolicyView() {
         </section>
 
         <section class="legal-section"><h2>3. Information We Collect</h2>
-          <p>We collect information that is necessary to create accounts, run online chess games, protect users, and improve the service.</p>
+          <p>We collect information that is necessary to create accounts, run online chess games, protect users, and improve the Service.</p>
           <h3>Account Information</h3><p>When you create an account, we may collect:</p>${policyList(["Email address","Password authentication data","Username","Account creation date","Login/session information"])}
           <p>Passwords are never stored in plain text. BoardCalls uses secure password hashing or the existing authentication provider.</p>
           <h3>Profile Information</h3><p>If users choose to add profile details, we may collect:</p>${policyList(["Profile picture","Display name or username","Rating","Wins and losses","Match history","Friends list","Practice history or learning progress"])}
@@ -1082,7 +1082,8 @@ function privacyPolicyView() {
 
         <section class="legal-section"><h2>9. Password Reset and Account Emails</h2><p>BoardCalls may send emails for:</p>${policyList(["Welcome messages after account creation","Password reset","Password change confirmation","Security alerts","Important account notifications"])}<p>Welcome messages do not verify the account or block access. Password reset and change codes are used to protect user accounts, expire after a limited time, and should not be shared with anyone.</p></section>
 
-        <section class="legal-section"><h2>10. Sharing of Information</h2><p>BoardCalls does not sell personal information.</p><p>We may share limited information with trusted service providers only when needed to operate the app, such as:</p>          ${policyList(["Hosting providers","Database providers","Authentication services","Email delivery providers","Profile picture storage and processing","Real-time communication services (WebRTC signaling)","Security and monitoring tools"])}<p>These providers should only process data as needed to provide their services.</p><p>We may also share information if required by law, court order, or to protect the rights, safety, and security of BoardCalls, our users, or others.</p></section>
+        <section class="legal-section"><h2>10. Sharing of Information</h2><p>BoardCalls does not sell personal information.</p><p>We may share limited information with trusted service providers only when needed to operate the app, such as:</p>          ${policyList(["Hosting providers","Database providers","Authentication services","Email delivery providers","Profile picture storage and processing","Real-time communication services (WebRTC signaling)","Security and monitoring tools"])}
+          <p>These providers should only process data as needed to provide their services.</p><p>We may also share information if required by law, court order, or to protect the rights, safety, and security of BoardCalls, our users, or others.</p></section>
 
         <section class="legal-section"><h2>11. Public Information</h2><p>Some information may be visible to other users, including:</p>${policyList(["Username","Profile picture","Rating","Online/offline status","Match results","Public game-related information","Chat messages sent during a match","Friend status where applicable"])}<p>Users should not share private or sensitive information in usernames, profile pictures, or chat.</p></section>
 
@@ -1130,7 +1131,7 @@ function privacyPolicyView() {
           <p>Some browsers provide a “Do Not Track” setting. BoardCalls does not currently respond to these signals through a separate technical process. If our use of tracking technologies changes, this policy and any required consent controls will be updated.</p>
         </section>
 
-        <section class="legal-section"><h2>17. User Rights</h2><p>Depending on where you live, you may have rights over your personal data, including the right to:</p>${policyList(["Access your personal data","Correct inaccurate data","Delete your data","Restrict certain processing","Object to certain processing","Withdraw consent where processing is based on consent","Lodge a complaint with a relevant data protection supervisory authority"])}<p>Data portability (the right to receive a copy of your data in a structured format) is not yet available but will be added where required by applicable law.</p><p>To exercise any of these rights, please contact BoardCalls at ${emailLink}.</p></section>
+        <section class="legal-section"><h2>17. User Rights</h2><p>Depending on where you live, you may have rights over your personal data, including the right to:</p>${policyList(["Access your personal data","Correct inaccurate data","Delete your data","Restrict certain processing","Object to certain processing","Withdraw consent where processing is based on consent","Lodge a complaint with a relevant data protection supervisory authority"])}<p>Where required by applicable law, you may request a copy of your personal data in a structured, commonly used, and machine-readable format.</p><p>To exercise any of these rights, please contact BoardCalls at ${emailLink}.</p></section>
 
         <section class="legal-section"><h2>18. Account Deletion</h2><p>To request deletion of your account, please contact BoardCalls at ${emailLink}. Account deletion is currently handled manually.</p><p>When an account is deleted:</p>${policyList(["Personal profile data will be removed or anonymized","Profile picture will be removed where possible","Information required for legal compliance, security, or fraud prevention will be retained as required by law","Game records may be kept in anonymized form to preserve historical game integrity, ratings, and match history"])}</section>
 
@@ -1156,7 +1157,6 @@ function privacyPolicyView() {
 
         <section class="legal-section"><h2>24. Contact</h2><p><strong>BoardCalls Privacy Team</strong><br>Email: ${emailLink}<br>Website: <a href="https://boardcalls.com/">https://boardcalls.com</a></p></section>
 
-        <p class="legal-review-note"><em>This Privacy Policy was prepared for production review. A qualified lawyer should confirm the business identity, data-controller registration, retention periods, data-transfer safeguards, and jurisdiction-specific requirements before launch.</em></p>
       </article>
     </main>
     <footer class="legal-footer"><span>© 2026 BoardCalls</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a><a href="/cookies" data-route="cookieNotice">Cookie Notice</a></footer>
