@@ -32,7 +32,7 @@ function boardCallPath(input) {
   try {
     const url = new URL(input);
     if (!["boardcalls.com", "www.boardcalls.com"].includes(url.hostname)) return null;
-    const allowed = ["/", "/practice", "/privacy-policy", "/terms-of-play"];
+    const allowed = ["/", "/practice", "/privacy-policy", "/terms-of-play", "/cookies"];
     if (allowed.includes(url.pathname) || /^\/(u|profile)\//.test(url.pathname)) {
       return `${url.pathname}${url.search}${url.hash}`;
     }
