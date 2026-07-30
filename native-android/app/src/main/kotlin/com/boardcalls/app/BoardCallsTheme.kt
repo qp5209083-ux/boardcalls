@@ -1,13 +1,12 @@
 package com.boardcalls.app
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val DarkColors = darkColorScheme(
+private val MidnightColors = darkColorScheme(
     primary = Color(0xFFE38A86),
     onPrimary = Color(0xFF3F080A),
     primaryContainer = Color(0xFF6E2528),
@@ -28,9 +27,17 @@ private val LightColors = lightColorScheme(
 )
 
 @Composable
-fun BoardCallsTheme(content: @Composable () -> Unit) {
+fun BoardCallsTheme(
+    appearance: BoardCallsAppearance = BoardCallsAppearance.Midnight,
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        colorScheme = if (appearance == BoardCallsAppearance.Light) LightColors else MidnightColors,
         content = content,
     )
+}
+
+enum class BoardCallsAppearance {
+    Light,
+    Midnight,
 }

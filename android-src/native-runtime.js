@@ -79,14 +79,13 @@ document.addEventListener("click", (event) => {
 
 // Status bar syncing
 function syncSystemBars(resolvedTheme) {
-  const resolved = resolvedTheme === "midnight" ? "midnight" : resolvedTheme === "dark" ? "dark" : "light";
-  const dark = resolved !== "light";
-  void StatusBar.setStyle({ style: dark ? Style.Light : Style.Dark }).catch(() => {});
-  void StatusBar.setBackgroundColor({ color: resolved === "midnight" ? "#030806" : dark ? "#081b16" : "#f7faf8" }).catch(() => {});
+  const midnight = resolvedTheme !== "light";
+  void StatusBar.setStyle({ style: midnight ? Style.Light : Style.Dark }).catch(() => {});
+  void StatusBar.setBackgroundColor({ color: midnight ? "#030806" : "#f7faf8" }).catch(() => {});
 }
 
-syncSystemBars(document.documentElement.dataset.themeVariant);
-window.addEventListener("boardcall:theme", event => syncSystemBars(event.detail?.resolved));
+syncSystemBars(document.documentElement.dataset.theme);
+window.addEventListener("boardcall:theme", event => syncSystemBars(event.detail?.mode));
 
 // Capacitor plugin setup
 void Keyboard.setResizeMode({ mode: KeyboardResize.Native }).catch(() => {});

@@ -5,7 +5,6 @@ import { promisify } from "node:util";
 import { createGame, playMove } from "./chess-engine.js";
 import { normalizeCountryCode } from "./country-codes.mjs";
 import { BOARD_THEME_IDS, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
-import { DEFAULT_PIECE_SET, PIECE_SET_IDS, normalizePieceSet } from "./piece-sets.js";
 
 const scrypt = promisify(scryptCallback);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -21,9 +20,8 @@ const REMEMBERED_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
 const MAX_AVATAR_BYTES = 350_000;
 const GENDERS = new Set(["male", "female"]);
-const THEMES = new Set(["system", "light", "dark", "midnight"]);
+const THEMES = new Set(["light", "midnight"]);
 const BOARD_THEMES = new Set(BOARD_THEME_IDS);
-const PIECE_SETS = new Set(PIECE_SET_IDS);
 const LANGUAGES = new Set(["en", "ar", "fr", "es", "de", "pt", "it", "nl", "tr", "ru", "zh-CN", "hi", "ur", "bn", "ja", "ko", "id", "fa", "pl", "vi"]);
 const PIECE_ANIMATIONS = new Set(["off", "fast", "smooth"]);
 export const STARTING_RATING = 400;
@@ -75,12 +73,11 @@ function mutateCollections(store, collections, callback) {
 }
 
 function userPreferences(user) {
-  const theme = THEMES.has(user.preferences?.theme) ? user.preferences.theme : "system";
+  const theme = user.preferences?.theme === "light" ? "light" : "midnight";
   return {
     premove: user.preferences?.premove !== false,
     theme,
     boardTheme: normalizeBoardTheme(user.preferences?.boardTheme),
-    pieceSet: normalizePieceSet(user.preferences?.pieceSet),
     language: LANGUAGES.has(user.preferences?.language) ? user.preferences.language : "en",
     pieceAnimation: PIECE_ANIMATIONS.has(user.preferences?.pieceAnimation) ? user.preferences.pieceAnimation : "fast",
     notifFriendRequests: user.preferences?.notifFriendRequests !== false,
@@ -528,7 +525,7 @@ export class AccountService {
         losses: 0,
         role: "user",
         accountStatus: "active",
-        preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, pieceSet: DEFAULT_PIECE_SET, language, pieceAnimation: "fast" },
+        preferences: { premove: true, theme: "midnight", boardTheme: DEFAULT_BOARD_THEME, language, pieceAnimation: "fast" },
         createdAt: now,
         updatedAt: now
       };
@@ -639,7 +636,6 @@ export class AccountService {
     if (Object.hasOwn(input, "premove") && typeof input.premove !== "boolean") throw new AccountError(400, "Premove must be on or off.", "INVALID_PREMOVE_PREFERENCE");
     if (Object.hasOwn(input, "theme") && !THEMES.has(input.theme)) throw new AccountError(400, "Choose a valid appearance theme.", "INVALID_THEME");
     if (Object.hasOwn(input, "boardTheme") && !BOARD_THEMES.has(input.boardTheme)) throw new AccountError(400, "Choose a valid chessboard theme.", "INVALID_BOARD_THEME");
-    if (Object.hasOwn(input, "pieceSet") && !PIECE_SETS.has(input.pieceSet)) throw new AccountError(400, "Choose a valid chess piece set.", "INVALID_PIECE_SET");
     if (Object.hasOwn(input, "language") && !LANGUAGES.has(input.language)) throw new AccountError(400, "Choose a supported language.", "INVALID_LANGUAGE");
     if (Object.hasOwn(input, "pieceAnimation") && !PIECE_ANIMATIONS.has(input.pieceAnimation)) throw new AccountError(400, "Choose a valid piece animation.", "INVALID_PIECE_ANIMATION");
     const NOTIF_KEYS = ["notifFriendRequests", "notifGameInvites", "notifLessonReminders", "notifRatingUpdates"];
@@ -654,7 +650,6 @@ export class AccountService {
         ...(typeof input.premove === "boolean" ? { premove: input.premove } : {}),
         ...(THEMES.has(input.theme) ? { theme: input.theme } : {}),
         ...(BOARD_THEMES.has(input.boardTheme) ? { boardTheme: input.boardTheme } : {}),
-        ...(PIECE_SETS.has(input.pieceSet) ? { pieceSet: input.pieceSet } : {}),
         ...(LANGUAGES.has(input.language) ? { language: input.language } : {}),
         ...(PIECE_ANIMATIONS.has(input.pieceAnimation) ? { pieceAnimation: input.pieceAnimation } : {}),
         ...(typeof input.notifFriendRequests === "boolean" ? { notifFriendRequests: input.notifFriendRequests } : {}),
@@ -1088,7 +1083,7 @@ export class AccountService {
         id: randomUUID(), email: normalizedEmail || `${provider}_${providerUserId}@boardcalls.internal`,
         passwordHash: null, username: generatedUsername, avatar: null, countryCode: null,
         gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user",
-        accountStatus: "active", preferences: { premove: true, theme: "system", boardTheme: DEFAULT_BOARD_THEME, pieceSet: DEFAULT_PIECE_SET, language: "en", pieceAnimation: "fast" },
+        accountStatus: "active", preferences: { premove: true, theme: "midnight", boardTheme: DEFAULT_BOARD_THEME, language: "en", pieceAnimation: "fast" },
         createdAt: now, updatedAt: now
       };
       database.users.push(newUser);

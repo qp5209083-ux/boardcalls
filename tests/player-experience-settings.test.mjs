@@ -47,16 +47,16 @@ test("premoves append with a practical cap and no visible five-move limit", asyn
   assert.match(app, /state\.premoves\.shift\(\)/);
 });
 
-test("four tokenized themes and three piece-animation modes include contrast and reduced-motion safeguards", async () => {
+test("Light and Midnight appearances plus three piece-animation modes include contrast and reduced-motion safeguards", async () => {
   const [app, styles, themeInit] = await Promise.all([
     readFile(new URL("../app.js", import.meta.url), "utf8"),
     readFile(new URL("../styles.css", import.meta.url), "utf8"),
     readFile(new URL("../theme-init.js", import.meta.url), "utf8")
   ]);
-  assert.match(app, /new Set\(\["system", "light", "dark", "midnight"\]\)/);
-  assert.match(themeInit, /prefers-color-scheme: dark/);
-  assert.match(themeInit, /dataset\.themeVariant/);
-  assert.match(styles, /:root\[data-theme-variant="midnight"\]/);
+  assert.match(app, /new Set\(\["light", "midnight"\]\)/);
+  assert.doesNotMatch(themeInit, /prefers-color-scheme|matchMedia|themeVariant/);
+  assert.match(styles, /:root\[data-theme="midnight"\]/);
+  assert.doesNotMatch(styles, /data-theme="dark"|data-theme-variant/);
   assert.match(styles, /--timer-bg:/);
   assert.match(styles, /--button-dark-bg:/);
   assert.match(styles, /\.clock\s*\{[^}]*background:\s*var\(--timer-bg\)/);
@@ -120,4 +120,21 @@ test("profile editing, unlimited practice, and challenge waiting use the focused
   assert.match(app, /async function enterChallengeMatch/);
   assert.match(app, /t\("challenge\.communication", "Communication"\)/);
   assert.match(app, /t\("challenge\.send", "Send Challenge"\)/);
+});
+
+test("private friend setup opens an available friend picker and sends the selected setup", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const setupView = app.slice(app.indexOf("function setupView()"), app.indexOf("function matchmakingOverlay()"));
+  const privateInvite = app.slice(app.indexOf('state.modal === "private-invite"'), app.indexOf('state.modal === "admin-ban"'));
+  const privateInviteAction = app.slice(app.indexOf('if (action === "open-private-invite")'), app.indexOf('if (action === "cancel-match")'));
+
+  assert.doesNotMatch(setupView, /Private invites coming soon|setup\.privateComingSoon/);
+  assert.match(setupView, /data-action="\$\{state\.setup\.type === "online" \? "start-match" : "open-private-invite"\}"/);
+  assert.match(privateInvite, /data-action="send-private-invite"/);
+  assert.match(privateInvite, /friend\.online && !friend\.inGame/);
+  assert.match(privateInviteAction, /refreshFriends\(\{ rerender: false \}\)/);
+  assert.match(privateInviteAction, /createFriendChallenge\(actionEl\.dataset\.friendId/);
+  assert.match(privateInviteAction, /mode: state\.setup\.mode/);
+  assert.match(privateInviteAction, /rated: false/);
+  assert.match(privateInviteAction, /color: "random"/);
 });

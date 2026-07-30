@@ -83,7 +83,7 @@ New accounts start at **400 Elo**. Migration 005 changes only the database defau
 
 Players may optionally select an ISO 3166-1 alpha-2 country in Account settings. BoardCalls stores only that chosen two-letter code and displays its accessible Unicode flag in public player contexts. It does not infer country from IP addresses, request geolocation, store precise location, or depend on a paid geo provider. Country is optional and can be removed.
 
-Appearance settings offer Light, Dark, and System. The preference is stored with the account and cached locally so the correct theme is applied before the main stylesheet paints. System mode follows the device preference, and the Capacitor runtime updates Android status/navigation bar colors with the resolved theme.
+Appearance settings offer Light and Midnight. The preference is stored with the account and cached locally so the correct theme is applied before the main stylesheet paints. Midnight is the default for new and migrated accounts, and the Capacitor runtime keeps Android status/navigation bar colors synchronized with the selected appearance.
 
 ## Private friend messages
 

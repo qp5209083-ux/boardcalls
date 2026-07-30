@@ -25,14 +25,16 @@ test("mobile header keeps the notification bell visible", () => {
   assert.doesNotMatch(stylesSource, /\.top-actions \.btn \{ display: none; \}/);
 });
 
-test("Light, Dark, and System appearance is persistent and mobile-safe", () => {
+test("Light and Midnight appearance is persistent and mobile-safe", () => {
   assert.match(appSource, /\["Account","user"\],\["Appearance","sparkles"\]/);
   assert.match(appSource, /id="theme-setting"/);
   assert.match(appSource, /body: \{ theme: next \}/);
-  assert.match(stylesSource, /:root\[data-theme="dark"\]/);
+  assert.match(appSource, /new Set\(\["light", "midnight"\]\)/);
+  assert.match(stylesSource, /:root\[data-theme="midnight"\]/);
+  assert.doesNotMatch(stylesSource, /data-theme="dark"|data-theme-variant/);
   assert.match(stylesSource, /leaves board squares and pieces untouched/);
   assert.match(themeSource, /localStorage\.getItem\("boardcall:theme"\)/);
-  assert.match(themeSource, /prefers-color-scheme: dark/);
+  assert.doesNotMatch(themeSource, /prefers-color-scheme|matchMedia/);
 });
 
 test("mobile Friends and Settings controls remain safe-area aware and touch friendly", () => {

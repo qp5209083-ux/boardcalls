@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import test from "node:test";
 import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "../board-themes.js";
-import { DEFAULT_PIECE_SET, pieceSets, normalizePieceSet } from "../piece-sets.js";
 
-const root = new URL("../", import.meta.url);
+const PIECE_ROLES = ["pawn", "knight", "bishop", "rook", "queen", "king"];
 
 function channel(value) {
   const normalized = value / 255;
@@ -49,96 +48,112 @@ test("BoardCalls Red is the default board and legacy green preferences migrate s
     whitePiece: "♙",
     blackPiece: "♟"
   });
-  assert.ok(boardThemes.some(theme => theme.id === "classic-green"), "classic green remains an optional board, not a brand token");
+  assert.ok(boardThemes.some(theme => theme.id === "classic-green"));
 });
 
-test("five complete scalable piece sprites are available with safe legacy fallback", async () => {
-  assert.equal(DEFAULT_PIECE_SET, "classic-realistic");
-  assert.deepEqual(pieceSets.map(set => set.id), ["classic-realistic", "minimal", "tournament", "luxury", "futuristic"]);
-  assert.equal(normalizePieceSet("luxury"), "luxury");
-  assert.equal(normalizePieceSet("staunton"), "classic-realistic");
-  assert.equal(normalizePieceSet("neo"), "futuristic");
-  assert.equal(normalizePieceSet("invalid"), "classic-realistic");
-  for (const set of pieceSets) {
-    assert.equal(set.sprite, `/assets/chesspieces/${set.id}.svg`);
-    const asset = new URL(`..${set.sprite}`, import.meta.url);
+test("twelve color-specific vector traces supply every runtime piece", async () => {
+  const entries = await readdir(new URL("../assets/chesspieces/", import.meta.url), { withFileTypes: true });
+  const expectedAssets = ["white", "black"].flatMap(color => PIECE_ROLES.map(role => `${color}-${role}.svg`));
+  assert.deepEqual(
+    entries.filter(entry => entry.isFile() && entry.name.endsWith(".svg")).map(entry => entry.name).sort(),
+    expectedAssets.sort()
+  );
+  for (const filename of expectedAssets) {
+    const asset = new URL(`../assets/chesspieces/${filename}`, import.meta.url);
     const [source, details] = await Promise.all([readFile(asset, "utf8"), stat(asset)]);
-    assert.ok(details.size > 500);
-    assert.match(source, /viewBox="0 0 100 600"/);
-    assert.equal(source.match(/transform="translate\(0 \d+\)"/g)?.length, 6);
+    assert.ok(details.size > 500, `${filename} should preserve independently traced paths and shading`);
+    assert.match(source, /viewBox="0 0 100 100"/);
+    assert.match(source, /<path/);
+    assert.doesNotMatch(source, /<(?:circle|ellipse|rect|polygon|polyline|line|text|image|use|defs|clipPath|mask)\b|data:|href=/i);
+    assert.doesNotMatch(source, /<linearGradient|<radialGradient|<filter|<metadata|<script/i);
   }
-  const notices = await readFile(new URL("../assets/chesspieces/README.md", import.meta.url), "utf8");
-  assert.match(notices, /original BoardCalls project assets/i);
-  assert.match(notices, /all 12 required color\/role variants/i);
+  await assert.rejects(stat(new URL("../piece-sets.js", import.meta.url)), { code: "ENOENT" });
+  const [styles, notices] = await Promise.all([
+    readFile(new URL("../styles.css", import.meta.url), "utf8"),
+    readFile(new URL("../assets/chesspieces/README.md", import.meta.url), "utf8")
+  ]);
+  for (const color of ["white", "black"]) {
+    for (const role of PIECE_ROLES) {
+      assert.match(styles, new RegExp(`--piece-${color}-${role}-image:\\s*url\\("/assets/chesspieces/${color}-${role}\\.svg"\\)`));
+    }
+  }
+  assert.match(notices, /12 color-specific SVG pieces/i);
+  assert.match(notices, /contains only vector paths/i);
 });
 
-test("startup applies saved or system theme, board, and pieces before app rendering", async () => {
+test("startup applies saved Light or Midnight and board before app rendering", async () => {
   const [themeInit, index] = await Promise.all([
     readFile(new URL("../theme-init.js", import.meta.url), "utf8"),
     readFile(new URL("../index.html", import.meta.url), "utf8")
   ]);
   assert.ok(index.indexOf("/theme-init.js") < index.indexOf("/styles.css"));
   assert.match(themeInit, /localStorage\.getItem\("boardcall:theme"\)/);
-  assert.match(themeInit, /prefers-color-scheme: dark/);
+  assert.match(themeInit, /stored === "light" \? "light" : "midnight"/);
+  assert.match(themeInit, /localStorage\.setItem\("boardcall:theme", mode\)/);
+  assert.doesNotMatch(themeInit, /prefers-color-scheme|matchMedia/);
   assert.match(themeInit, /dataset\.themeMode = mode/);
-  assert.match(themeInit, /dataset\.pieceSet = pieceSet/);
+  assert.match(themeInit, /dataset\.theme = mode/);
   assert.match(themeInit, /storedBoard === "boardcall-green"/);
+  assert.doesNotMatch(themeInit, /piece.?set/i);
 });
 
-test("quick theme, board, and piece switching avoid the full renderer and Chessground recreation", async () => {
+test("theme and board switching avoid the full renderer and Chessground recreation", async () => {
   const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
-  const themeBlock = app.slice(app.indexOf('if (action === "toggle-theme")'), app.indexOf('if (action === "set-piece-set")'));
-  const piecesBlock = app.slice(app.indexOf('if (action === "set-piece-set")'), app.indexOf('if (action === "set-board-theme")'));
+  const themeBlock = app.slice(app.indexOf('if (action === "toggle-theme")'), app.indexOf('if (action === "set-board-theme")'));
   const boardBlock = app.slice(app.indexOf('if (action === "set-board-theme")'), app.indexOf('if (action === "toggle-password")'));
-  for (const block of [themeBlock, piecesBlock, boardBlock]) {
+  for (const block of [themeBlock, boardBlock]) {
     assert.doesNotMatch(block, /\brender\(\)/);
     assert.doesNotMatch(block, /destroyChessgrounds|syncChessgroundBoards/);
   }
   assert.match(themeBlock, /applyThemePreference\(next\)/);
   assert.match(themeBlock, /body: \{ theme: next \}/);
-  assert.match(piecesBlock, /applyPieceSetPreference\(next\)/);
-  assert.match(piecesBlock, /body: \{ pieceSet: next \}/);
   assert.match(boardBlock, /applyBoardThemePreference\(next\)/);
   assert.match(app, /data-action="toggle-theme"[\s\S]*aria-label=/);
-  assert.match(app, /aria-pressed="\$\{dark\}"/);
-  assert.match(app, /querySelector\("#theme-setting"\)/);
-  assert.match(app, /appearance-mode-badge/);
+  assert.match(app, /aria-pressed="\$\{midnight\}"/);
+  assert.match(app, /Switch to Light appearance/);
+  assert.match(app, /Switch to Midnight appearance/);
+  assert.match(app, /function publicAppearanceControlsHTML/);
+  assert.ok((app.match(/\$\{publicAppearanceControlsHTML\(\)\}/g) || []).length >= 8);
+  assert.doesNotMatch(app, /piece.?set/i);
+  assert.doesNotMatch(app, /boardcall:piece-set/);
 });
 
-test("settings preview and mobile selectors remain lightweight, accessible, and overflow-safe", async () => {
+test("settings keep board and mode previews without a Pieces selector", async () => {
   const [app, styles] = await Promise.all([
     readFile(new URL("../app.js", import.meta.url), "utf8"),
     readFile(new URL("../styles.css", import.meta.url), "utf8")
   ]);
-  assert.match(app, /function appearancePreviewHTML/);
-  assert.match(app, /class="appearance-mini-board"/);
-  assert.doesNotMatch(app.slice(app.indexOf("function appearancePreviewHTML"), app.indexOf("function settingsContent")), /boardcalls-chessground/);
-  assert.match(app, /class="piece-set-gallery" role="radiogroup"/);
-  assert.match(app, /data-action="set-piece-set"[\s\S]*role="radio"[\s\S]*aria-checked=/);
-  assert.match(app, /\["king","w"\][\s\S]*\["pawn","w"\][\s\S]*\["king","b"\][\s\S]*\["pawn","b"\]/);
-  assert.match(app, /\["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"\]/);
-  assert.match(app, /style\.setProperty\("--piece-sprite"/);
-  assert.match(styles, /@media \(max-width: 390px\)[\s\S]*\.piece-set-gallery \{ grid-template-columns: 1fr/);
+  const appearance = app.slice(app.indexOf("function appearancePreviewHTML"), app.indexOf('if (state.settingsTab === "Language")'));
+  assert.match(appearance, /class="appearance-mini-board"/);
+  assert.match(app, /class="board-theme-gallery" role="radiogroup"/);
+  assert.doesNotMatch(appearance, />Pieces</i);
+  assert.doesNotMatch(appearance, /piece.?set/i);
+  assert.doesNotMatch(styles, /\.piece-set-(?:setting|gallery|card|preview|check)/);
+  assert.doesNotMatch(styles, /mask-image:\s*var\(--piece-image\)/);
+  assert.match(styles, /piece\.white[\s\S]*--piece-image:var\(--piece-white-image\)/);
+  assert.match(styles, /piece\.black[\s\S]*--piece-image:var\(--piece-black-image\)/);
+  assert.match(styles, /\.chess-piece-icon\.pawn/);
+  assert.match(styles, /\.public-appearance-controls \{ position: fixed/);
   assert.match(styles, /\.settings-layout \{ grid-template-columns: 1fr/);
   assert.match(styles, /overflow-x: clip/);
   assert.match(styles, /@media \(forced-colors: active\)/);
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
-test("native Android receives the red brand palette while web-only piece preferences stay isolated", async () => {
+test("native Android receives the red brand palette and packages the fixed assets", async () => {
   const [theme, settings, buildScript, manifest, ...launcherStats] = await Promise.all([
     readFile(new URL("../native-android/app/src/main/kotlin/com/boardcalls/app/BoardCallsTheme.kt", import.meta.url), "utf8"),
     readFile(new URL("../native-android/feature/settings/src/main/kotlin/com/boardcalls/feature/settings/SettingsScreen.kt", import.meta.url), "utf8"),
     readFile(new URL("../scripts/build-android-web.mjs", import.meta.url), "utf8"),
     readFile(new URL("../native-android/app/src/main/AndroidManifest.xml", import.meta.url), "utf8"),
-    ...["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"].map((density) =>
+    ...["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"].map(density =>
       stat(new URL(`../native-android/app/src/main/res/mipmap-${density}/ic_launcher.png`, import.meta.url))
     )
   ]);
   assert.match(theme, /primary = Color\(0xFF9B3537\)/);
   assert.match(theme, /primary = Color\(0xFFE38A86\)/);
   assert.doesNotMatch(settings, /pieceSet|piece set/i);
-  assert.match(buildScript, /"piece-sets\.js"/);
+  assert.doesNotMatch(buildScript, /piece-sets\.js/);
   assert.match(buildScript, /cp\(resolve\(root, "assets"\)/);
   assert.match(manifest, /android:icon="@mipmap\/ic_launcher"/);
   assert.ok(launcherStats.every(({ size }) => size > 0));

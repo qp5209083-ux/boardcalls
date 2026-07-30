@@ -175,7 +175,7 @@ test("oauthLogin assigns required fields with safe defaults for new Google users
   assert.equal(result.user.username, "safe", "Username generated from email local part");
   assert.equal(result.user.avatar, null);
   assert.equal(result.user.countryCode, null);
-  assert.deepEqual(result.user.preferences?.theme, "system");
+  assert.deepEqual(result.user.preferences?.theme, "midnight");
   assert.ok(typeof result.user.createdAt === "number");
 });
 

@@ -1,15 +1,9 @@
-# BoardCalls chess piece sprites
+# BoardCalls chess pieces
 
-The five SVG sprite sheets in this directory are original BoardCalls project assets created for this repository:
+BoardCalls uses the 12 color-specific SVG pieces traced from the supplied BoardCalls reference artwork. The permanent runtime assets are `white-pawn.svg`, `white-knight.svg`, `white-bishop.svg`, `white-rook.svg`, `white-queen.svg`, `white-king.svg`, and the corresponding six `black-*.svg` files.
 
-- `classic-realistic.svg`
-- `minimal.svg`
-- `tournament.svg`
-- `luxury.svg`
-- `futuristic.svg`
+Every file has a transparent `0 0 100 100` viewBox and contains only vector paths. The color-specific files preserve the reference outlines, white cutouts, fills, highlights, and shadows directly instead of recoloring a shared silhouette with CSS masks.
 
-The supplied chess imagery was used as visual direction only. Every shipped silhouette was redrawn as an original, scalable BoardCalls vector; no third-party artwork, raster sheet, or font outline is embedded.
+No raster image, embedded PNG, font outline, gradient, filter, clip, script, remote resource, or third-party chess set is included. The same assets render across Chessground, captured pieces, promotion choices, and appearance previews.
 
-Each sprite uses a `100 × 600` viewBox with six consistently centered `100 × 100` roles in this order: pawn, knight, bishop, rook, queen, king. The same sprite drives both the live Chessground board and Settings previews. CSS applies each scalable role silhouette to white and black, providing all 12 required color/role variants without duplicating files.
-
-The sprites are governed by the same copyright and licensing terms as the BoardCalls source repository.
+The assets are governed by the same copyright and licensing terms as the BoardCalls source repository.
