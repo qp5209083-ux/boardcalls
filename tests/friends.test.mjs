@@ -19,6 +19,7 @@ async function startTestApp() {
   const address = server.address();
   return {
     baseURL: `http://127.0.0.1:${address.port}`,
+    server,
     async close() {
       await new Promise(resolve => server.close(resolve));
       await rm(dataDir, { recursive: true, force: true });
@@ -77,7 +78,7 @@ test("friend requests are mutual, deduplicated, removable, and block-aware", asy
   });
   assert.equal(missing.response.status, 404);
   assert.equal(missing.payload.code, "USER_NOT_FOUND");
-  assert.equal(missing.payload.error, "User not found.");
+  assert.equal(missing.payload.error, "No BoardCalls user was found with that username.");
 
   const self = await request(app, "/api/friends", {
     method: "POST",
@@ -103,7 +104,16 @@ test("friend requests are mutual, deduplicated, removable, and block-aware", asy
   });
   assert.equal(duplicate.response.status, 409);
   assert.equal(duplicate.payload.code, "FRIEND_REQUEST_EXISTS");
-  assert.equal(duplicate.payload.error, "Friend request already sent.");
+  assert.equal(duplicate.payload.error, "A friend request is already pending.");
+
+  const reverseDuplicate = await request(app, "/api/friends", {
+    method: "POST",
+    cookie: secondCookie,
+    body: { username: "FriendOne" }
+  });
+  assert.equal(reverseDuplicate.response.status, 409);
+  assert.equal(reverseDuplicate.payload.code, "INCOMING_FRIEND_REQUEST_EXISTS");
+  assert.equal(reverseDuplicate.payload.error, "A friend request is already pending.");
 
   const secondOverview = await request(app, "/api/social", { cookie: secondCookie });
   assert.equal(secondOverview.payload.incomingRequests.length, 1);
@@ -115,6 +125,15 @@ test("friend requests are mutual, deduplicated, removable, and block-aware", asy
   });
   assert.equal(accepted.response.status, 200);
   assert.equal(accepted.payload.friends[0].username, "friendone");
+
+  const alreadyFriends = await request(app, "/api/friends", {
+    method: "POST",
+    cookie: firstCookie,
+    body: { username: "FriendTwo" }
+  });
+  assert.equal(alreadyFriends.response.status, 409);
+  assert.equal(alreadyFriends.payload.code, "ALREADY_FRIENDS");
+  assert.equal(alreadyFriends.payload.error, "You are already friends.");
 
   const firstFriends = await request(app, "/api/social", { cookie: firstCookie });
   assert.equal(firstFriends.payload.friends[0].username, "friendtwo");
@@ -140,4 +159,75 @@ test("friend requests are mutual, deduplicated, removable, and block-aware", asy
   await request(app, `/api/blocked-users/${blocked.payload.blocked[0].id}`, { method: "DELETE", cookie: secondCookie });
   const afterUnblock = await request(app, "/api/friends", { method: "POST", cookie: firstCookie, body: { username: "FriendTwo" } });
   assert.equal(afterUnblock.response.status, 202);
+});
+
+test("Add Friend resolves the existing one-character M account case-insensitively", async t => {
+  const app = await startTestApp();
+  t.after(() => app.close());
+
+  const specialSignup = await request(app, "/api/auth/signup", {
+    method: "POST",
+    body: { email: "mm4329824@gmail.com", password: "friends-test-password", gender: "female" }
+  });
+  assert.equal(specialSignup.response.status, 201);
+  await app.server.accountStore.mutate(database => {
+    const special = database.users.find(user => user.email === "mm4329824@gmail.com");
+    special.role = "admin";
+  });
+  const named = await request(app, "/api/profile/username", {
+    method: "PUT",
+    cookie: specialSignup.cookie,
+    body: { username: "M" }
+  });
+  assert.equal(named.response.status, 200);
+  assert.equal(named.payload.user.username, "M");
+
+  const firstCookie = await createPlayer(app, "lookup-one@boardcall.test", "LookupOne");
+  const secondCookie = await createPlayer(app, "lookup-two@boardcall.test", "LookupTwo");
+
+  const uppercase = await request(app, "/api/friends", {
+    method: "POST",
+    cookie: firstCookie,
+    body: { username: " M " }
+  });
+  assert.equal(uppercase.response.status, 202);
+  assert.equal(uppercase.payload.outgoingRequests[0].player.username, "M");
+
+  const lowercase = await request(app, "/api/friends", {
+    method: "POST",
+    cookie: secondCookie,
+    body: { username: "m" }
+  });
+  assert.equal(lowercase.response.status, 202);
+  assert.equal(lowercase.payload.outgoingRequests[0].player.username, "M");
+
+  const self = await request(app, "/api/friends", {
+    method: "POST",
+    cookie: specialSignup.cookie,
+    body: { username: "m" }
+  });
+  assert.equal(self.response.status, 409);
+  assert.equal(self.payload.error, "You cannot add yourself as a friend.");
+
+  const empty = await request(app, "/api/friends", {
+    method: "POST",
+    cookie: firstCookie,
+    body: { username: "   " }
+  });
+  assert.equal(empty.response.status, 400);
+  assert.deepEqual({ code: empty.payload.code, error: empty.payload.error }, {
+    code: "USERNAME_REQUIRED",
+    error: "Enter a username."
+  });
+
+  const malformed = await request(app, "/api/friends", {
+    method: "POST",
+    cookie: firstCookie,
+    body: { username: "bad name!" }
+  });
+  assert.equal(malformed.response.status, 400);
+  assert.deepEqual({ code: malformed.payload.code, error: malformed.payload.error }, {
+    code: "INVALID_USERNAME",
+    error: "That username format is not valid."
+  });
 });

@@ -39,6 +39,7 @@ const publicFiles = new Set([
   "theme-init.js",
   "i18n.js",
   "board-themes.js",
+  "username-policy.js",
   "boot.js",
   "app.js",
   "board-drawing.js",

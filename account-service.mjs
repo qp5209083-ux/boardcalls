@@ -5,12 +5,15 @@ import { promisify } from "node:util";
 import { createGame, playMove } from "./chess-engine.js";
 import { normalizeCountryCode } from "./country-codes.mjs";
 import { BOARD_THEME_IDS, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
+import {
+  BLOCKED_USERNAME_FRAGMENTS,
+  LOWERCASE_USERNAME_PATTERN,
+  USERNAME_MAX_LENGTH,
+  normalizeUsernameInput
+} from "./username-policy.js";
 
 const scrypt = promisify(scryptCallback);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const USERNAME_PATTERN = /^[a-zA-Z0-9_.]+$/;
-const LOWERCASE_USERNAME_PATTERN = /^[a-z0-9_.]+$/;
-const BLOCKED_NAMES = ["admin", "moderator", "idiot", "nazi", "racist", "fuck", "shit"];
 const SPECIAL_ADMIN_EMAIL = "mm4329824@gmail.com";
 const SPECIAL_ADMIN_USERNAME = "M";
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -109,14 +112,14 @@ export function validatePassword(password) {
 }
 
 export function validateUsername(username, role = null, email = null) {
-  const input = String(username || "").trim();
+  const input = normalizeUsernameInput(username);
   const isAdmin = role === "admin" || role === "owner";
   const isSpecialAdmin = isAdmin && String(email || "").toLowerCase() === SPECIAL_ADMIN_EMAIL && input === SPECIAL_ADMIN_USERNAME;
   if (isSpecialAdmin) return SPECIAL_ADMIN_USERNAME;
   const name = input.toLowerCase();
   const letters = (name.match(/[a-z]/gi) || []).length;
-  const blocked = BLOCKED_NAMES.some(word => name.toLowerCase().includes(word));
-  const valid = (isAdmin ? name.length >= 1 : name.length >= 3) && name.length <= 20 && (isAdmin ? letters >= 1 : letters >= 3) && !/^\d+$/.test(name)
+  const blocked = BLOCKED_USERNAME_FRAGMENTS.some(word => name.includes(word));
+  const valid = (isAdmin ? name.length >= 1 : name.length >= 3) && name.length <= USERNAME_MAX_LENGTH && (isAdmin ? letters >= 1 : letters >= 3) && !/^\d+$/.test(name)
     && !/\._|_\./.test(name) && LOWERCASE_USERNAME_PATTERN.test(name) && !blocked;
   if (!valid) throw new AccountError(400, "Please enter a valid, respectful username.", "INVALID_USERNAME");
   return name;

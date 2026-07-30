@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { AccountError, storedRating } from "./account-service.mjs";
 import { normalizeCountryCode } from "./country-codes.mjs";
+import { validateUsernameLookup } from "./username-policy.js";
 
 const CHALLENGE_TTL_MS = 60_000;
 
@@ -153,7 +154,9 @@ export class SocialService {
   }
 
   async publicProfile(viewerId, inputUsername) {
-    const username = String(inputUsername || "").trim().toLowerCase();
+    const lookup = validateUsernameLookup(inputUsername);
+    if (!lookup.valid) throw new AccountError(404, "Player not found.", "PLAYER_NOT_FOUND");
+    const username = lookup.canonical;
     return readCollections(this.store, ["users", "friendships", "friendRequests", "blocks", "games", "bans", "moderationActions"], database => {
       database.games ||= [];
       const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);
@@ -231,23 +234,26 @@ export class SocialService {
   }
 
   async sendFriendRequest(userId, inputUsername) {
-    const username = String(inputUsername || "").trim().toLowerCase();
+    const lookup = validateUsernameLookup(inputUsername);
+    if (lookup.code === "USERNAME_REQUIRED") throw new AccountError(400, "Enter a username.", lookup.code);
+    if (!lookup.valid) throw new AccountError(400, "That username format is not valid.", lookup.code);
+    const username = lookup.canonical;
     const now = this.now();
     const result = await mutateCollections(this.store, ["users", "blocks", "friendships", "friendRequests", "notifications"], database => {
       const sender = database.users.find(candidate => candidate.id === userId);
       const target = database.users.find(candidate => candidate.username?.toLowerCase() === username);
-      if (!target) throw new AccountError(404, "User not found.", "USER_NOT_FOUND");
-      if (target.id === userId) throw new AccountError(409, "You cannot add yourself.", "CANNOT_ADD_SELF");
+      if (!target) throw new AccountError(404, "No BoardCalls user was found with that username.", "USER_NOT_FOUND");
+      if (target.id === userId) throw new AccountError(409, "You cannot add yourself as a friend.", "CANNOT_ADD_SELF");
       if (target.accountStatus && target.accountStatus !== "active") throw new AccountError(403, "You cannot add this user.", "FRIEND_INTERACTION_BLOCKED");
       if (isBlocked(database, userId, target.id)) throw new AccountError(403, "You cannot add this user.", "FRIEND_INTERACTION_BLOCKED");
       if (database.friendships.some(friendship => hasPair(friendship, userId, target.id))) {
         throw new AccountError(409, "You are already friends.", "ALREADY_FRIENDS");
       }
       if (database.friendRequests.some(request => request.fromUserId === userId && request.toUserId === target.id && request.status === "pending")) {
-        throw new AccountError(409, "Friend request already sent.", "FRIEND_REQUEST_EXISTS");
+        throw new AccountError(409, "A friend request is already pending.", "FRIEND_REQUEST_EXISTS");
       }
       if (database.friendRequests.some(request => request.fromUserId === target.id && request.toUserId === userId && request.status === "pending")) {
-        throw new AccountError(409, "This player already sent you a friend request.", "INCOMING_FRIEND_REQUEST_EXISTS");
+        throw new AccountError(409, "A friend request is already pending.", "INCOMING_FRIEND_REQUEST_EXISTS");
       }
       const request = { id: randomUUID(), fromUserId: userId, toUserId: target.id, status: "pending", createdAt: now, updatedAt: now };
       database.friendRequests.push(request);
@@ -324,7 +330,9 @@ export class SocialService {
   }
 
   async blockByUsername(userId, inputUsername) {
-    const username = String(inputUsername || "").trim().toLowerCase();
+    const lookup = validateUsernameLookup(inputUsername);
+    if (!lookup.valid) throw new AccountError(404, "Player not found.", "PLAYER_NOT_FOUND");
+    const username = lookup.canonical;
     const blockedId = await readCollections(this.store, ["users"], database => database.users.find(candidate => candidate.username?.toLowerCase() === username)?.id || null);
     if (!blockedId) throw new AccountError(404, "Player not found.", "PLAYER_NOT_FOUND");
     return this.blockUser(userId, blockedId);

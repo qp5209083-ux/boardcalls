@@ -23,11 +23,19 @@ import {
 import { detectPreferredLocale, directionForLocale, languageOptions, normalizeLocale, translate } from "./i18n.js";
 import { boardThemes, DEFAULT_BOARD_THEME, normalizeBoardTheme } from "./board-themes.js";
 import { boardToFen, destroyChessgrounds, keyToSquare, squareToKey, syncChessground } from "./assets/chessground/boardcalls-adapter.js";
+import {
+  BLOCKED_USERNAME_FRAGMENTS,
+  USERNAME_ALLOWED_PATTERN,
+  USERNAME_MAX_LENGTH,
+  normalizeUsernameInput,
+  validateUsernameLookup
+} from "./username-policy.js";
 
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
 const applicationStartedAt = Date.now();
 let premoveSequence = 0;
+let friendRequestSubmitting = false;
 const nativeConfig = window.__BOARDCALL_NATIVE_CONFIG__ || {};
 const apiOrigin = typeof nativeConfig.apiOrigin === "string" ? nativeConfig.apiOrigin.replace(/\/$/, "") : "";
 const publicOrigin = typeof nativeConfig.publicOrigin === "string" ? nativeConfig.publicOrigin.replace(/\/$/, "") : window.location.origin;
@@ -1058,23 +1066,21 @@ function resetPasswordView() {
   </section></main>`;
 }
 
-const blockedNames = ["admin", "moderator", "idiot", "nazi", "racist", "fuck", "shit"];
-
 function validateUsername(value, role = null) {
-  const name = value.trim().toLowerCase();
+  const name = normalizeUsernameInput(value).toLowerCase();
   const letters = (name.match(/[a-z]/gi) || []).length;
   const adjacency = /\._|_\./.test(name);
-  const allowed = /^[a-zA-Z0-9_\.]*$/.test(name);
-  const offensive = blockedNames.some(word => name.toLowerCase().includes(word));
+  const allowed = !name || USERNAME_ALLOWED_PATTERN.test(name);
+  const offensive = BLOCKED_USERNAME_FRAGMENTS.some(word => name.includes(word));
   const isAdmin = role === "admin" || role === "owner";
   return {
     letters: isAdmin ? letters >= 1 : letters >= 3,
     notNumbers: !/^\d+$/.test(name) && name.length > 0,
     adjacency: !adjacency,
     allowed,
-    length: isAdmin ? (name.length >= 1 && name.length <= 20) : (name.length >= 3 && name.length <= 20),
+    length: isAdmin ? (name.length >= 1 && name.length <= USERNAME_MAX_LENGTH) : (name.length >= 3 && name.length <= USERNAME_MAX_LENGTH),
     respectful: !offensive,
-    valid: (isAdmin ? letters >= 1 : letters >= 3) && !/^\d+$/.test(name) && !adjacency && allowed && (isAdmin ? name.length >= 1 : name.length >= 3) && name.length <= 20 && !offensive
+    valid: (isAdmin ? letters >= 1 : letters >= 3) && !/^\d+$/.test(name) && !adjacency && allowed && (isAdmin ? name.length >= 1 : name.length >= 3) && name.length <= USERNAME_MAX_LENGTH && !offensive
   };
 }
 
@@ -2192,7 +2198,7 @@ function friendsView() {
   if (!["friends", "chats"].includes(state.friendsTab)) state.friendsTab = "friends";
   const socialCount = state.friendRequests.length + state.challenges.filter(challenge => challenge.direction === "incoming").length;
   const tabs = `<div class="friends-tabs" role="tablist">${[["friends",t("nav.friends", "Friends"),socialCount],["chats",t("nav.chat", "Chat"),state.chatUnread]].map(([tab,label,count]) => `<button role="tab" aria-selected="${state.friendsTab === tab}" class="${state.friendsTab === tab ? "active" : ""}" data-friends-tab="${tab}">${label}${count ? `<span>${Math.min(99,count)}</span>` : ""}</button>`).join("")}</div>`;
-  const findPlayer = `<aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#f2aaa6">BoardCalls</div><h2 style="margin-bottom:7px">${t("friends.add", "Add friend")}</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">${t("nav.friends", "Friends")}</p></section><section class="card card-pad"><h3>${t("friends.add", "Add friend")}</h3><p class="muted" style="font-size:12px">BoardCalls</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" placeholder="${t("settings.username", "Username")}" aria-label="${t("settings.username", "Username")}" autocomplete="off" required></div><div class="row"><button class="btn btn-primary grow">${icon("plus",14)} ${t("friends.add", "Add friend")}</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">${t("nav.profile", "Profile")}</button></div></form></section></aside>`;
+  const findPlayer = `<aside class="stack"><section class="card invite-box"><div class="eyebrow" style="color:#f2aaa6">BoardCalls</div><h2 style="margin-bottom:7px">${t("friends.add", "Add friend")}</h2><p style="font-size:12px;color:rgba(255,255,255,.67)">${t("nav.friends", "Friends")}</p></section><section class="card card-pad"><h3>${t("friends.add", "Add friend")}</h3><p class="muted" style="font-size:12px">BoardCalls</p><form id="find-friend-form" class="stack"><div class="input-wrap"><span class="field-icon">${icon("at",17)}</span><input name="username" maxlength="20" placeholder="${t("settings.username", "Username")}" aria-label="${t("settings.username", "Username")}" autocomplete="off" required></div><div class="row"><button type="submit" class="btn btn-primary grow">${icon("plus",14)} ${t("friends.add", "Add friend")}</button><button type="button" class="btn btn-light grow" data-action="view-profile-search">${t("nav.profile", "Profile")}</button></div></form></section></aside>`;
   if (state.friendsTab === "friends") {
     const incomingChallenges = state.challenges.filter(challenge => challenge.direction === "incoming").map(challenge => `<article class="friend-card challenge-card">${profileAvatar(challenge.player?.username || "Player","",challenge.player?.avatar)}<div class="grow">${profileName(challenge.player?.username || "Player","",challenge.player?.role)}<div class="muted" style="font-size:11px">${challengeDetailsHTML(challenge)}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="accept">${t("common.accept", "Accept")}</button><button class="btn btn-light btn-sm" data-action="challenge-response" data-challenge-id="${challenge.id}" data-response="decline">${t("common.decline", "Decline")}</button></div></article>`).join("");
     const requests = state.friendRequests.map(request => `<article class="friend-card">${profileAvatar(request.player.username,"",request.player.avatar)}<div class="grow">${profileName(request.player.username,"",request.player.role)}<div class="muted" style="font-size:11px">${request.player.rating} ${t("profile.rating", "rating")}</div></div><div class="actions"><button class="btn btn-primary btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="accept">${t("common.accept", "Accept")}</button><button class="btn btn-light btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="decline">${t("common.decline", "Decline")}</button><button class="btn btn-ghost btn-sm" data-action="friend-request" data-request-id="${request.id}" data-response="block">${t("common.block", "Block")}</button></div></article>`).join("");
@@ -4884,9 +4890,10 @@ app.addEventListener("click", async event => {
     return;
   }
   if (action === "view-profile-search") {
-    const username = (document.querySelector('#find-friend-form input[name="username"]')?.value || "").trim().toLowerCase();
-    if (!validateUsername(username || "").valid) { toast(t("toast.enterValidUsername", "Enter a valid BoardCalls username")); return; }
-    await loadPublicProfile(username);
+    const lookup = validateUsernameLookup(document.querySelector('#find-friend-form input[name="username"]')?.value || "");
+    if (lookup.code === "USERNAME_REQUIRED") { toast("Enter a username."); return; }
+    if (!lookup.valid) { toast("That username format is not valid."); return; }
+    await loadPublicProfile(lookup.canonical);
     return;
   }
   if (action === "profile-block") {
@@ -5251,7 +5258,7 @@ app.addEventListener("submit", async event => {
   if (form.id === "chat-form") {
     const message = String(data.get("message") || "").trim();
     if (!message) return;
-    const abusive = blockedNames.some(word => message.toLowerCase().includes(word));
+    const abusive = BLOCKED_USERNAME_FRAGMENTS.some(word => message.toLowerCase().includes(word));
     if (abusive) { toast(t("toast.chatRespectful", "Please keep chat respectful")); return; }
     try {
       const result = await apiRequest(`/api/matches/${state.gameId}/messages`, { method: "POST", body: { text: message } });
@@ -5260,14 +5267,35 @@ app.addEventListener("submit", async event => {
     return;
   }
   if (form.id === "find-friend-form") {
-    const username = String(data.get("username") || "").trim().toLowerCase();
-    if (!validateUsername(username).valid) { toast(t("toast.enterValidUsername", "Enter a valid BoardCalls username")); return; }
+    const lookup = validateUsernameLookup(data.get("username"));
+    if (lookup.code === "USERNAME_REQUIRED") { toast("Enter a username."); return; }
+    if (!lookup.valid) { toast("That username format is not valid."); return; }
+    if (friendRequestSubmitting) return;
+    const username = lookup.canonical;
+    const submitButton = form.querySelector('button[type="submit"]');
+    friendRequestSubmitting = true;
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.setAttribute("aria-busy", "true");
+      submitButton.textContent = "Adding…";
+    }
     try {
-      applySocial(await apiRequest("/api/friends", { method: "POST", body: { username } }));
+      const social = await apiRequest("/api/friends", { method: "POST", body: { username } });
+      applySocial(social);
+      const targetName = social.outgoingRequests?.find(request => request.player?.username?.toLowerCase() === username)?.player?.username || lookup.display;
       form.reset();
       render();
-      toast(t("toast.friendRequestSentTo", "Friend request sent to {name}", { name: username }));
-    } catch (error) { toast(error.message); }
+      toast(`Friend request sent to ${targetName}.`);
+    } catch (error) {
+      toast(error.message);
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.removeAttribute("aria-busy");
+        submitButton.innerHTML = `${icon("plus",14)} ${t("friends.add", "Add friend")}`;
+      }
+    } finally {
+      friendRequestSubmitting = false;
+    }
     return;
   }
 });

@@ -52,14 +52,16 @@ test("BoardCalls Red is the default board and legacy green preferences migrate s
 });
 
 test("twelve color-specific vector traces supply every runtime piece", async () => {
-  const entries = await readdir(new URL("../assets/chesspieces/", import.meta.url), { withFileTypes: true });
-  const expectedAssets = ["white", "black"].flatMap(color => PIECE_ROLES.map(role => `${color}-${role}.svg`));
-  assert.deepEqual(
-    entries.filter(entry => entry.isFile() && entry.name.endsWith(".svg")).map(entry => entry.name).sort(),
-    expectedAssets.sort()
-  );
+  const rootEntries = await readdir(new URL("../assets/chesspieces/", import.meta.url), { withFileTypes: true });
+  assert.deepEqual(rootEntries.filter(entry => entry.name.endsWith(".svg")), [], "legacy root-level pieces are removed");
+  assert.deepEqual(rootEntries.filter(entry => entry.isDirectory()).map(entry => entry.name), ["boardcalls-default"]);
+  const expectedAssets = ["white", "black"].flatMap(color => PIECE_ROLES.map(role => `${color}/${role}.svg`));
+  for (const color of ["white", "black"]) {
+    const entries = await readdir(new URL(`../assets/chesspieces/boardcalls-default/${color}/`, import.meta.url), { withFileTypes: true });
+    assert.deepEqual(entries.filter(entry => entry.isFile()).map(entry => entry.name).sort(), PIECE_ROLES.map(role => `${role}.svg`).sort());
+  }
   for (const filename of expectedAssets) {
-    const asset = new URL(`../assets/chesspieces/${filename}`, import.meta.url);
+    const asset = new URL(`../assets/chesspieces/boardcalls-default/${filename}`, import.meta.url);
     const [source, details] = await Promise.all([readFile(asset, "utf8"), stat(asset)]);
     assert.ok(details.size > 500, `${filename} should preserve independently traced paths and shading`);
     assert.match(source, /viewBox="0 0 100 100"/);
@@ -74,11 +76,13 @@ test("twelve color-specific vector traces supply every runtime piece", async () 
   ]);
   for (const color of ["white", "black"]) {
     for (const role of PIECE_ROLES) {
-      assert.match(styles, new RegExp(`--piece-${color}-${role}-image:\\s*url\\("/assets/chesspieces/${color}-${role}\\.svg"\\)`));
+      assert.match(styles, new RegExp(`--piece-${color}-${role}-image:\\s*url\\("/assets/chesspieces/boardcalls-default/${color}/${role}\\.svg"\\)`));
     }
   }
   assert.match(notices, /12 color-specific SVG pieces/i);
   assert.match(notices, /contains only vector paths/i);
+  assert.match(notices, /one permanent set/i);
+  assert.match(notices, /pawns occupy 73%/i);
 });
 
 test("startup applies saved Light or Midnight and board before app rendering", async () => {
