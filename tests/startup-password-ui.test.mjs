@@ -53,6 +53,65 @@ test("initial rendering waits only for the session and defers optional account d
   assert.match(serverSource, /event: "server\.startup"/);
 });
 
+test("session bootstrap phase prevents welcome screen flash", () => {
+  assert.match(appSource, /bootstrapPhase:\s*"idle"/);
+  assert.match(appSource, /state\.bootstrapPhase\s*=\s*"booting"/);
+  assert.match(appSource, /state\.bootstrapPhase\s*=\s*"restoringSession"/);
+  assert.match(appSource, /state\.bootstrapPhase\s*=\s*"authenticated"/);
+  assert.match(appSource, /state\.bootstrapPhase\s*=\s*"unauthenticated"/);
+  assert.match(appSource, /const bootstrapToken = Symbol\("bootstrap"\)/);
+  assert.match(appSource, /state\.bootstrapToken !== bootstrapToken/);
+});
+
+test("no render before session check for non-public routes", () => {
+  // public-view path calls render then returns early
+  assert.match(appSource, /if \(initialPublicView\) \{\s*state\.view = initialPublicView;\s*render\(\);/);
+  // In the session-API try block (before catch), no render occurs
+  const sessionTry = appSource.match(/try \{\s*result = await apiRequest\("\/api\/auth\/session"[\s\S]*?\} catch/);
+  assert.ok(sessionTry, "should find session API try block");
+  assert.doesNotMatch(sessionTry[0], /\brender\(\)/, "no render in session try block");
+});
+
+test("boot shell is present in HTML and RSSession persistence helpers exist", () => {
+  assert.match(indexSource, /Loading BoardCalls/);
+  assert.match(appSource, /SAVED_ROUTE_KEY\s*=\s*"boardcall:saved-route"/);
+  assert.match(appSource, /SAVED_BOT_GAME_KEY\s*=\s*"boardcall:saved-bot-game"/);
+  assert.match(appSource, /SAVED_MATCH_ID_KEY\s*=\s*"boardcall:saved-match-id"/);
+  assert.match(appSource, /function saveCurrentRoute/);
+  assert.match(appSource, /function readSavedRoute/);
+  assert.match(appSource, /function clearSavedRoute/);
+  assert.match(appSource, /function saveBotGameState/);
+  assert.match(appSource, /function readSavedBotGame/);
+  assert.match(appSource, /function clearSavedBotGame/);
+  assert.match(appSource, /function saveOnlineMatchId/);
+  assert.match(appSource, /function readSavedMatchId/);
+  assert.match(appSource, /function clearSavedMatchId/);
+});
+
+test("bot game state is saved after player and bot moves", () => {
+  assert.match(appSource, /checkGameComplete\(\);\s*saveBotGameState\(\);\s*if \(state\.game\.status/);
+  assert.match(appSource, /checkGameComplete\(\);\s*saveBotGameState\(\);\s*if \(state\.game\.status === "active"\) void playPracticeBotMove\(\);/);
+});
+
+test("online match ID is saved when opening matched game", () => {
+  assert.match(appSource, /applyMatchSnapshot\(match, \{ open: true, \.\.\.options \}\);\s*saveOnlineMatchId\(\)/);
+});
+
+test("saved game state is cleared on explicit navigation, resign, logout, and game completion", () => {
+  assert.match(appSource, /if \(state\.setup\.type === "practice"\) clearSavedBotGame\(\);/);
+  assert.match(appSource, /clearSavedBotGame\(\);\s*clearSavedMatchId\(\);\s*if \(state\.setup\.type === "practice"\) void savePracticeGame/);
+  assert.match(appSource, /clearSavedBotGame\(\);\s*clearSavedMatchId\(\);\s*clearSavedRoute\(\)/);
+  assert.match(appSource, /clearSavedBotGame\(\);\s*clearSavedMatchId\(\);\s*clearSavedRoute\(\);/);
+  assert.match(appSource, /clearSavedBotGame\(\);\s*render\(\);\s*checkGameComplete\(\);/);
+});
+
+test("legal review disclaimer CSS is removed", () => {
+  assert.doesNotMatch(stylesSource, /legal-review-note/);
+  assert.doesNotMatch(appSource, /prepared for production review/);
+  assert.doesNotMatch(appSource, /These Terms were prepared/);
+  assert.doesNotMatch(appSource, /This Privacy Policy was prepared/);
+});
+
 test("static assets revalidate with ETags while the health route stays lightweight", async t => {
   const dataDir = await mkdtemp(join(tmpdir(), "boardcall-startup-"));
   const server = await createBoardCallServer({ dataDir, environment: { NODE_ENV: "test" } });

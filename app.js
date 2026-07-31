@@ -61,6 +61,7 @@ const initialSoundEnabled = (() => {
 
 const state = {
   view: "welcome",
+  bootstrapPhase: "idle",
   user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, boardTheme: initialBoardTheme, language: initialLanguage, pieceAnimation: "fast" } },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
@@ -814,6 +815,7 @@ function setView(view) {
   if (state.view === "game" && view !== "game") {
     cleanupCall({ notify: true });
     disconnectRealtime({ reconnect: false });
+    if (state.setup.type === "practice") clearSavedBotGame();
     if (state.setup.type === "practice" && practiceRuntime.worker) {
       practiceRuntime.worker.terminate();
       practiceRuntime.worker = null;
@@ -987,7 +989,7 @@ function privacyPolicyView() {
         <div class="eyebrow">${t("legal.yourPrivacy", "Your privacy")}</div>
         <h1>${t("legal.privacyPolicy", "Privacy policy")}</h1>
         <p>${t("legal.privacySubtitle", "How BoardCalls handles your data")}</p>
-        <span class="legal-updated">${t("legal.lastUpdated", "Last updated")}: July 19, 2026</span>
+<span class="legal-updated">${t("legal.lastUpdated", "Last updated")}: July 31, 2026</span>
       </section>
       <article class="legal-content">
         <p>Welcome to <strong>BoardCalls</strong>.</p>
@@ -1009,6 +1011,7 @@ function privacyPolicyView() {
 
         <section class="legal-section"><h2>2. Who We Are</h2>
           <p>BoardCalls is the operator of the BoardCalls website and app.</p>
+          <p>BoardCalls is the data controller for personal information processed through the Service.</p>
           <p><strong>Website:</strong> <a href="https://boardcalls.com/">https://boardcalls.com</a><br><strong>Contact email:</strong> ${emailLink}</p>
         </section>
 
@@ -1033,7 +1036,7 @@ function privacyPolicyView() {
           <p>We use browser local storage to remember your preferences:</p>
           ${policyList(["Theme preference (light/dark mode)","Chess board appearance","Language preference","User interface settings","Other application preferences"])}
           <h4>Important Notes</h4>
-          ${policyList(["Neither cookies nor local storage are used to record audio or video","We do not use advertising or tracking cookies","If analytics tools are added in the future, this Privacy Policy will be updated and appropriate consent mechanisms will be implemented"])}
+          ${policyList(["Neither cookies nor local storage are used to record audio or video","We do not use advertising or tracking cookies","If analytics, advertising, or other non-essential tracking technologies are introduced in the future, this Privacy Policy will be updated. Where applicable, any legally required consent mechanism will be implemented before such technologies are enabled"])}
         </section>
 
         <section class="legal-section"><h2>4. What We Do Not Do</h2>
@@ -1138,7 +1141,6 @@ function privacyPolicyView() {
 
         <section class="legal-section"><h2>20. Changes to This Privacy Policy</h2><p>BoardCalls may update this Privacy Policy from time to time.</p><p>When changes are made:</p>${policyList(["Update the “Last updated” date","Notify users if the changes are important","Keep the latest version available at <code>/privacy-policy</code>"])}</section>
 
-        <section class="legal-section"><h2>15. Contact</h2><p><strong>BoardCalls Privacy Team</strong><br>Email: ${emailLink}<br>Website: <a href="https://boardcalls.com/">https://boardcalls.com</a></p></section>
       </article>
     </main>
     <footer class="legal-footer"><span>© 2026 BoardCalls</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a><a href="/cookies" data-route="cookieNotice">Cookie Notice</a></footer>
@@ -1146,11 +1148,125 @@ function privacyPolicyView() {
 }
 
 function termsOfPlayView() {
+  const email = escapeHTML(state.privacyContactEmail || "privacy@boardcalls.com");
+  const emailLink = `<a href="mailto:${email}">${email}</a>`;
   return `<div class="legal-page">
     ${legalHeader()}
     <main class="legal-main">
-      <section class="legal-hero"><div class="eyebrow">${t("legal.playingTogether", "Playing together")}</div><h1>${t("legal.termsOfPlay", "Terms of play")}</h1><p>${t("legal.termsSubtitle", "Guidelines for a fair and respectful community")}</p><span class="legal-updated">${t("legal.lastUpdated", "Last updated")}: July 19, 2026</span></section>
-      <article class="legal-content legal-content-short"><p><strong>BoardCalls Terms of Play will explain the rules for using the platform, fair play, accounts, chess games, communication features, and user responsibilities.</strong></p><p>A complete version will be published here. Until then, use BoardCalls respectfully, play fairly, and protect your account information.</p><a class="inline-legal-link" href="/privacy-policy" data-route="privacyPolicy">Read the Privacy Policy ${icon("arrow",16)}</a></article>
+      <section class="legal-hero"><div class="eyebrow">${t("legal.playingTogether", "Playing together")}</div><h1>${t("legal.termsOfPlay", "Terms of play")}</h1><p>${t("legal.termsSubtitle", "Guidelines for a fair and respectful community")}</p><span class="legal-updated">${t("legal.lastUpdated", "Last updated")}: July 31, 2026</span></section>
+      <article class="legal-content">
+        <p>Welcome to <strong>BoardCalls</strong>. These Terms of Play govern your access to and use of the BoardCalls website, mobile application, and related services.</p>
+        <p>By creating an account or using BoardCalls, you agree to these Terms. If you do not agree, do not use the Service.</p>
+
+        <section class="legal-section"><h2>1. Service and Eligibility</h2>
+          <p>BoardCalls is an online chess platform. Users can create an account, play chess against other people or practice bots, communicate through chat and audio or optional video calls, add friends, view game and match history, and use chess learning features.</p>
+          <p>To use BoardCalls, you must be at least 13 years old. If you are between 13 and the age of legal majority in your country, you must have the permission of a parent or legal guardian to use BoardCalls. By creating an account, you confirm that you meet these requirements.</p>
+          <p>You are responsible for complying with all applicable laws in your country when using BoardCalls. The Service is available in regions where we provide it, and access may not be available in all locations.</p>
+        </section>
+
+        <section class="legal-section"><h2>2. Accounts and Security</h2>
+          <p>When you create an account, you must provide accurate and complete information. You are responsible for keeping your login credentials confidential and for all activity that occurs under your account.</p>
+          <p>You must not share your password, allow anyone else to access your account, or use an account that you are not authorized to use. If you suspect that your account has been compromised, you should contact BoardCalls promptly.</p>
+          <p>BoardCalls may restrict, suspend, or close accounts that appear to be compromised or that are used in ways that violate these Terms. Where technically feasible, we will try to notify you before taking action.</p>
+        </section>
+
+        <section class="legal-section"><h2>3. Fair Play</h2>
+          <p>BoardCalls is committed to fair and competitive chess. The following are prohibited:</p>
+          ${policyList([
+            "Using chess engines, computer assistance, or analysis tools during rated or unrated human-vs-human play",
+            "Running automated programs, scripts, or bots that play or interact with the Service without authorization",
+            "Manipulating ratings, match results, or leaderboard standings",
+            "Match fixing or colluding with another player to influence the outcome of a game",
+            "Sandbagging (intentionally losing to lower your rating)",
+            "Creating or using multiple accounts to circumvent fair-play rules or restrictions",
+            "Exploiting bugs, glitches, or errors in the Service for unfair advantage",
+            "Receiving assistance from another person during a rated game",
+            "Attempting to circumvent fair-play detection or security controls"
+          ])}
+          <p>If BoardCalls determines that a user has violated these fair-play rules, we may take proportionate enforcement actions, including:</p>
+          ${policyList([
+            "Issuing a warning",
+            "Adjusting game results or ratings",
+            "Restricting access to certain features",
+            "Suspending the account for a period of time",
+            "Permanently closing the account"
+          ])}
+          <p>BoardCalls uses technical analysis and behavioral data to help detect potential fair-play violations. The specific detection methods are not disclosed to preserve their effectiveness.</p>
+        </section>
+
+        <section class="legal-section"><h2>4. User Conduct</h2>
+          <p>BoardCalls is a community platform. When using the Service, you must not:</p>
+          ${policyList([
+            "Harass, threaten, bully, or intimidate other users",
+            "Post, send, or share hate speech, discriminatory content, or content that incites violence",
+            "Engage in sexual harassment, exploitation, or share sexually explicit content",
+            "Impersonate BoardCalls staff, other users, or any person or entity",
+            "Send spam, phishing messages, or unsolicited promotional content",
+            "Scam, defraud, or deceive other users",
+            "Post or share the personal information of others without their consent (doxxing)",
+            "Distribute malware, viruses, or other harmful code",
+            "Post or share content that is illegal under applicable law",
+            "Abuse the reporting system by submitting false or frivolous reports",
+            "Attempt to disrupt, degrade, or impair the Service or its infrastructure"
+          ])}
+          <p>BoardCalls reserves the right to remove content and take action against accounts that violate these conduct rules.</p>
+        </section>
+
+        <section class="legal-section"><h2>5. Chat, Calls, and User Content</h2>
+          <p>BoardCalls allows users to communicate through match chat and direct messaging, and through audio and optional video calls during matches.</p>
+          <p>You are solely responsible for the content you send or share through the Service. You must not share private or sensitive personal information in chat messages, calls, or your public profile.</p>
+          <p>BoardCalls does not permanently record or store the audio or video content of calls. However, other participants in a call may independently record communications where their local technology and law allow. BoardCalls cannot prevent or control such independent recording.</p>
+          <p>BoardCalls may monitor, review, or moderate chat messages and other content to enforce these Terms and applicable laws. We do not monitor all communications, but we may take action on content that is reported to us or that we otherwise become aware of.</p>
+        </section>
+
+        <section class="legal-section"><h2>6. License to Your Content</h2>
+          <p>You retain ownership of the content you submit to BoardCalls, including chat messages, profile information, and any other user-generated content. By submitting content, you grant BoardCalls a limited, non-exclusive, worldwide license to host, store, display, transmit, moderate, and back up your content as necessary to operate and provide the Service. This license ends when you delete your content or close your account, except to the extent that copies are retained for legal, security, or operational purposes.</p>
+          <p>BoardCalls does not claim ownership of your content and does not use it for purposes unrelated to the Service.</p>
+        </section>
+
+        <section class="legal-section"><h2>7. Intellectual Property</h2>
+          <p>The BoardCalls name, brand, logo, software, website design, and related materials are the property of BoardCalls or its licensors. You may not use BoardCalls branding without permission.</p>
+          <p>If you believe that content on BoardCalls infringes your copyright, you may contact BoardCalls to report it. BoardCalls will review and respond to copyright notices as appropriate.</p>
+        </section>
+
+        <section class="legal-section"><h2>8. Availability and Changes</h2>
+          <p>BoardCalls may update, modify, or discontinue the Service or any feature at any time. Maintenance, upgrades, or other factors may cause interruptions. BoardCalls does not guarantee uninterrupted or error-free operation of the Service.</p>
+          <p>Nothing in these Terms limits any consumer rights that cannot lawfully be excluded under applicable law.</p>
+        </section>
+
+        <section class="legal-section"><h2>9. Enforcement and Appeals</h2>
+          <p>BoardCalls may restrict access to the Service or suspend or close accounts for violations of these Terms, security concerns, or legal requirements. Where practical and consistent with user safety and security, we will provide notice and an opportunity to address the issue before taking permanent action.</p>
+          <p>If your account has been restricted and you believe the action was taken in error, you may contact BoardCalls to request a review. Urgent security actions, such as suspending a compromised account, may be taken before notice is possible.</p>
+        </section>
+
+        <section class="legal-section"><h2>10. Account Closure</h2>
+          <p>You may stop using BoardCalls at any time. To request deletion of your account, contact BoardCalls at ${emailLink}. Account deletion is handled manually.</p>
+          <p>When an account is deleted, BoardCalls will remove or anonymize personal data where possible. Some information, such as game records needed to maintain historical ratings and game integrity, may be retained in anonymized form. Data that must be retained for legal compliance, security, or fraud prevention will be kept as required by law.</p>
+          <p>Sections of these Terms that by their nature should survive termination — including disclaimers, limitations of liability, and governing law — will continue to apply after your account is closed.</p>
+        </section>
+
+        <section class="legal-section"><h2>11. Disclaimers and Liability</h2>
+          <p>The Service is provided on an "as is" and "as available" basis. BoardCalls does not make any warranties about the completeness, reliability, or availability of the Service, to the extent permitted by applicable law.</p>
+          <p>Nothing in these Terms excludes or limits any liability that cannot lawfully be excluded or limited under applicable law, including liability for death or personal injury caused by negligence, fraud, or any other liability that cannot be excluded by law.</p>
+          <p>To the maximum extent permitted by law, BoardCalls’ total liability for any claim arising from or related to these Terms or the Service will not exceed the amount you have paid to BoardCalls in the 12 months before the claim. Since the Service is free, this means liability is limited to the minimum permitted by applicable law.</p>
+        </section>
+
+        <section class="legal-section"><h2>12. Governing Law and Disputes</h2>
+          <p>These Terms are governed by the laws of the country where BoardCalls is established. Contact BoardCalls for the applicable jurisdiction.</p>
+          <p>Nothing in this section limits your right to bring proceedings in your local courts where mandatory consumer-protection laws give you that right. If you are a consumer resident in the European Union or other jurisdiction with mandatory protections, you retain all protections that cannot be waived.</p>
+        </section>
+
+        <section class="legal-section"><h2>13. Changes to These Terms</h2>
+          <p>BoardCalls may update these Terms from time to time. When changes are made, the "Last updated" date at the top of this page will be revised.</p>
+          <p>If the changes are significant, BoardCalls will notify users through the Service or by other reasonable means. Continued use of BoardCalls after changes take effect indicates acceptance of the updated Terms, where this is permitted by law. If you do not agree to the changes, you should stop using the Service.</p>
+        </section>
+
+        <section class="legal-section"><h2>14. Contact</h2>
+          <p>If you have questions about these Terms, please contact:</p>
+          <p><strong>BoardCalls Support</strong><br>Email: ${emailLink}<br>Website: <a href="https://boardcalls.com/">https://boardcalls.com</a></p>
+        </section>
+
+      </article>
     </main>
     <footer class="legal-footer"><span>© 2026 BoardCalls</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a><a href="/cookies" data-route="cookieNotice">Cookie Notice</a></footer>
   </div>`;
@@ -1164,7 +1280,7 @@ function cookieNoticeView() {
         <div class="eyebrow">${t("legal.cookies", "Cookies & Storage")}</div>
         <h1>${t("legal.cookieNotice", "Cookie notice")}</h1>
         <p>${t("legal.cookieSubtitle", "How BoardCalls uses cookies and browser storage")}</p>
-        <span class="legal-updated">${t("legal.lastUpdated", "Last updated")}: July 30, 2026</span>
+        <span class="legal-updated">${t("legal.lastUpdated", "Last updated")}: July 31, 2026</span>
       </section>
       <article class="legal-content">
         <p>This Cookie Notice explains how BoardCalls uses cookies and browser storage to provide and improve our Service.</p>
@@ -2747,6 +2863,7 @@ function modalView() {
 }
 
 function render() {
+  saveCurrentRoute();
   const views = {
     loadError: loadErrorView, welcome: welcomeView, signup: signupView, login: loginView,
     forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
@@ -3965,6 +4082,7 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
 function openMatchedGame(match, options = {}) {
   stopMatchPolling();
   applyMatchSnapshot(match, { open: true, ...options });
+  saveOnlineMatchId();
   requestAnimationFrame(() => window.scrollTo(0, 0));
   if (state.game?.status === "active") connectRealtime(match.id);
 }
@@ -4028,6 +4146,8 @@ function checkGameComplete() {
   if (state.game?.status !== "active" && state.view === "game") {
     clearPremove();
     clearBoardDrawings();
+    clearSavedBotGame();
+    clearSavedMatchId();
     if (state.setup.type === "practice") void savePracticeGame();
     if (state.endSoundForGame !== state.gameId) {
       state.endSoundForGame = state.gameId;
@@ -4096,6 +4216,7 @@ async function playPracticeBotMove() {
     playMoveSound(record);
     render();
     checkGameComplete();
+    saveBotGameState();
     void attemptPremove();
   } catch (error) {
     state.practice.thinking = false;
@@ -4107,6 +4228,7 @@ async function playPracticeBotMove() {
 function startPracticeGame() {
   const bot = state.practice.bot;
   if (!bot) return;
+  clearSavedBotGame();
   const choice = state.practice.setup.color;
   const playerColor = choice === "random" ? (Math.random() < .5 ? "w" : "b") : choice;
   const noTimer = true;
@@ -4541,6 +4663,7 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   if (state.setup.type === "practice") {
     state.moveSubmitting = false;
     checkGameComplete();
+    saveBotGameState();
     if (state.game.status === "active") void playPracticeBotMove();
     return;
   }
@@ -4968,6 +5091,7 @@ app.addEventListener("click", async event => {
     if (state.setup.type === "practice") {
       resignGame(state.game, state.playerColor);
       clearPremove();
+      clearSavedBotGame();
       render();
       checkGameComplete();
       return;
@@ -5255,6 +5379,9 @@ app.addEventListener("click", async event => {
     if (state.matchmaking) { try { await apiRequest("/api/matchmaking", { method: "DELETE" }); } catch {} }
     try { await apiRequest("/api/auth/logout", { method: "POST", body: {} }); } catch {}
     clearSessionToken();
+    clearSavedBotGame();
+    clearSavedMatchId();
+    clearSavedRoute();
     stopMatchPolling();
     disconnectSocialRealtime();
     state.game = null;
@@ -5870,11 +5997,92 @@ async function restoreMatchmakingState() {
       state.matchToken = token;
       render();
       state.matchPollTimer = setTimeout(() => pollMatchmaking(token), 500);
+      return;
+    }
+    const savedMatchId = readSavedMatchId();
+    if (savedMatchId) {
+      try {
+        const matchData = await apiRequest(`/api/matches/${encodeURIComponent(savedMatchId)}`);
+        if (matchData?.id && matchData.game?.status === "active") {
+          openMatchedGame(matchData);
+          return;
+        }
+      } catch {}
+      clearSavedMatchId();
     }
   } catch {}
 }
 
+const SAVED_ROUTE_KEY = "boardcall:saved-route";
+const SAVED_BOT_GAME_KEY = "boardcall:saved-bot-game";
+const SAVED_MATCH_ID_KEY = "boardcall:saved-match-id";
+
+function saveOnlineMatchId() {
+  if (state.setup.type !== "online" || !state.gameId) return;
+  try { sessionStorage.setItem(SAVED_MATCH_ID_KEY, state.gameId); } catch {}
+}
+
+function readSavedMatchId() {
+  try { return sessionStorage.getItem(SAVED_MATCH_ID_KEY) || ""; } catch { return ""; }
+}
+
+function clearSavedMatchId() {
+  try { sessionStorage.removeItem(SAVED_MATCH_ID_KEY); } catch {}
+}
+
+function saveCurrentRoute() {
+  if (!state.user?.id || state.view === "welcome" || state.view === "login" || state.view === "signup" || state.view === "loadError" || state.view === "suspended") return;
+  try { sessionStorage.setItem(SAVED_ROUTE_KEY, state.view); } catch {}
+}
+
+function readSavedRoute() {
+  try { return sessionStorage.getItem(SAVED_ROUTE_KEY) || ""; } catch { return ""; }
+}
+
+function clearSavedRoute() {
+  try { sessionStorage.removeItem(SAVED_ROUTE_KEY); } catch {}
+}
+
+function saveBotGameState() {
+  if (state.setup.type !== "practice" || !state.game || state.game.status !== "active") return;
+  try {
+    const data = {
+      game: structuredClone(state.game),
+      playerColor: state.playerColor,
+      boardOrientation: state.boardOrientation,
+      bot: state.practice.bot,
+      setup: { ...state.practice.setup },
+      gameId: state.gameId
+    };
+    localStorage.setItem(SAVED_BOT_GAME_KEY, JSON.stringify(data));
+  } catch {}
+}
+
+function readSavedBotGame() {
+  try {
+    const raw = localStorage.getItem(SAVED_BOT_GAME_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data?.game || !data.bot || !data.gameId || !["w", "b"].includes(data.playerColor)) {
+      localStorage.removeItem(SAVED_BOT_GAME_KEY);
+      return null;
+    }
+    return data;
+  } catch {
+    localStorage.removeItem(SAVED_BOT_GAME_KEY);
+    return null;
+  }
+}
+
+function clearSavedBotGame() {
+  try { localStorage.removeItem(SAVED_BOT_GAME_KEY); } catch {}
+}
+
 async function initializeApp() {
+  const bootstrapToken = Symbol("bootstrap");
+  state.bootstrapToken = bootstrapToken;
+  state.bootstrapPhase = "booting";
+
   const pendingNativePath = window.__BOARDCALL_PENDING_NATIVE_PATH__;
   if (pendingNativePath) {
     window.__BOARDCALL_PENDING_NATIVE_PATH__ = null;
@@ -5886,20 +6094,25 @@ async function initializeApp() {
   if (window.location.pathname === "/classes") window.history.replaceState({ view: "practice" }, "", "/practice");
 
   state.practiceHistory = readLocalPracticeGames();
+  const hasSavedBot = !initialPublicView && !initialProfileUsername ? readSavedBotGame() : null;
+
   if (initialProfileUsername) {
     state.view = "publicProfile";
-  } else if (initialPublicView) {
-    state.view = initialPublicView;
-  } else if (initialAppView) {
-    state.view = initialAppView;
-  } else if (nativeConfig.isNative) {
-    state.offlineOnly = true;
-    state.view = "practice";
-  } else {
-    state.view = "welcome";
+    render();
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+    const profileLoad = loadPublicProfile(initialProfileUsername, { navigate: false });
+    await profileLoad;
+    return;
   }
-  render();
-  window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+  if (initialPublicView) {
+    state.view = initialPublicView;
+    render();
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+    state.bootstrapPhase = "unauthenticated";
+    return;
+  }
+
+  state.bootstrapPhase = "restoringSession";
 
   let networkConnected = true;
   if (nativeConfig.isNative && window.__BOARDCALL_NATIVE_NETWORK_READY__) {
@@ -5909,10 +6122,12 @@ async function initializeApp() {
     ]);
     networkConnected = network?.connected !== false;
     if (!networkConnected) {
+      if (state.bootstrapToken !== bootstrapToken) return;
       state.networkOnline = false;
       state.offlineOnly = true;
       state.practiceHistory = readLocalPracticeGames();
-      state.view = initialPublicView || (nativeConfig.isNative ? "practice" : "loadError");
+      state.view = nativeConfig.isNative ? "practice" : "loadError";
+      state.bootstrapPhase = "unauthenticated";
       render();
       window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "offline-ready", durationMs: Date.now() - applicationStartedAt } }));
       console.info("BoardCalls Android started in offline Practice mode.");
@@ -5924,9 +6139,11 @@ async function initializeApp() {
   const sessionStartedAt = Date.now();
   try {
     result = await apiRequest("/api/auth/session", { timeoutMs: 10_000 });
+    if (state.bootstrapToken !== bootstrapToken) return;
     console.info("BoardCalls performance.", { event: "initial-session", durationMs: Date.now() - sessionStartedAt });
     window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "api-connected", durationMs: Date.now() - applicationStartedAt } }));
   } catch (error) {
+    if (state.bootstrapToken !== bootstrapToken) return;
     const durationMs = Date.now() - sessionStartedAt;
     console.warn("BoardCalls initialization failed.", { code: error?.code || "INITIAL_SESSION_FAILED", durationMs });
     window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "api-failed", code: error?.code || "INITIAL_SESSION_FAILED", durationMs: Date.now() - applicationStartedAt } }));
@@ -5934,11 +6151,11 @@ async function initializeApp() {
       state.offlineOnly = true;
       state.networkOnline = false;
       state.practiceHistory = readLocalPracticeGames();
-      state.view = initialPublicView || "practice";
-      render();
-      return;
+      state.view = "practice";
+    } else {
+      state.view = "loadError";
     }
-    state.view = "loadError";
+    state.bootstrapPhase = "unauthenticated";
     render();
     return;
   }
@@ -5949,28 +6166,77 @@ async function initializeApp() {
   }
   state.countries = Array.isArray(result.config?.countries) ? result.config.countries : [];
   if (result.config?.googleClientId) state.googleClientId = result.config.googleClientId;
+
   if (result.authenticated && result.user) {
     applyUser(result.user);
-    state.view = state.user.accountStatus === "active" ? (result.user.username ? (initialAppView || "home") : "username") : "suspended";
-  } else {
-    state.view = initialPublicView || "welcome";
-  }
-  if (initialProfileUsername) {
-    const profileLoad = loadPublicProfile(initialProfileUsername, { navigate: false });
+    state.bootstrapPhase = "authenticated";
+    if (state.user.accountStatus !== "active") {
+      state.view = "suspended";
+      render();
+      return;
+    }
+    if (!result.user.username) {
+      state.view = "username";
+      render();
+      return;
+    }
+    const savedRoute = readSavedRoute();
+    const restoredBot = hasSavedBot && state.user.id;
+    if (restoredBot) {
+      state.view = "game";
+      state.setup = { ...state.setup, type: "practice", mode: "chat", minutes: 60 };
+      state.game = hasSavedBot.game;
+      state.playerColor = hasSavedBot.playerColor;
+      state.boardOrientation = hasSavedBot.boardOrientation;
+      state.practice.bot = hasSavedBot.bot;
+      state.practice.setup = { ...state.practice.setup, ...hasSavedBot.setup };
+      state.practice.noTimer = true;
+      state.practice.thinking = false;
+      state.practice.savedId = null;
+      state.practice.localOnly = true;
+      state.gameId = hasSavedBot.gameId || globalThis.crypto?.randomUUID?.() || `practice-${Date.now()}`;
+      state.selected = null; state.legal = []; state.promotion = null; clearPremove(); clearBoardDrawings({ refresh: false });
+      state.messages = [];
+      state.gamePanel = "moves";
+      state.resultVisible = false;
+      state.modal = null;
+      state.opponent = { username: hasSavedBot.bot.name, avatar: null, rating: Number(String(hasSavedBot.bot.elo).replace("+", "")) || 1200 };
+      window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+      render();
+      if (state.game?.status === "active" && state.game.turn !== state.playerColor) void playPracticeBotMove();
+      connectSocialRealtime();
+      void refreshAccountData().then(() => {
+        console.info("BoardCalls performance.", { event: "optional-account-data", durationMs: Date.now() - applicationStartedAt });
+      });
+      console.info("BoardCalls performance.", { event: "bot-game-restored", durationMs: Date.now() - applicationStartedAt });
+      return;
+    }
+    if (initialAppView && appRoutes[window.location.pathname]) {
+      state.view = initialAppView;
+    } else if (savedRoute && savedRoute !== "welcome" && savedRoute !== "login" && savedRoute !== "signup") {
+      state.view = ["home", "gameSetup", "game", "review", "friends", "practice", "profile", "settings"].includes(savedRoute) ? savedRoute : "home";
+    } else if (initialAppView) {
+      state.view = initialAppView;
+    } else {
+      state.view = "home";
+    }
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+    render();
+    void refreshOnlineCount();
     console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
-    await profileLoad;
-    return;
-  }
-  render();
-  void refreshOnlineCount();
-  console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
-  if (result.authenticated && result.user?.username && state.user.accountStatus === "active" && !initialPublicView) {
     connectSocialRealtime();
     void refreshAccountData().then(() => {
       console.info("BoardCalls performance.", { event: "optional-account-data", durationMs: Date.now() - applicationStartedAt });
     });
     if (state.view === "admin") void refreshAdmin();
     void restoreMatchmakingState();
+  } else {
+    state.bootstrapPhase = "unauthenticated";
+    state.view = initialAppView || "welcome";
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+    render();
+    void refreshOnlineCount();
+    console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
   }
 }
 
