@@ -61,6 +61,7 @@ const initialSoundEnabled = (() => {
 
 const state = {
   view: "welcome",
+  bootstrapPhase: "idle",
   user: { id: null, username: "Player", email: "", avatar: null, countryCode: null, gender: null, rating: STARTING_RATING, wins: 0, losses: 0, role: "user", accountStatus: "active", suspension: null, createdAt: null, preferences: { premove: true, theme: initialThemeMode, boardTheme: initialBoardTheme, language: initialLanguage, pieceAnimation: "fast" } },
   setup: { type: "online", mode: "chat", minutes: 5, custom: 15 },
   game: null,
@@ -6078,6 +6079,10 @@ function clearSavedBotGame() {
 }
 
 async function initializeApp() {
+  const bootstrapToken = Symbol("bootstrap");
+  state.bootstrapToken = bootstrapToken;
+  state.bootstrapPhase = "booting";
+
   const pendingNativePath = window.__BOARDCALL_PENDING_NATIVE_PATH__;
   if (pendingNativePath) {
     window.__BOARDCALL_PENDING_NATIVE_PATH__ = null;
@@ -6103,7 +6108,11 @@ async function initializeApp() {
     state.view = initialPublicView;
     render();
     window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+    state.bootstrapPhase = "unauthenticated";
+    return;
   }
+
+  state.bootstrapPhase = "restoringSession";
 
   let networkConnected = true;
   if (nativeConfig.isNative && window.__BOARDCALL_NATIVE_NETWORK_READY__) {
@@ -6113,15 +6122,15 @@ async function initializeApp() {
     ]);
     networkConnected = network?.connected !== false;
     if (!networkConnected) {
+      if (state.bootstrapToken !== bootstrapToken) return;
       state.networkOnline = false;
       state.offlineOnly = true;
       state.practiceHistory = readLocalPracticeGames();
-      if (!initialPublicView) {
-        state.view = nativeConfig.isNative ? "practice" : "loadError";
-        render();
-        window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "offline-ready", durationMs: Date.now() - applicationStartedAt } }));
-        console.info("BoardCalls Android started in offline Practice mode.");
-      }
+      state.view = nativeConfig.isNative ? "practice" : "loadError";
+      state.bootstrapPhase = "unauthenticated";
+      render();
+      window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "offline-ready", durationMs: Date.now() - applicationStartedAt } }));
+      console.info("BoardCalls Android started in offline Practice mode.");
       return;
     }
   }
@@ -6130,24 +6139,24 @@ async function initializeApp() {
   const sessionStartedAt = Date.now();
   try {
     result = await apiRequest("/api/auth/session", { timeoutMs: 10_000 });
+    if (state.bootstrapToken !== bootstrapToken) return;
     console.info("BoardCalls performance.", { event: "initial-session", durationMs: Date.now() - sessionStartedAt });
     window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "api-connected", durationMs: Date.now() - applicationStartedAt } }));
   } catch (error) {
+    if (state.bootstrapToken !== bootstrapToken) return;
     const durationMs = Date.now() - sessionStartedAt;
     console.warn("BoardCalls initialization failed.", { code: error?.code || "INITIAL_SESSION_FAILED", durationMs });
     window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "api-failed", code: error?.code || "INITIAL_SESSION_FAILED", durationMs: Date.now() - applicationStartedAt } }));
-    if (!initialPublicView) {
-      if (nativeConfig.isNative) {
-        state.offlineOnly = true;
-        state.networkOnline = false;
-        state.practiceHistory = readLocalPracticeGames();
-        state.view = "practice";
-        render();
-        return;
-      }
+    if (nativeConfig.isNative) {
+      state.offlineOnly = true;
+      state.networkOnline = false;
+      state.practiceHistory = readLocalPracticeGames();
+      state.view = "practice";
+    } else {
       state.view = "loadError";
-      render();
     }
+    state.bootstrapPhase = "unauthenticated";
+    render();
     return;
   }
   state.offlineOnly = false;
@@ -6158,10 +6167,9 @@ async function initializeApp() {
   state.countries = Array.isArray(result.config?.countries) ? result.config.countries : [];
   if (result.config?.googleClientId) state.googleClientId = result.config.googleClientId;
 
-  if (initialPublicView) return;
-
   if (result.authenticated && result.user) {
     applyUser(result.user);
+    state.bootstrapPhase = "authenticated";
     if (state.user.accountStatus !== "active") {
       state.view = "suspended";
       render();
@@ -6223,6 +6231,7 @@ async function initializeApp() {
     if (state.view === "admin") void refreshAdmin();
     void restoreMatchmakingState();
   } else {
+    state.bootstrapPhase = "unauthenticated";
     state.view = initialAppView || "welcome";
     window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
     render();
