@@ -814,6 +814,7 @@ function setView(view) {
   if (state.view === "game" && view !== "game") {
     cleanupCall({ notify: true });
     disconnectRealtime({ reconnect: false });
+    if (state.setup.type === "practice") clearSavedBotGame();
     if (state.setup.type === "practice" && practiceRuntime.worker) {
       practiceRuntime.worker.terminate();
       practiceRuntime.worker = null;
@@ -2879,6 +2880,7 @@ function modalView() {
 }
 
 function render() {
+  saveCurrentRoute();
   const views = {
     loadError: loadErrorView, welcome: welcomeView, signup: signupView, login: loginView,
     forgot: forgotPasswordView, reset: resetPasswordView, username: usernameView,
@@ -4097,6 +4099,7 @@ function applyMatchSnapshot(match, { open = false, announce = false } = {}) {
 function openMatchedGame(match, options = {}) {
   stopMatchPolling();
   applyMatchSnapshot(match, { open: true, ...options });
+  saveOnlineMatchId();
   requestAnimationFrame(() => window.scrollTo(0, 0));
   if (state.game?.status === "active") connectRealtime(match.id);
 }
@@ -4160,6 +4163,8 @@ function checkGameComplete() {
   if (state.game?.status !== "active" && state.view === "game") {
     clearPremove();
     clearBoardDrawings();
+    clearSavedBotGame();
+    clearSavedMatchId();
     if (state.setup.type === "practice") void savePracticeGame();
     if (state.endSoundForGame !== state.gameId) {
       state.endSoundForGame = state.gameId;
@@ -4228,6 +4233,7 @@ async function playPracticeBotMove() {
     playMoveSound(record);
     render();
     checkGameComplete();
+    saveBotGameState();
     void attemptPremove();
   } catch (error) {
     state.practice.thinking = false;
@@ -4239,6 +4245,7 @@ async function playPracticeBotMove() {
 function startPracticeGame() {
   const bot = state.practice.bot;
   if (!bot) return;
+  clearSavedBotGame();
   const choice = state.practice.setup.color;
   const playerColor = choice === "random" ? (Math.random() < .5 ? "w" : "b") : choice;
   const noTimer = true;
@@ -4673,6 +4680,7 @@ async function commitPlayerMove(move, { fromPremove = false } = {}) {
   if (state.setup.type === "practice") {
     state.moveSubmitting = false;
     checkGameComplete();
+    saveBotGameState();
     if (state.game.status === "active") void playPracticeBotMove();
     return;
   }
@@ -5100,6 +5108,7 @@ app.addEventListener("click", async event => {
     if (state.setup.type === "practice") {
       resignGame(state.game, state.playerColor);
       clearPremove();
+      clearSavedBotGame();
       render();
       checkGameComplete();
       return;
@@ -5387,6 +5396,9 @@ app.addEventListener("click", async event => {
     if (state.matchmaking) { try { await apiRequest("/api/matchmaking", { method: "DELETE" }); } catch {} }
     try { await apiRequest("/api/auth/logout", { method: "POST", body: {} }); } catch {}
     clearSessionToken();
+    clearSavedBotGame();
+    clearSavedMatchId();
+    clearSavedRoute();
     stopMatchPolling();
     disconnectSocialRealtime();
     state.game = null;
@@ -6002,8 +6014,85 @@ async function restoreMatchmakingState() {
       state.matchToken = token;
       render();
       state.matchPollTimer = setTimeout(() => pollMatchmaking(token), 500);
+      return;
+    }
+    const savedMatchId = readSavedMatchId();
+    if (savedMatchId) {
+      try {
+        const matchData = await apiRequest(`/api/matches/${encodeURIComponent(savedMatchId)}`);
+        if (matchData?.id && matchData.game?.status === "active") {
+          openMatchedGame(matchData);
+          return;
+        }
+      } catch {}
+      clearSavedMatchId();
     }
   } catch {}
+}
+
+const SAVED_ROUTE_KEY = "boardcall:saved-route";
+const SAVED_BOT_GAME_KEY = "boardcall:saved-bot-game";
+const SAVED_MATCH_ID_KEY = "boardcall:saved-match-id";
+
+function saveOnlineMatchId() {
+  if (state.setup.type !== "online" || !state.gameId) return;
+  try { sessionStorage.setItem(SAVED_MATCH_ID_KEY, state.gameId); } catch {}
+}
+
+function readSavedMatchId() {
+  try { return sessionStorage.getItem(SAVED_MATCH_ID_KEY) || ""; } catch { return ""; }
+}
+
+function clearSavedMatchId() {
+  try { sessionStorage.removeItem(SAVED_MATCH_ID_KEY); } catch {}
+}
+
+function saveCurrentRoute() {
+  if (!state.user?.id || state.view === "welcome" || state.view === "login" || state.view === "signup" || state.view === "loadError" || state.view === "suspended") return;
+  try { sessionStorage.setItem(SAVED_ROUTE_KEY, state.view); } catch {}
+}
+
+function readSavedRoute() {
+  try { return sessionStorage.getItem(SAVED_ROUTE_KEY) || ""; } catch { return ""; }
+}
+
+function clearSavedRoute() {
+  try { sessionStorage.removeItem(SAVED_ROUTE_KEY); } catch {}
+}
+
+function saveBotGameState() {
+  if (state.setup.type !== "practice" || !state.game || state.game.status !== "active") return;
+  try {
+    const data = {
+      game: structuredClone(state.game),
+      playerColor: state.playerColor,
+      boardOrientation: state.boardOrientation,
+      bot: state.practice.bot,
+      setup: { ...state.practice.setup },
+      gameId: state.gameId
+    };
+    localStorage.setItem(SAVED_BOT_GAME_KEY, JSON.stringify(data));
+  } catch {}
+}
+
+function readSavedBotGame() {
+  try {
+    const raw = localStorage.getItem(SAVED_BOT_GAME_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data?.game || !data.bot || !data.gameId || !["w", "b"].includes(data.playerColor)) {
+      localStorage.removeItem(SAVED_BOT_GAME_KEY);
+      return null;
+    }
+    return data;
+  } catch {
+    localStorage.removeItem(SAVED_BOT_GAME_KEY);
+    return null;
+  }
+}
+
+function clearSavedBotGame() {
+  try { localStorage.removeItem(SAVED_BOT_GAME_KEY); } catch {}
 }
 
 async function initializeApp() {
@@ -6018,20 +6107,21 @@ async function initializeApp() {
   if (window.location.pathname === "/classes") window.history.replaceState({ view: "practice" }, "", "/practice");
 
   state.practiceHistory = readLocalPracticeGames();
+  const hasSavedBot = !initialPublicView && !initialProfileUsername ? readSavedBotGame() : null;
+
   if (initialProfileUsername) {
     state.view = "publicProfile";
-  } else if (initialPublicView) {
-    state.view = initialPublicView;
-  } else if (initialAppView) {
-    state.view = initialAppView;
-  } else if (nativeConfig.isNative) {
-    state.offlineOnly = true;
-    state.view = "practice";
-  } else {
-    state.view = "welcome";
+    render();
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+    const profileLoad = loadPublicProfile(initialProfileUsername, { navigate: false });
+    await profileLoad;
+    return;
   }
-  render();
-  window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+  if (initialPublicView) {
+    state.view = initialPublicView;
+    render();
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+  }
 
   let networkConnected = true;
   if (nativeConfig.isNative && window.__BOARDCALL_NATIVE_NETWORK_READY__) {
@@ -6044,10 +6134,12 @@ async function initializeApp() {
       state.networkOnline = false;
       state.offlineOnly = true;
       state.practiceHistory = readLocalPracticeGames();
-      state.view = initialPublicView || (nativeConfig.isNative ? "practice" : "loadError");
-      render();
-      window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "offline-ready", durationMs: Date.now() - applicationStartedAt } }));
-      console.info("BoardCalls Android started in offline Practice mode.");
+      if (!initialPublicView) {
+        state.view = nativeConfig.isNative ? "practice" : "loadError";
+        render();
+        window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "offline-ready", durationMs: Date.now() - applicationStartedAt } }));
+        console.info("BoardCalls Android started in offline Practice mode.");
+      }
       return;
     }
   }
@@ -6062,16 +6154,18 @@ async function initializeApp() {
     const durationMs = Date.now() - sessionStartedAt;
     console.warn("BoardCalls initialization failed.", { code: error?.code || "INITIAL_SESSION_FAILED", durationMs });
     window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "api-failed", code: error?.code || "INITIAL_SESSION_FAILED", durationMs: Date.now() - applicationStartedAt } }));
-    if (nativeConfig.isNative) {
-      state.offlineOnly = true;
-      state.networkOnline = false;
-      state.practiceHistory = readLocalPracticeGames();
-      state.view = initialPublicView || "practice";
+    if (!initialPublicView) {
+      if (nativeConfig.isNative) {
+        state.offlineOnly = true;
+        state.networkOnline = false;
+        state.practiceHistory = readLocalPracticeGames();
+        state.view = "practice";
+        render();
+        return;
+      }
+      state.view = "loadError";
       render();
-      return;
     }
-    state.view = "loadError";
-    render();
     return;
   }
   state.offlineOnly = false;
@@ -6081,28 +6175,77 @@ async function initializeApp() {
   }
   state.countries = Array.isArray(result.config?.countries) ? result.config.countries : [];
   if (result.config?.googleClientId) state.googleClientId = result.config.googleClientId;
+
+  if (initialPublicView) return;
+
   if (result.authenticated && result.user) {
     applyUser(result.user);
-    state.view = state.user.accountStatus === "active" ? (result.user.username ? (initialAppView || "home") : "username") : "suspended";
-  } else {
-    state.view = initialPublicView || "welcome";
-  }
-  if (initialProfileUsername) {
-    const profileLoad = loadPublicProfile(initialProfileUsername, { navigate: false });
+    if (state.user.accountStatus !== "active") {
+      state.view = "suspended";
+      render();
+      return;
+    }
+    if (!result.user.username) {
+      state.view = "username";
+      render();
+      return;
+    }
+    const savedRoute = readSavedRoute();
+    const restoredBot = hasSavedBot && state.user.id;
+    if (restoredBot) {
+      state.view = "game";
+      state.setup = { ...state.setup, type: "practice", mode: "chat", minutes: 60 };
+      state.game = hasSavedBot.game;
+      state.playerColor = hasSavedBot.playerColor;
+      state.boardOrientation = hasSavedBot.boardOrientation;
+      state.practice.bot = hasSavedBot.bot;
+      state.practice.setup = { ...state.practice.setup, ...hasSavedBot.setup };
+      state.practice.noTimer = true;
+      state.practice.thinking = false;
+      state.practice.savedId = null;
+      state.practice.localOnly = true;
+      state.gameId = hasSavedBot.gameId || globalThis.crypto?.randomUUID?.() || `practice-${Date.now()}`;
+      state.selected = null; state.legal = []; state.promotion = null; clearPremove(); clearBoardDrawings({ refresh: false });
+      state.messages = [];
+      state.gamePanel = "moves";
+      state.resultVisible = false;
+      state.modal = null;
+      state.opponent = { username: hasSavedBot.bot.name, avatar: null, rating: Number(String(hasSavedBot.bot.elo).replace("+", "")) || 1200 };
+      window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+      render();
+      if (state.game?.status === "active" && state.game.turn !== state.playerColor) void playPracticeBotMove();
+      connectSocialRealtime();
+      void refreshAccountData().then(() => {
+        console.info("BoardCalls performance.", { event: "optional-account-data", durationMs: Date.now() - applicationStartedAt });
+      });
+      console.info("BoardCalls performance.", { event: "bot-game-restored", durationMs: Date.now() - applicationStartedAt });
+      return;
+    }
+    if (initialAppView && appRoutes[window.location.pathname]) {
+      state.view = initialAppView;
+    } else if (savedRoute && savedRoute !== "welcome" && savedRoute !== "login" && savedRoute !== "signup") {
+      state.view = ["home", "gameSetup", "game", "review", "friends", "practice", "profile", "settings"].includes(savedRoute) ? savedRoute : "home";
+    } else if (initialAppView) {
+      state.view = initialAppView;
+    } else {
+      state.view = "home";
+    }
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+    render();
+    void refreshOnlineCount();
     console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
-    await profileLoad;
-    return;
-  }
-  render();
-  void refreshOnlineCount();
-  console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
-  if (result.authenticated && result.user?.username && state.user.accountStatus === "active" && !initialPublicView) {
     connectSocialRealtime();
     void refreshAccountData().then(() => {
       console.info("BoardCalls performance.", { event: "optional-account-data", durationMs: Date.now() - applicationStartedAt });
     });
     if (state.view === "admin") void refreshAdmin();
     void restoreMatchmakingState();
+  } else {
+    state.view = initialAppView || "welcome";
+    window.dispatchEvent(new CustomEvent("boardcall:startup", { detail: { stage: "local-ready", durationMs: Date.now() - applicationStartedAt } }));
+    render();
+    void refreshOnlineCount();
+    console.info("BoardCalls performance.", { event: "first-render", durationMs: Date.now() - applicationStartedAt });
   }
 }
 
