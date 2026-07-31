@@ -1268,7 +1268,7 @@ function termsOfPlayView() {
         </section>
 
         <section class="legal-section"><h2>12. Governing Law and Disputes</h2>
-          <p>These Terms are governed by the laws of the country where BoardCalls is established. [Contact BoardCalls for the applicable jurisdiction.]</p>
+          <p>These Terms are governed by the laws of the country where BoardCalls is established. Contact BoardCalls for the applicable jurisdiction.</p>
           <p>Nothing in this section limits your right to bring proceedings in your local courts where mandatory consumer-protection laws give you that right. If you are a consumer resident in the European Union or other jurisdiction with mandatory protections, you retain all protections that cannot be waived.</p>
         </section>
 
@@ -1282,7 +1282,6 @@ function termsOfPlayView() {
           <p><strong>BoardCalls Support</strong><br>Email: ${emailLink}<br>Website: <a href="https://boardcalls.com/">https://boardcalls.com</a></p>
         </section>
 
-        <p class="legal-review-note"><em>These Terms were prepared for production review. A qualified lawyer should confirm the governing law, jurisdiction, business identity, and age requirements before launch.</em></p>
       </article>
     </main>
     <footer class="legal-footer"><span>© 2026 BoardCalls</span><a href="/terms-of-play" data-route="termsOfPlay">Terms of Play</a><a href="/privacy-policy" data-route="privacyPolicy">Privacy Policy</a><a href="/cookies" data-route="cookieNotice">Cookie Notice</a></footer>
